@@ -16,7 +16,7 @@ import { REACTIONS } from "../web/src/reactions.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {} };
+const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {}, choose: async () => {} };
 const request = (extra: Partial<WebRequest> = {}): WebRequest => ({ requestId: "r1", state: "queued", sessionId: "dm:owner", text: "Look at this", timestamp: 1, ...extra });
 const pending = (req: WebRequest, sent?: { images?: string[]; files?: Array<{ name: string; size: number }> }) => {
   const host = document.createElement("div");

@@ -4,8 +4,8 @@ import { config } from "../config.js";
 import { errorMessage } from "../error-text.js";
 import { ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
-import { pickedAnswer, pickedIndex, pickedLine, questionForOwner, type Choices } from "../owner-questions/options.js";
-import { OwnerQuestionStore, type OwnerQuestion, type WithdrawReason } from "../owner-questions/store.js";
+import { pickedAnswer, pickedIndex, pickedLine, questionForOwner, type Choices, type QuestionOption } from "../owner-questions/options.js";
+import { OwnerQuestionStore, type OwnerQuestion, type QuestionState, type WithdrawReason } from "../owner-questions/store.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 import type { SubsessionRecord } from "./subsessions/types.js";
 import { prepareToolText } from "./block-render.js";
@@ -17,10 +17,27 @@ import { extractAttachments } from "./text-utils.js";
 interface TaskQuestion { id: string; askedAt: number; title: string; text: string }
 
 interface OwnerQuestionsDeps {
-  store: OwnerQuestionStore;
+  openStore(changed: (id: number) => void): OwnerQuestionStore;
   send: Pick<ProactiveSendService, "sendToSession">;
   /** What the task waits on, when it is a task of `conversation` (any, when absent) that waits on a question. Throws when the table cannot be read. */
   taskQuestion(id: string, conversation?: string): TaskQuestion | undefined;
+  /** What the task is called, whatever became of it. */
+  taskTitle(id: string): string | undefined;
+}
+
+/** A question as the app shows it, wherever it was put to the owner. */
+export interface OwnerQuestionView {
+  id: number;
+  /** The conversation it was asked in, by session key. */
+  conversation: string;
+  question: string;
+  /** The title of the task it is asked for. */
+  task?: string;
+  options: QuestionOption[];
+  recommended?: number;
+  state: QuestionState;
+  picked?: number[];
+  answeredOn?: string;
 }
 
 interface AskInput {
@@ -37,6 +54,9 @@ type AskResult = { ok: true; note?: string } | { ok: false; error: string };
 
 /** How a task's question ended, short of a pick. */
 type TaskQuestionEnd = "typed" | WithdrawReason;
+
+/** The questions the app is told of besides the open ones: enough that a page that was away finds how those it shows ended. */
+const RECENT_SHOWN = 20;
 
 /** Providers date a message to the second. */
 const CLOCK_GRAIN_MS = 1_000;
@@ -60,9 +80,40 @@ export class OwnerQuestions {
   /** Per conversation, the question going out, or the last that did. */
   private readonly sending = new Map<string, Promise<AskResult>>();
 
-  constructor(private readonly deps: OwnerQuestionsDeps) {}
+  private readonly store: OwnerQuestionStore;
+  private listener: ((view: OwnerQuestionView) => void) | undefined;
+  private readonly changed = new Set<number>();
 
-  private get store(): OwnerQuestionStore { return this.deps.store; }
+  constructor(private readonly deps: OwnerQuestionsDeps) {
+    this.store = deps.openStore((id) => {
+      if (this.changed.size === 0) queueMicrotask(() => this.tellChanged());
+      this.changed.add(id);
+    });
+  }
+
+  /** Told of each question put to the owner, and of each change to one, once it is written. */
+  onChange(listener: (view: OwnerQuestionView) => void): void { this.listener = listener; }
+
+  private tellChanged(): void {
+    const ids = [...this.changed];
+    this.changed.clear();
+    try {
+      for (const view of this.views(ids)) this.listener?.(view);
+    } catch (err) { log.warn({ err }, "Could not tell the app of a question that changed; it finds out when it next reads"); }
+  }
+
+  /** Those of `ids` that were put to the owner; without `ids`, the open ones and the latest. Throws when they cannot be read. */
+  views(ids?: readonly number[]): OwnerQuestionView[] {
+    const questions = ids ? ids.flatMap((id) => this.store.get(id) ?? []) : this.store.shown(RECENT_SHOWN);
+    return questions.filter((q) => q.shown).map((q) => {
+      const task = q.task && this.deps.taskTitle(q.task.id);
+      return {
+        id: q.id, conversation: q.conversation, question: q.question, ...(task ? { task } : {}),
+        options: q.choices.options, ...(q.choices.recommended !== undefined ? { recommended: q.choices.recommended } : {}),
+        state: q.state, ...(q.picked ? { picked: q.picked } : {}), ...(q.answeredOn ? { answeredOn: q.answeredOn } : {}),
+      };
+    });
+  }
 
   /** ask_owner. Resolves once the question is sent, never waiting for the answer. */
   ask(conversation: string, input: AskInput): Promise<AskResult> {
@@ -118,6 +169,7 @@ export class OwnerQuestions {
     try {
       const sent = await this.deps.send.sendToSession("owner", text, conversation, {
         plainText: true,
+        question: id,
         // Before the send: an answer can arrive while the provider still holds the call. Refused when it was withdrawn meanwhile.
         onTarget: (channel, chatId) => this.store.showing(id, channel, chatId),
       });
@@ -156,18 +208,80 @@ export class OwnerQuestions {
         || (at !== undefined && at.channel === channelName && matchesChannelBinding(channelName, message.chatId, at.chatId));
       const here = shown.find(isHere);
       const index = here && this.pickOf(here, message, channelName);
-      if (here && index !== undefined && this.store.pick(here.id, index, channelName)) {
-        log.info({ id: here.id, option: index + 1, channel: channelName }, "The owner picked an option");
-        const picked = pickedAnswer(here.id, here.question, here.choices, index);
-        return { ...message, text: pickedLine(picked, here.task?.id), picked };
-      }
+      // A browser message is in no inbox: a start checks that it arrived.
+      const request = channelName === "web" ? message.id : undefined;
+      const picked = here && index !== undefined ? this.settle(here, index, message, channelName, request) : undefined;
+      if (picked) return picked;
       // Words from any of their chats answer what the app shows: it is the same conversation. Another chat's question stays open.
       const last = shown.find((q) => isHere(q) || (q.shown !== undefined && inApp(q.shown.channel)));
-      if (last?.state === "open" && this.cameAfter(last, message)) this.store.typed(last.id, channelName);
+      if (last?.state === "open" && this.cameAfter(last, message)) this.store.typed(last.id, channelName, request);
     } catch (err) {
       log.warn({ err, channel: channelName }, "Could not check a message against the questions put to the owner; it goes on as written");
     }
     return message;
+  }
+
+  /** The message as the pick of `question`'s option `index`; undefined when something settled it first. */
+  private settle(question: OwnerQuestion, index: number, message: IncomingMessage, channelName: string, request?: string): IncomingMessage | undefined {
+    if (!this.store.pick(question.id, index, channelName, request)) return undefined;
+    log.info({ id: question.id, option: index + 1, channel: channelName }, "The owner picked an option");
+    const picked = pickedAnswer(question.id, question.question, question.choices, index);
+    return { ...message, text: pickedLine(picked, question.task?.id), picked };
+  }
+
+  /**
+   * The owner chose option `index` of a question of `conversation` in the app,
+   * by `message`: returned as the pick. Undefined when the question is over;
+   * whatever settled it first stands. Throws when it cannot be read or written.
+   */
+  choose(id: number, index: number, message: IncomingMessage, conversation: string): IncomingMessage | undefined {
+    const question = this.store.get(id);
+    if (question?.state !== "open" || !question.shown || question.conversation !== conversation) return undefined;
+    if (!question.choices.options[index] || this.taskMovedOn(question)) return undefined;
+    return this.settle(question, index, message, "web", message.id);
+  }
+
+  /** Did this browser request pick an option? */
+  pickedBy(request: string): boolean {
+    try { return this.store.settledBy(request)?.state === "picked"; } catch { return false; }
+  }
+
+  /** This browser request will never be read: the question it settled is open again. */
+  notArrived(request: string): void {
+    try {
+      const question = this.store.settledBy(request);
+      if (question) this.store.reopen(question.id);
+    } catch (err) { log.warn({ err }, "Could not open a question again whose answer never arrived"); }
+  }
+
+  /**
+   * At start: opens again what a browser request settled that the last run
+   * accepted and never recorded. Returns the requests that had picked an
+   * option: the options being back is all there is to say about them.
+   */
+  reopenUnread(interrupted: (request: string) => boolean, recorded: (requests: string[]) => ReadonlySet<string>): string[] {
+    try {
+      const settled = this.store.settledByRequests();
+      const cutOff = settled.flatMap((q) => q.answeredRequest !== undefined && interrupted(q.answeredRequest) ? [q.answeredRequest] : []);
+      const arrived = recorded(cutOff);
+      const unread = settled.filter((q) => q.answeredRequest !== undefined && cutOff.includes(q.answeredRequest) && !arrived.has(q.answeredRequest));
+      for (const question of settled) {
+        if (unread.includes(question)) this.store.reopen(question.id);
+        else this.store.arrived(question.id);
+      }
+      if (unread.length > 0) log.info({ ids: unread.map((q) => q.id) }, "Questions open again: a restart cut off the message that answered them");
+      return unread.flatMap((q) => q.state === "picked" ? [q.answeredRequest!] : []);
+    } catch (err) {
+      log.warn({ err }, "Could not check whether the answers to the owner's questions arrived");
+      return [];
+    }
+  }
+
+  /** The task went on, and the process died before its question was withdrawn: it is now. */
+  private taskMovedOn({ id, task }: OwnerQuestion): boolean {
+    if (!task || this.deps.taskQuestion(task.id)?.askedAt === task.askedAt) return false;
+    this.store.withdraw(id, "ended");
+    return true;
   }
 
   /** The option this message picks of `question`: its one digit and nothing else, on nothing but the question itself. */
@@ -179,13 +293,7 @@ export class OwnerQuestions {
     // The web channel gives no raw text: what it adds leads the text, which is then no lone digit.
     const typed = message.rawText ?? (channelName === "web" ? message.text : "");
     const index = pickedIndex(typed, question.choices.options.length);
-    if (index === undefined) return undefined;
-    // The task went on, and the process died before the question was withdrawn.
-    if (question.task && this.deps.taskQuestion(question.task.id)?.askedAt !== question.task.askedAt) {
-      this.store.withdraw(question.id, "ended");
-      return undefined;
-    }
-    return index;
+    return index === undefined || this.taskMovedOn(question) ? undefined : index;
   }
 
   /** Written once the question was on its way, not one that was waiting to be delivered. */
@@ -220,9 +328,7 @@ export class OwnerQuestions {
   /** At start: withdraw what a crash left open for a task that no longer waits on it. */
   withdrawEnded(): void {
     try {
-      for (const { id, task } of this.store.openForTasks()) {
-        if (task && this.deps.taskQuestion(task.id)?.askedAt !== task.askedAt) this.store.withdraw(id, "ended");
-      }
+      for (const question of this.store.openForTasks()) this.taskMovedOn(question);
     } catch (err) {
       log.warn({ err }, "Could not check the questions left open for sub-sessions");
     }
@@ -232,7 +338,8 @@ export class OwnerQuestions {
 /** `task`: a sub-session's record, undefined for none; throws when the table cannot be read. */
 export function createOwnerQuestions(send: OwnerQuestionsDeps["send"], task: (id: string) => SubsessionRecord | undefined): OwnerQuestions {
   return new OwnerQuestions({
-    store: new OwnerQuestionStore(config.dbPath),
+    openStore: (changed) => new OwnerQuestionStore(config.dbPath, Date.now, changed),
+    taskTitle: (id) => task(id)?.title,
     send,
     taskQuestion: (id, conversation) => {
       const record = task(id);

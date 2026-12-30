@@ -34,6 +34,7 @@ function applySnapshotState(old: WebState, value: WebSnapshot, extra?: Partial<W
     compact: value.compact,
     credentialRequest: value.credentialRequest ?? null,
     permissionRequests: value.permissionRequests ?? [],
+    decisions: Object.fromEntries((value.decisions ?? []).map((decision) => [decision.id, decision])),
     takeovers: value.takeovers ?? [],
     // Turn statuses are of the moment: a (re)connect starts without them.
     turns: {},
@@ -117,6 +118,7 @@ function applyEvent(event: WebEvent, store: ConnectableStore, refresh: () => voi
     case "compact": setState((old) => ({ ...old, compact: event.request })); break;
     case "credential-request": setState((old) => ({ ...old, credentialRequest: event.request })); break;
     case "permission-requests": setState((old) => ({ ...old, permissionRequests: event.requests })); break;
+    case "decision": setState((old) => ({ ...old, decisions: { ...old.decisions, [event.decision.id]: event.decision } })); break;
     case "takeovers": setState((old) => ({ ...old, takeovers: event.takeovers })); break;
     case "tasks": setState((old) => ({ ...old, tasks: replaceSessionTasks(old.tasks, event.sessionId, event.tasks) })); break;
     case "reaction": {

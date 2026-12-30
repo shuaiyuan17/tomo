@@ -21,7 +21,7 @@ type ShelfAsk = NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>;
 export interface FiledImages { list: ImageAttachment[]; unconverted: number }
 
 /** A file, a Shelf file or a todo: a space that is no project takes none, having no tool to read one with. */
-export function hasMoreThanPictures(input: MessageInput): boolean {
+export function hasMoreThanPictures(input: Pick<MessageInput, "files" | "refiled" | "shelf" | "todo">): boolean {
   return !!(input.files?.length || input.refiled?.length || input.shelf || input.todo);
 }
 
@@ -44,6 +44,11 @@ export function requestDigest(input: MessageInput, space: string | undefined): s
   // Where it goes is part of it too, so a request id reused in another space conflicts (nothing is added for the DM, so its digest matches receipts recorded without a target).
   const where = space ? `\0to:${space}` : "";
   return createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
+}
+
+/** The digest of a click on option `option` of question `id`: no message's, whose text holds no leading NUL. */
+export function choiceDigest(id: number, option: number): string {
+  return createHash("sha256").update(`\0decision:${id}:${option}`).digest("hex");
 }
 
 /** The files a request lists: those it attached again, then those it filed now (a notice without a saved copy filed nothing). */

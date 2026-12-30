@@ -94,6 +94,8 @@ export interface DirectSendOptions {
   plainText?: true;
   /** Asked with the channel and chat just before the text goes out there, again if it goes to another after all. False: it is not sent. */
   onTarget?: (channelName: string, chatId: string) => boolean;
+  /** The owner's question this text asks (owner-questions/store.ts): the record names it. */
+  question?: number;
 }
 
 export interface SessionCatalog {
@@ -125,7 +127,7 @@ export interface ProactiveSendDeps {
   dmReplyTarget(sessionKey: string): ReplyTarget | undefined;
   /** Router.sessionReplyTarget: dm keys as above; raw keys (groups included) persisted, else parsed. */
   sessionReplyTarget(sessionKey: string): ReplyTarget | undefined;
-  appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { mediaRef?: string }): void;
+  appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { mediaRef?: string; asks?: number }): void;
   /** File a delivered attachment for the web view under `ref` (Channel.mirrorMedia, via the agent); true when it was filed. */
   mirrorMedia?(sessionKey: string, ref: string, path: string): boolean | void;
   setChatTitle(sessionKey: string, title: string): void;
@@ -505,7 +507,7 @@ export class ProactiveSendService {
         sessionKey,
         fromSummoner ? `[via dm:${summoned} (summoned)] ${transcriptText}` : `[proactive] ${transcriptText}`,
         routedNote !== undefined ? channel.name : replyTarget.channelName,
-        ...(mirrored ? [{ mediaRef }] : []),
+        ...(mirrored ? [{ mediaRef }] : options?.question !== undefined ? [{ asks: options.question }] : []),
       );
       if (routedNote !== undefined) this.deps.routedRecorded?.(channel);
     } catch (err) {

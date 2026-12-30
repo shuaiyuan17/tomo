@@ -116,6 +116,7 @@ export const chat = {
     },
   },
   card: { timeLeft: "Time left", close: "Close" },
+  question: { task: "Task “{{title}}”", recommended: "Recommended", chosen: " (chosen)", via: " · {{channel}}", typed: "Answered in words", withdrawn: "No answer needed", failed: "Not sent. Choose again." },
   permission: {
     error: {
       closed: "This request is over: it was answered or it expired.", unknown: "This request is no longer open.",

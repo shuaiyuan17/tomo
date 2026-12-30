@@ -62,6 +62,7 @@ vi.mock("../src/agent.js", () => ({ Agent: class {
   async notifyOwner(text: string) { fixture.ownerNotices.push(String(text)); return true; }
   webSubsessions() { return undefined; }
   webSpaces() { return undefined; }
+  webQuestions() { return undefined; }
   onSubsessionsChanged() { return () => {}; }
   setQuotaRefresh() { fixture.lifecycle.push("quota refresh set"); }
   setVoiceReplier() { /* voice replies: not exercised here */ }

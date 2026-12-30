@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useState, useSyncExternalSt
 import { Check, Globe, Link2, MapPin, Music2, Pause, Play } from "lucide-react";
 import { IconSwap } from "@/components/ui/icon-swap";
 import { linkKind, type LinkKind } from "../../src/web/link-kind.js";
-import type { WebLinkPreview } from "../../src/web/protocol.js";
+import type { WebLinkPreview } from "../../src/web/link-preview-protocol.js";
 import { api } from "./api.js";
 import { LINK_PROPS, safeHref, sourceHost } from "./links.js";
 import { useWaitShown } from "./motion.js";

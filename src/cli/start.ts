@@ -559,6 +559,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
         return done === null ? "unknown" : done.ok ? "revoked" : "unwritable";
       },
     },
+    questions: agent.webQuestions(),
     // An agent asks the owner to operate one browser tab (browser_takeover).
     takeovers: {
       current: () => agent.browserTakeover.views(),

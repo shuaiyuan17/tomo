@@ -11,7 +11,6 @@
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { log } from "../logger.js";
-import { spaceIdFromSessionKey } from "../sessions/keys.js";
 
 /** The folder of every project's files, in the workspace. */
 export const PROJECT_FILES_DIR = "project-files";
@@ -19,12 +18,6 @@ export const PROJECT_FILES_DIR = "project-files";
 /** Where the files of the project `spaceId` are, under the workspace: for a prompt, and for the page's reads. */
 export function projectFilesPath(spaceId: string): string {
   return `${PROJECT_FILES_DIR}/${spaceId}`;
-}
-
-/** The files folder of the project a session key names (a space's key), in `workspaceDir`; undefined for any other key. */
-export function projectFilesDirOf(workspaceDir: string, key: string): string | undefined {
-  const id = spaceIdFromSessionKey(key);
-  return id === undefined ? undefined : join(workspaceDir, projectFilesPath(id));
 }
 
 /**

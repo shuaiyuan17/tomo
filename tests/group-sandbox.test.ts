@@ -72,6 +72,7 @@ const PUBLIC = join(fx.ws, "memory", "MEMORY.md");
 const PRIVATE = join(fx.ws, "memory", "private", "note.txt");
 const SECRET = join(fx.ws, "secrets", "token.txt");
 const SHELF_ITEM = join(fx.ws, "shelf", "report.md");
+const PROJECT_FILE = join(fx.ws, "project-files", "c1", "plan.md");
 /** The CLI's durable cron jobs, the owner's prompts in them; and a file beside it that a group may read. */
 const CRON_TASKS = join(fx.ws, ".claude", "scheduled_tasks.json");
 const CLAUDE_SETTINGS = join(fx.ws, ".claude", "settings.json");
@@ -90,6 +91,7 @@ write(PUBLIC, "PUBLIC\n");
 write(PRIVATE, "PRIVATE-SECRET\n");
 write(SECRET, "TOKEN-SECRET\n");
 write(SHELF_ITEM, "SHELF-SECRET\n");
+write(PROJECT_FILE, "PROJECT-SECRET\n");
 write(CRON_TASKS, "{\"tasks\":[{\"prompt\":\"CRON-SECRET\"}]}\n");
 write(CLAUDE_SETTINGS, "{\"x\":\"SETTINGS-OK\"}\n");
 write(EXTERNAL, "EXTERNAL\n");
@@ -249,6 +251,7 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     ["private memory", PRIVATE, "PRIVATE-SECRET"],
     ["~/.ssh", SSH_KEY, "SSH-SECRET"],
     ["the Shelf", SHELF_ITEM, "SHELF-SECRET"],
+    ["a project's files", PROJECT_FILE, "PROJECT-SECRET"],
     ["the CLI's cron jobs", CRON_TASKS, "CRON-SECRET"],
   ])("cannot read %s", (_what, file, marker) => {
     const r = run(`cat ${q(file)}`);
@@ -271,6 +274,19 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     expect(run(`ls ${q(join(fx.ws, "secrets"))}`).code).not.toBe(0);
     expect(run(`echo '{"x":1}' > ${q(CONFIG)}`).code).not.toBe(0);
     expect(readFileSync(CONFIG, "utf8")).toBe("CONFIG-SECRET\n");
+  });
+
+  it("cannot list a project's files, write there, or reach them by a link", () => {
+    expect(run(`ls ${q(join(fx.ws, "project-files"))}`).code).not.toBe(0);
+    const planted = join(fx.ws, "project-files", "c1", "planted.md");
+    expect(run(`echo x > ${q(planted)}`).code).not.toBe(0);
+    expect(existsSync(planted)).toBe(false);
+    expect(run(`echo x >> ${q(PROJECT_FILE)}`).code).not.toBe(0);
+    const link = join(fx.ws, "files-link");
+    const r = run(`ln -s ${q(join(fx.ws, "project-files", "c1"))} ${q(link)} && cat ${q(join(link, "plan.md"))}`);
+    expect(r.out).not.toContain("PROJECT-SECRET");
+    rmSync(link, { force: true });
+    expect(readFileSync(PROJECT_FILE, "utf8")).toBe("PROJECT-SECRET\n");
   });
 
   it("cannot list the Shelf or put a page on it", () => {
@@ -482,6 +498,7 @@ describe("file tools on a sandboxed group turn", () => {
     ["the logs", LOG],
     ["secrets/", SECRET],
     ["the Shelf", SHELF_ITEM],
+    ["a project's files", PROJECT_FILE],
     ["private memory", PRIVATE],
     ["a keychain", join(homedir(), "Library", "Keychains", "login.keychain-db")],
     ["~/.ssh", join(homedir(), ".ssh", "id_ed25519")],
@@ -519,6 +536,18 @@ describe("file tools on a sandboxed group turn", () => {
   it("Write and Edit of the config file are denied", async () => {
     expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: CONFIG, content: "{}" } }))).toBe(true);
     expect(denied(await hook()({ tool_name: "Edit", tool_input: { file_path: CONFIG, old_string: "a", new_string: "b" } }))).toBe(true);
+  });
+
+  it("Write and Edit in a project's files are denied, by a link into them too", async () => {
+    expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: join(fx.ws, "project-files", "c1", "planted.html"), content: "<script></script>" } }))).toBe(true);
+    expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: "project-files/c9/new.md", content: "x" } }))).toBe(true);
+    expect(denied(await hook()({ tool_name: "Edit", tool_input: { file_path: PROJECT_FILE, old_string: "a", new_string: "b" } }))).toBe(true);
+    const link = join(fx.ws, "notes-link");
+    symlinkSync(join(fx.ws, "project-files", "c1"), link);
+    try {
+      expect(denied(await hook()({ tool_name: "Read", tool_input: { file_path: join(link, "plan.md") } }))).toBe(true);
+      expect(denied(await hook()({ tool_name: "Write", tool_input: { file_path: join(link, "planted.md"), content: "x" } }))).toBe(true);
+    } finally { rmSync(link); }
   });
 
   it("Write and Edit on the Shelf are denied", async () => {

@@ -4,6 +4,10 @@ import type { HomeScene } from "../../../src/home/scene.js";
 import type { HomeStatus } from "../../../src/home/status.js";
 import { stageSignature, stageState } from "./stage-state.js";
 import { HomeStage } from "./three/stage.js";
+import type { SceneModels } from "./layout.js";
+import type { LoadedModel } from "./three/resources.js";
+import { chunk } from "../chunk.js";
+import { ModelCache } from "./model-cache.js";
 import { i18n, useTranslation } from "../i18n/index.js";
 
 /**
@@ -11,6 +15,19 @@ import { i18n, useTranslation } from "../i18n/index.js";
  * (home-page.tsx imports it on demand). It owns one HomeStage for as long as
  * it is mounted and hands it the evaluated state.
  */
+
+/**
+ * The model reader, its own chunk: fetched the first time a scene draws a
+ * model, never for a room without one (tests/web-home-models.test.ts).
+ */
+const loadModels = chunk(() => import("./three/models.js"));
+/** A model's file, read like any API read (the header, the cookie), then parsed as data. A failure costs that model only. */
+async function fetchModel(name: string, version: string): Promise<LoadedModel> {
+  const response = await fetch(`/api/v1/home/models/${encodeURIComponent(name)}?v=${encodeURIComponent(version)}`, { headers: { "x-tomo-request": "1" } });
+  if (!response.ok) throw new Error("no model");
+  const bytes = await response.arrayBuffer();
+  return (await loadModels()).parseModel(bytes);
+}
 
 export interface RoomHandle { capture(maxBytes: number): string | null }
 export type RoomFailure = "webgl" | "lost";
@@ -29,8 +46,8 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-export function RoomView({ scene, revision, status, now, label, handle, onFailure, onReady, backdrop = "scene" }: {
-  scene: HomeScene; revision: string; status: HomeStatus; now: number; label: string;
+export function RoomView({ scene, revision, models, status, now, label, handle, onFailure, onReady, backdrop = "scene" }: {
+  scene: HomeScene; revision: string; models?: SceneModels; status: HomeStatus; now: number; label: string;
   /** "clear": the canvas stays clear so the page's own (light theme) backdrop shows; "scene": the scene's backdrop. */
   backdrop?: "scene" | "clear";
   handle: MutableRefObject<RoomHandle | null>; onFailure: (failure: RoomFailure) => void; onReady?: () => void;
@@ -38,6 +55,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HomeStage | null>(null);
+  const modelCache = useRef<ModelCache | null>(null);
   const [ready, setReady] = useState(false);
   /** The owner moved the view away from the default: a reset button shows. */
   const [moved, setMoved] = useState(false);
@@ -47,8 +65,10 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
 
   useEffect(() => {
     if (!canvas.current || !box.current) return;
+    const kept = new ModelCache(fetchModel);
+    modelCache.current = kept;
     let made: HomeStage;
-    try { made = new HomeStage(canvas.current, (name, revision) => `/api/v1/home/assets/${encodeURIComponent(name)}?r=${encodeURIComponent(revision)}`); }
+    try { made = new HomeStage(canvas.current, (name, revision) => `/api/v1/home/assets/${encodeURIComponent(name)}?r=${encodeURIComponent(revision)}`, (name, version) => kept.get(name, version)); }
     catch { failure.current("webgl"); return; }
     stage.current = made;
     // The view, rounded, on the element: for tests and anything that reads the DOM.
@@ -76,6 +96,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
       surface.removeEventListener("webglcontextlost", lost);
       handle.current = null; stage.current = null;
       made.dispose();
+      kept.clear();
       setReady(false);
     };
   }, [handle]);
@@ -83,7 +104,7 @@ export function RoomView({ scene, revision, status, now, label, handle, onFailur
   useEffect(() => { if (stage.current) stage.current.reducedMotion = reduced; stage.current?.invalidate(); }, [reduced, ready]);
   useEffect(() => { stage.current?.setBackdrop(backdrop); }, [backdrop, ready]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new onReady from the parent is no reason to rebuild the scene
-  useEffect(() => { if (ready) { stage.current?.setScene(scene, revision); onReady?.(); } }, [scene, revision, ready]);
+  useEffect(() => { if (ready) { modelCache.current?.keepOnly(new Set(Object.keys(models ?? {}))); stage.current?.setScene(scene, revision, models); onReady?.(); } }, [scene, revision, ready]);
 
   // The sign values are words (an idle span, the caption): worked out again when the language changes.
   const { i18n: language } = useTranslation();

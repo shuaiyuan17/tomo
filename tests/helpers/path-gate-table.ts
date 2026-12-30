@@ -254,13 +254,13 @@ export const GATES: GateRow[] = [
   },
   {
     id: "home-assets",
-    what: "Home assets and drafts: `/api/v1/home/assets/:name`, `home_check`'s `file`",
-    judge: "ASSET_NAME / DRAFT_NAME (a name, no folder), homeDirectory",
+    what: "Home assets, models and drafts: `/api/v1/home/assets/:name`, `/api/v1/home/models/:name`, `home_check`'s `file`",
+    judge: "ASSET_NAME / MODEL_NAME / DRAFT_NAME (a name, no folder), homeDirectory",
     opens: "openNoFollow",
     shape: "descriptor",
     modules: ["src/home/files.ts"],
     hardLinks: NO_HARD_LINK,
-    cell: "covered: a name, not a path, then a descriptor; tests/home-web.test.ts, tests/home-check.test.ts",
+    cell: "covered: a name, not a path, then a descriptor; tests/home-web.test.ts, tests/home-check.test.ts, tests/home-models.test.ts",
   },
   {
     id: "memory-reader",

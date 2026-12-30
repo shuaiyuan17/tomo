@@ -1,18 +1,21 @@
 import type { HomePart, HomeReaction, HomeScene, HomeShape } from "../../../src/home/scene.js";
 import { perAxis } from "../../../src/home/geometry.js";
+import type { ServedModel } from "../../../src/home/model.js";
 import type { Vec3 } from "./evaluate.js";
 
 /** The scene as a buildable tree, without three.js: kinds expanded, `on` resolved, bounding boxes. Placement: scene.ts PLACEMENT; a part's `scale` does not reach what rests on it. */
 
 export interface Box { min: Vec3; max: Vec3 }
-type NodeType = "shape" | "group" | "picture" | "sign" | "window";
+type NodeType = "shape" | "group" | "picture" | "sign" | "window" | "model";
+/** The models the scene draws, by file name (WebHome.models). */
+export type SceneModels = Readonly<Record<string, ServedModel>>;
 export interface LayoutNode {
   /** Stable path through the scene ("o3/p1"), for phases and diffing. */
   key: string;
   type: NodeType;
   shape?: HomeShape;
   smooth?: boolean;
-  /** The mesh's size (shape, panel, window); unused for a group. */
+  /** The mesh's size (shape, panel, window), a model's bounding size; unused for a group. */
   size: Vec3;
   scale: number;
   at: Vec3;
@@ -21,6 +24,9 @@ export interface LayoutNode {
   background?: string;
   sign?: string;
   picture?: string;
+  /** A model that is drawn, and where its file's origin goes so that its bounding box stands on the node's base centre. */
+  model?: string;
+  modelAt?: Vec3;
   reactions: HomeReaction[];
   children: LayoutNode[];
   /** Top-level objects resting on this one (their `at` already measured from its top centre). */
@@ -73,25 +79,28 @@ function topCentre(node: LayoutNode): Vec3 {
 }
 function childBox(child: LayoutNode): Box { return transformBox(child.box, child.at, child.turn); }
 
-interface Context { kinds: NonNullable<HomeScene["kinds"]>; budget: { left: number }; kindStack: string[] }
+interface Context { kinds: NonNullable<HomeScene["kinds"]>; budget: { left: number }; kindStack: string[]; models: SceneModels }
 
-/** One of shape / picture / sign / window says what a part is; a part that is none of them is a group. */
-function nodeType(part: HomePart): NodeType {
+/** One of shape / picture / sign / window / model says what a part is; a part that is none of them is a group, and so is a model that is not drawn. */
+function nodeType(part: HomePart, models: SceneModels): NodeType {
   if (part.shape) return "shape";
+  if (part.model && Object.hasOwn(models, part.model)) return "model";
   if (part.picture) return "picture";
   if (part.sign !== undefined) return "sign";
   return part.window ? "window" : "group";
 }
-const DEFAULT_COLORS: Record<NodeType, string> = { shape: DEFAULT_COLOR, group: DEFAULT_COLOR, picture: DEFAULT_COLOR, sign: DEFAULT_SIGN_COLOR, window: DEFAULT_WINDOW_FRAME };
+const DEFAULT_COLORS: Record<NodeType, string> = { shape: DEFAULT_COLOR, group: DEFAULT_COLOR, picture: DEFAULT_COLOR, sign: DEFAULT_SIGN_COLOR, window: DEFAULT_WINDOW_FRAME, model: DEFAULT_COLOR };
 
 /** A part's own node, before its children are built. */
-function ownNode(part: HomePart, key: string, type: NodeType): LayoutNode {
+function ownNode(part: HomePart, key: string, type: NodeType, models: SceneModels): LayoutNode {
+  const model = type === "model" ? models[part.model!] : undefined;
   return {
-    key, type, size: part.size ?? ONE, scale: part.scale ?? 1, at: part.at ?? ZERO, turn: part.turn ?? ZERO,
+    key, type, size: model ? [...model.size] : part.size ?? ONE, scale: part.scale ?? 1, at: part.at ?? ZERO, turn: part.turn ?? ZERO,
     color: part.color ?? DEFAULT_COLORS[type], reactions: part.reactions ?? [],
     children: [], carried: [], box: EMPTY_BOX,
     ...(part.shape ? { shape: part.shape } : {}), ...(part.shape && part.smooth ? { smooth: true } : {}), ...(part.picture ? { picture: part.picture } : {}),
     ...(type === "sign" ? { sign: part.sign, background: part.background ?? DEFAULT_SIGN_BACKGROUND } : {}),
+    ...(model ? { model: part.model, modelAt: [-(model.min[0] + model.size[0] / 2), -model.min[1], -(model.min[2] + model.size[2] / 2)] as Vec3 } : {}),
   };
 }
 
@@ -104,8 +113,8 @@ function kindParts(part: HomePart, type: NodeType, ctx: Context): HomePart[] {
 function layoutPart(part: HomePart, key: string, depth: number, ctx: Context): LayoutNode | null {
   if (ctx.budget.left <= 0 || depth > MAX_NESTING) return null;
   ctx.budget.left--;
-  const type = nodeType(part);
-  const node = ownNode(part, key, type);
+  const type = nodeType(part, ctx.models);
+  const node = ownNode(part, key, type, ctx.models);
   const fromKind = kindParts(part, type, ctx);
   if (fromKind.length) ctx.kindStack.push(part.kind!);
   fromKind.forEach((child, i) => { const built = layoutPart(child, `${key}/k${i}`, depth + 1, ctx); if (built) node.children.push(built); });
@@ -134,8 +143,8 @@ export interface SceneLayout {
 }
 
 /** The scene's objects, kinds expanded and `on` resolved. */
-export function layoutScene(scene: HomeScene, budget = NODE_BUDGET): SceneLayout {
-  const ctx: Context = { kinds: scene.kinds ?? {}, budget: { left: budget }, kindStack: [] };
+export function layoutScene(scene: HomeScene, budget = NODE_BUDGET, models: SceneModels = {}): SceneLayout {
+  const ctx: Context = { kinds: scene.kinds ?? {}, budget: { left: budget }, kindStack: [], models };
   const built = scene.objects.map((part, i) => ({ part, node: layoutPart(part, `o${i}`, 0, ctx) }));
   const byId = new Map<string, { part: HomePart; node: LayoutNode | null }>();
   for (const entry of built) if (entry.part.id && entry.node && !byId.has(entry.part.id)) byId.set(entry.part.id, entry);
@@ -167,7 +176,7 @@ export function layoutScene(scene: HomeScene, budget = NODE_BUDGET): SceneLayout
 }
 
 /** A character's body: an instance of `kind`, standing at its own origin. */
-export function layoutKind(scene: HomeScene, kind: string, key: string, budget = 400): LayoutNode | null {
+export function layoutKind(scene: HomeScene, kind: string, key: string, budget = 400, models: SceneModels = {}): LayoutNode | null {
   if (!scene.kinds?.[kind]) return null;
-  return layoutPart({ kind }, key, 0, { kinds: scene.kinds, budget: { left: budget }, kindStack: [] });
+  return layoutPart({ kind }, key, 0, { kinds: scene.kinds, budget: { left: budget }, kindStack: [], models });
 }

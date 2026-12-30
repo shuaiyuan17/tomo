@@ -5,8 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 import { pathStamp, pollForChanges } from "../fs-poll.js";
 import { writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
-import { checkHomeScene, checkHomeSceneText, type HomeCheckResult } from "./check.js";
-import { ASSETS_DIR, describeHomeReadError, HOME_DIR, homeDirectory, listHomeAssets, MAX_ASSET_ENTRIES, readHomeJson, SCENE_FILE, type HomeAssets } from "./files.js";
+import { checkHomeScene, checkHomeSceneText, drawnModels, type HomeCheckResult } from "./check.js";
+import type { HomeModelMeta, ServedModel } from "./model.js";
+import { ASSETS_DIR, describeHomeReadError, HOME_DIR, homeDirectory, listHomeAssets, MAX_ASSET_ENTRIES, noHomeAssets, readHomeJson, SCENE_FILE, type HomeAssets } from "./files.js";
 import { MAX_SCENE_BYTES, type HomeScene } from "./scene.js";
 import { STARTER_SCENE } from "./starter.js";
 
@@ -22,6 +23,8 @@ export interface HomeView {
   scene: HomeScene;
   /** Changes whenever the served scene, its problems or an asset file does. */
   revision: string;
+  /** The models the served scene draws, by file name, numbers only; absent when it draws none. A model it names that is not here is left out. */
+  models?: Record<string, ServedModel>;
   /** The served scene is the starter room (the built-in fallback, or a file still identical to it). */
   starter: boolean;
   /** Why the file on disk is not what is shown; absent when it is. */
@@ -53,7 +56,7 @@ export class HomeSceneStore {
     this.debounceMs = options.debounceMs ?? HOME_DEBOUNCE_MS;
     this.pollMs = options.pollMs ?? HOME_POLL_MS;
     this.lastGood = this.loadLastGood();
-    this.current = this.compose(this.lastGood ?? STARTER_SCENE, [], [], { usable: [], refused: new Map() }, this.lastGood === undefined);
+    this.current = this.compose(this.lastGood ?? STARTER_SCENE, [], [], noHomeAssets(), this.lastGood === undefined);
   }
 
   /** Creates the starter file if there is none, loads, and starts watching. */
@@ -101,14 +104,18 @@ export class HomeSceneStore {
   private readAndCheck(assets: HomeAssets): HomeCheckResult {
     const read = readHomeJson(this.options.workspaceDir, SCENE_FILE);
     if (!read.ok) return { ok: false, problems: [describeHomeReadError(SCENE_FILE, read.error)], warnings: [] };
-    return checkHomeSceneText(read.text, { assets: new Set(assets.usable.map((a) => a.name)), refusedAssets: assets.refused });
+    return checkHomeSceneText(read.text, checkOptionsFor(assets));
   }
 
   private compose(scene: HomeScene, problems: string[], warnings: string[], assets: HomeAssets, fallback: boolean): HomeView {
     const hash = createHash("sha256").update(JSON.stringify(scene)).update("\0").update(JSON.stringify(problems));
-    for (const asset of assets.usable) hash.update(`\0${asset.name}:${asset.size}:${asset.mtimeMs}:${asset.ino}`);
+    for (const asset of [...assets.usable, ...assets.models]) hash.update(`\0${asset.name}:${asset.size}:${asset.mtimeMs}:${asset.ino}`);
+    // Whatever scene is served (the file's, the last good one, the starter), its models are judged against the files there are now.
+    const versions = new Map(assets.models.map((file) => [file.name, createHash("sha256").update(`${file.size}:${file.mtimeMs}:${file.ino}`).digest("hex").slice(0, 16)]));
+    const drawn = drawnModels(scene, new Map(assets.models.map((file) => [file.name, file.model]))).drawn;
+    const models = Object.fromEntries([...drawn].map(([name, model]): [string, ServedModel] => [name, { ...model, version: versions.get(name) ?? "" }]));
     return {
-      scene, revision: hash.digest("hex").slice(0, 32),
+      scene, revision: hash.digest("hex").slice(0, 32), ...(Object.keys(models).length ? { models } : {}),
       starter: fallback || isDeepStrictEqual(scene, STARTER_SCENE),
       ...(problems.length ? { problems } : {}), ...(warnings.length ? { warnings } : {}),
     };
@@ -162,6 +169,12 @@ export class HomeSceneStore {
     }, this.debounceMs);
     this.debounce.unref?.();
   }
+}
+
+/** What a check needs to know of the files in `home/assets/`. */
+export function checkOptionsFor(assets: HomeAssets): { assets: Set<string>; refusedAssets: Map<string, string>; models: Map<string, HomeModelMeta>; refusedModels: Map<string, string> } {
+  return { assets: new Set(assets.usable.map((a) => a.name)), refusedAssets: assets.refused,
+    models: new Map(assets.models.map((file) => [file.name, file.model])), refusedModels: assets.refusedModels };
 }
 
 function errorCode(error: unknown): string {

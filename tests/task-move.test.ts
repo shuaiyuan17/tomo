@@ -99,8 +99,16 @@ describe("moving a task into a project", () => {
     await idleTask(DM, asks, "waiting");
     // The main conversation read the question: its wake turn took the note.
     await waitFor(() => expect(promptsOf(DM).some((p) => p.includes("Mill or barn?"))).toBe(true));
+    const closed = vi.spyOn(agentInternals(agent).liveSessionManager, "closeToResume");
     const moved = await move("s1", PROJECT);
     expect(moved, moved.text).toMatchObject({ isError: false, text: expect.stringContaining("Moved s1 to space:c1. It is waiting.") });
+    // Its live session goes, so the next turn is built for where it is now.
+    expect(closed.mock.calls.map((c) => c[0])).toEqual(["task:s1"]);
+    // A task that waits goes on waiting: the news of the move is kept for its next turn and starts none.
+    await new Promise((r) => setTimeout(r, 60));
+    expect(promptsOf("task:s1").length).toBe(1);
+    // Kept as held input: a restart owes the task no turn for it.
+    expect(task("s1").heldThrough).toBe(task("s1").nextInputSeq - 1);
     expect(moved.text).toContain("Its open question is the project's to answer now");
     expect(task("s1")).toMatchObject({ parentKey: PROJECT, origin: DM, status: "waiting" });
 
@@ -169,6 +177,13 @@ describe("moving a task into a project", () => {
     expect(task("s2")).toMatchObject({ parentKey: DM, status: "waiting" });
     expect(task("s2").origin).toBeUndefined();
     expect(notes(PROJECT, "s2")).toEqual([]);
+  });
+
+  it("is moved by the owner's main conversation and no other: a project's key in its place moves nothing", async () => {
+    await idleTask(OTHER, asks, "waiting");
+    const service = agent.subsessions as unknown as { move(ownerKey: string, id: string, to: string): { ok: boolean; error?: string } };
+    expect(service.move(PROJECT, "s1", PROJECT)).toEqual({ ok: false, error: expect.stringContaining("only the owner's main conversation moves a sub-session") });
+    expect(task("s1").parentKey).toBe(OTHER);
   });
 
   it("takes no new slot of the whole: a task already open moves though every slot is taken", async () => {

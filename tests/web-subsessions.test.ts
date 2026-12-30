@@ -422,7 +422,7 @@ function setup(access?: Partial<WebSubsessionAccess>, configured: OwnerConfig | 
   const bus = new WatchBus();
   const full: WebSubsessionAccess | undefined = access ? {
     list: () => ({ available: true, tasks: [summary("s1")] }), get: () => undefined,
-    message: () => ({ ok: true, duplicate: false, task: summary("s1") }), done: () => ({ ok: true, task: summary("s1") }), ...access } : undefined;
+    message: () => ({ ok: true, duplicate: false, task: summary("s1") }), done: () => ({ ok: true, task: summary("s1") }), answer: () => ({ ok: false, reason: "no_question" }), ...access } : undefined;
   const channel = new WebChannel(configured ?? undefined, bus, { ...(full ? { subsessions: full } : {}) });
   channels.push(channel);
   const handler = vi.fn(async () => true);

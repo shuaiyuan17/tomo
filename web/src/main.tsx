@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent,
 import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { markSubsessionDone, messageSubsession, taskAction, type WebBootstrap } from "./api.js";
+import { answerDecision, markSubsessionDone, messageSubsession, taskAction, type WebBootstrap } from "./api.js";
 import { activeSubsessions, askingSubsessions, useSubsessions } from "./subsessions.js";
 import { useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
@@ -14,6 +14,7 @@ import { useArrival, useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
 import { MotionProvider } from "./motion-provider.js";
 import { runningCount } from "./tasks.js";
+import type { ChooseOption } from "./question.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
 import { useHomeRoute } from "./home/route.js";
@@ -99,8 +100,15 @@ function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, op
   const { t } = useTranslation();
   const tasks = useWebSelector(store, (s) => s.tasks);
   const cronRevision = useWebSelector(store, (s) => s.cronRevision);
+  const decisions = useWebSelector(store, (s) => s.decisions);
+  const choose = useCallback<ChooseOption>(async (decision, option) => {
+    const { bootstrap } = store.getState();
+    if (!bootstrap) throw new Error("not connected");
+    store.applyDecision(await answerDecision(decision.id, option, "task", bootstrap, () => store.refreshBootstrap()));
+  }, [store]);
+  const shown = useMemo(() => ({ ...subsessions, decisions, choose }), [subsessions, decisions, choose]);
   return <ChunkBoundary what={t("header.tasks")} className="flex min-h-0 flex-1 flex-col">
-    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={subsessions}
+    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={shown}
       openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} onShowAmbient={onShowAmbient} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
   </ChunkBoundary>;
 }

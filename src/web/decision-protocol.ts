@@ -39,9 +39,12 @@ export interface WebPickedAnswer { /** `WebDecision.id`. */ id: number; question
 /**
  * A pick (POST /api/v1/decisions/<id>/answer): which option, never its words.
  * `requestId`: new for each click; the same one again changes nothing.
+ * `to: "task"`: picked on the page of the task that asks (`WebSubsessionDetail.decision`),
+ * and told to that task, as a message written there is. Absent: told to the
+ * conversation the question was put in.
  * `client`: set by the HTTP layer from `X-Tomo-Client` only.
  */
-export const decisionAnswerSchema = z.object({ requestId: z.uuid(), option: z.number().int().min(0).max(99), client: z.literal("ios").optional() }).strict();
+export const decisionAnswerSchema = z.object({ requestId: z.uuid(), option: z.number().int().min(0).max(99), to: z.literal("task").optional(), client: z.literal("ios").optional() }).strict();
 export type WebDecisionAnswer = z.infer<typeof decisionAnswerSchema>;
 /** The question as it stands now: with this pick, or with whatever settled it first. */
 export interface WebDecisionResult { decision: WebDecision }

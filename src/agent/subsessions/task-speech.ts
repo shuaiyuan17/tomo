@@ -113,7 +113,7 @@ export class TaskSpeech {
       // A group's question stays words: its members can read it, and only the owner's chat takes an answer.
       if (waiting && choices && !isGroupSessionKey(record.parentKey)) this.deps.questions?.taskAsked(record.parentKey, record.id, at, question, choices);
       return t.outcome.ok;
-    }, choices !== undefined);
+    }, choices && isDmSessionKey(record.parentKey) ? question : undefined);
     if (result.ok && waiting) this.host.safely(() => after?.(), "take back the question an ask replaced");
     if (!result.ok) return result;
     if (!waiting) {
@@ -208,8 +208,9 @@ export class TaskSpeech {
    * write is taken back and the task told to retry. Named by its words, so a
    * retry while the first is unread adds nothing. `commit` (task_ask's wait)
    * runs right after the save with no await; if it declines, the note goes.
+   * `bare`: the question without its options, for the task's conversation: its page shows those as rows.
    */
-  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, withOptions = false): SpeakResult {
+  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, bare?: string): SpeakResult {
     const at = this.host.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
@@ -241,7 +242,7 @@ export class TaskSpeech {
     const together = !already && !!commit;
     let refused = false;
     if (!already) {
-      const note = formatMessageNote(record, kind, body, name, this.host.inflight.get(record.id)?.retry === true, this.host.traitsOf(record).localFiles, withOptions && isDmSessionKey(record.parentKey));
+      const note = formatMessageNote(record, kind, body, name, this.host.inflight.get(record.id)?.retry === true, this.host.traitsOf(record).localFiles, bare !== undefined);
       let saved = false;
       try {
         saved = together
@@ -287,7 +288,7 @@ export class TaskSpeech {
       // the panel (marked so the mirror does not show it twice).
       this.host.safely(() => this.store.update(record.id, (r) => {
         r.sent.push({ at, kind, text: body, via: "main" });
-        pushConversation(r, { at, from: "task", kind, text: truncate(body, CONVERSATION_TEXT_MAX), noted: true });
+        pushConversation(r, { at, from: "task", kind, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
     if (kind === "notify") {

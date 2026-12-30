@@ -142,7 +142,7 @@ export interface WebSubsession {
   id: string;
   title: string;
   status: WebSubsessionStatus;
-  /** Set when status is `waiting`, except while it waits on the main session's answer to its question. */
+  /** Set when status is `waiting`, except while its question is the main session's to answer: `owner` once that session put it to the owner with options and until they pick one. */
   waitingOn?: "owner" | "external";
   /** Finished, and its report asks the owner to do this: shown as "Needs you" until done. */
   ownerAction?: string;
@@ -234,6 +234,8 @@ export interface WebSubsessionDetail extends WebSubsession {
   /** The owner's own words, quoted at spawn. */
   quote?: string[];
   waitingReason?: string;
+  /** The question with options it waits on, one of the owner's own conversation: `open` (before Tomo put it to the owner too) or `picked`. Answered with `to: "task"`. */
+  decision?: WebDecision;
   conversation: WebSubsessionEntry[];
   /** The steps not done, in order: still ahead in an open task, all `left` in a finished one. Absent when none, or cancelled or failed. */
   plan?: WebSubsessionPlanStep[];

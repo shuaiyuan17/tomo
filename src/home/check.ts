@@ -1,9 +1,11 @@
 import type { core } from "zod";
 import {
-  ASSET_NAME, CONDITIONS, homeSceneSchema, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_OTHERS, MAX_REACTIONS, MAX_SCENE_BYTES, MAX_SIGN_CHARS,
+  ASSET_NAME, CONDITIONS, homeSceneSchema, MODEL_NAME, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_OTHERS, MAX_REACTIONS, MAX_SCENE_BYTES, MAX_SIGN_CHARS,
   MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, SHAPES, SIGN_VALUES, SMOOTHABLE, type HomePart, type HomeReaction, type HomeScene,
 } from "./scene.js";
-import { centre, num, perAxis, placeScene, roomBox, vec, whatOf, type Box, type Placement, type Vec3 } from "./geometry.js";
+import { centre, num, perAxis, placeScene, roomBox, vec, whatOf, type Box, type ModelSizes, type Placement, type Vec3 } from "./geometry.js";
+import { budgetModels, type HomeModelMeta } from "./model.js";
+import { MAX_WAITING_DRAWN } from "./waiting.js";
 import { describeReaction } from "./floor-plan.js";
 import { NAV_MAX_HOP, type Hurdle } from "./nav.js";
 import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, type CharacterPlace, type Unreachable } from "./reach.js";
@@ -21,12 +23,18 @@ export interface HomeCheckResult {
   scene?: HomeScene;
   problems: string[];
   warnings: string[];
+  /** The models this scene draws, by file name; one it names that is not here is left out of the room, and a warning says why. Only with `options.models`. */
+  models?: Record<string, HomeModelMeta>;
 }
 export interface HomeCheckOptions {
   /** Files present in `home/assets/`. Undefined: pictures are not checked against the folder. */
   assets?: ReadonlySet<string>;
   /** Files in `home/assets/` that cannot be used, with the reason (files.ts listHomeAssets). */
   refusedAssets?: ReadonlyMap<string, string>;
+  /** Model files in `home/assets/` that can be used, as model.ts judged them. Undefined: models are not checked, and none counts as drawn. */
+  models?: ReadonlyMap<string, HomeModelMeta>;
+  /** Model files there that cannot be used, with the reason. */
+  refusedModels?: ReadonlyMap<string, string>;
 }
 
 /** At most this many problems (and warnings) are listed; the rest are counted. */
@@ -36,7 +44,7 @@ const FAR_OUTSIDE_M = 1;
 /** The pet's mood words; a `pet:` condition naming another can never hold. */
 export { PET_MOODS };
 
-const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "background", "size", "smooth", "scale", "at", "turn", "color", "on", "reactions", "parts"];
+const PART_KEYS = ["id", "shape", "kind", "picture", "sign", "window", "model", "background", "size", "smooth", "scale", "at", "turn", "color", "on", "reactions", "parts"];
 const KNOWN_KEYS = [...PART_KEYS, "version", "name", "room", "light", "kinds", "objects", "spots", "characters", "floor", "walls", "backdrop",
   "angle", "level", "when", "do", "amount", "speed", "facing", "tomo", "visitors", "pet", "spot", "rules", "overflow", "walk", "wander", "radius", "every", "others", "height"];
 /** The smallest a sign's text is drawn, as a share of the panel's height, before it is cut with an ellipsis. */
@@ -49,10 +57,11 @@ class Report {
   warnings: string[] = [];
   problem(text: string): void { this.problems.push(text); }
   warn(text: string): void { this.warnings.push(text); }
+  models: Record<string, HomeModelMeta> | undefined;
   result(scene?: HomeScene): HomeCheckResult {
     const clip = (list: string[]) => list.length <= MAX_LISTED ? list : [...list.slice(0, MAX_LISTED), `…and ${list.length - MAX_LISTED} more like these.`];
     const ok = this.problems.length === 0 && scene !== undefined;
-    return { ok, ...(ok ? { scene } : {}), problems: clip(this.problems), warnings: clip(this.warnings) };
+    return { ok, ...(ok ? { scene } : {}), problems: clip(this.problems), warnings: clip(this.warnings), ...(this.models ? { models: this.models } : {}) };
   }
 }
 
@@ -129,6 +138,7 @@ function shown(value: unknown): string {
 function formatHint(field: string | undefined, parent: string | undefined): string {
   if (field && ["color", "background", "floor", "walls", "backdrop"].includes(field)) return "a colour written as # and six hex digits, like #a9825b";
   if (field === "picture") return `a file name in home/assets/ (lowercase, ending .png, .jpg, .webp or .svg, like ${shown("poster.png")})`;
+  if (field === "model") return `a file name in home/assets/ (lowercase, ending .glb, like ${shown("lamp.glb")})`;
   if (field === "when" || parent === "when") return `a condition from the list (${CONDITIONS.join(", ")}), optionally with not: in front, or pet:<mood>`;
   return "lowercase letters, digits and dashes, starting with a letter, at most 40 characters (like desk-lamp)";
 }
@@ -183,6 +193,9 @@ function describeIssue(issue: core.$ZodIssue, root: unknown): string {
     case "invalid_format":
       if (field === "picture" && typeof value === "string" && !ASSET_NAME.test(value)) {
         return `${place}: ${shown(value)} is not a picture name; it must be ${formatHint(field, at.parent)}, with no folder in front.`;
+      }
+      if (field === "model" && typeof value === "string" && !MODEL_NAME.test(value)) {
+        return `${place}: ${shown(value)} is not a model name; it must be ${formatHint(field, at.parent)}, with no folder in front and never an address: a model is a file in home/assets/.`;
       }
       return `${place}: ${shown(value)} should be ${formatHint(field, at.parent)}.`;
     case "invalid_key":
@@ -252,6 +265,8 @@ interface PartRules {
   readonly visitorKinds: ReadonlySet<string>;
   readonly bodyKinds: ReadonlySet<string>;
   readonly options: HomeCheckOptions;
+  /** The models that are drawn (undefined: not checked). */
+  readonly drawn: ModelSizes | undefined;
 }
 
 function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report): void {
@@ -262,7 +277,8 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
   if (kindNames.length > MAX_KINDS) report.problem(`kinds has ${kindNames.length} entries; the most is ${MAX_KINDS}. Merge kinds that look alike.`);
   if (Object.keys(spots).length > MAX_SPOTS) report.problem(`spots has ${Object.keys(spots).length} entries; the most is ${MAX_SPOTS}. Remove spots nothing uses.`);
 
-  const rules: PartRules = { kinds, firstId: topLevelIds(scene, report), visitorKinds: bodyKindSet(scene, "visitors"), bodyKinds: bodyKindSet(scene, "all"), options };
+  const drawn = checkModelBudget(scene, options, report);
+  const rules: PartRules = { kinds, firstId: topLevelIds(scene, report), visitorKinds: bodyKindSet(scene, "visitors"), bodyKinds: bodyKindSet(scene, "all"), options, drawn };
   const visits = everyPart(scene, kinds);
   for (const visit of visits) checkPart(visit, rules, report);
   const usedKinds = new Set(visits.flatMap(({ part }) => (part.kind !== undefined ? [part.kind] : [])));
@@ -271,8 +287,62 @@ function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report)
   checkCounts(scene, report);
   checkCharacters(scene, usedKinds, report);
   for (const name of kindNames) if (!usedKinds.has(name)) report.warn(`kinds.${name} is defined but nothing uses it; remove it, or use it with "kind": ${JSON.stringify(name)}.`);
-  checkPlacement(scene, report);
-  if (report.problems.length === 0) checkReach(scene, report);
+  checkPlacement(scene, drawn, report);
+  if (report.problems.length === 0) checkReach(scene, drawn, report);
+}
+
+/**
+ * How often each model is placed, kinds expanded, in the order they first
+ * appear. A character's body counts once; a visitor's as often as visitors
+ * are drawn (every seat, and the queue at `overflow`), by the heaviest of
+ * the visitor kinds.
+ */
+export function placedModels(scene: HomeScene): Map<string, number> {
+  const kinds = new Map(Object.entries(scene.kinds ?? {}));
+  const memo = new Map<string, Map<string, number>>();
+  const add = (into: Map<string, number>, from: ReadonlyMap<string, number>, times = 1) => { for (const [name, n] of from) into.set(name, Math.min(1e9, (into.get(name) ?? 0) + n * times)); };
+  const ofKind = (name: string, stack: string[]): Map<string, number> => {
+    const known = memo.get(name);
+    if (known) return known;
+    const kind = kinds.get(name);
+    const found = new Map<string, number>();
+    if (!kind || stack.includes(name)) return found;
+    for (const part of kind.parts) add(found, ofPart(part, [...stack, name]));
+    memo.set(name, found);
+    return found;
+  };
+  const ofPart = (part: HomePart, stack: string[]): Map<string, number> => {
+    const found = new Map<string, number>();
+    if (part.model !== undefined) found.set(part.model, 1);
+    if (part.kind !== undefined) add(found, ofKind(part.kind, stack));
+    for (const sub of part.parts ?? []) add(found, ofPart(sub, stack));
+    return found;
+  };
+  const placed = new Map<string, number>();
+  for (const object of scene.objects) add(placed, ofPart(object, []));
+  for (const [, mover] of moversOf(scene)) add(placed, ofKind(mover.kind, []));
+  const visitors = scene.characters?.visitors;
+  if (visitors) {
+    const drawn = visitors.spots.length + (visitors.overflow !== undefined ? MAX_WAITING_DRAWN : 0);
+    const heaviest = new Map<string, number>();
+    for (const kind of new Set([visitors.kind, ...Object.values(visitors.kinds ?? {})])) for (const [name, n] of ofKind(kind, [])) heaviest.set(name, Math.max(heaviest.get(name) ?? 0, n));
+    add(placed, heaviest, drawn);
+  }
+  return placed;
+}
+
+/** The models a scene draws from the usable files there are: each named file that exists and can be used, as far as the room's totals go (model.ts). */
+export function drawnModels(scene: HomeScene, models: ReadonlyMap<string, HomeModelMeta>): { drawn: Map<string, HomeModelMeta>; over: Map<string, string> } {
+  return budgetModels(placedModels(scene), models);
+}
+
+/** A model over the room's totals is left out, and said once. */
+function checkModelBudget(scene: HomeScene, options: HomeCheckOptions, report: Report): ModelSizes | undefined {
+  if (!options.models) return undefined;
+  const { drawn, over } = drawnModels(scene, options.models);
+  for (const [name, reason] of over) report.warn(`model ${JSON.stringify(name)} is not drawn (the rest of the room is): ${reason}. Place fewer models, or lighter ones.`);
+  report.models = Object.fromEntries(drawn);
+  return drawn;
 }
 
 /** Each top-level id and the first object that has it; a repeated one is a problem. */
@@ -302,14 +372,15 @@ function everyPart(scene: HomeScene, kinds: Map<string, HomeKind>): Visit[] {
 
 function checkPart({ part, place, top, kind }: Visit, rules: PartRules, report: Report): void {
   const what = whatOf(part);
-  if (what.length > 1) report.problem(`${place}: it is a ${what.join(" and a ")} at once; a part is exactly one of shape, kind, picture, sign or window. Split it into separate parts.`);
-  if (what.length === 0 && !(part.parts?.length)) report.problem(`${place}: it is nothing: give it a shape, kind, picture, sign or window, or parts to group.`);
+  if (what.length > 1) report.problem(`${place}: it is a ${what.join(" and a ")} at once; a part is exactly one of shape, kind, picture, sign, window or model. Split it into separate parts.`);
+  if (what.length === 0 && !(part.parts?.length)) report.problem(`${place}: it is nothing: give it a shape, kind, picture, sign, window or model, or parts to group.`);
   if (part.kind !== undefined && !rules.kinds.has(part.kind)) {
     const kindNames = [...rules.kinds.keys()];
     report.problem(`${place}: kind ${JSON.stringify(part.kind)} is not defined${didYouMean(part.kind, kindNames)}; add it under kinds or use one of ${kindNames.length ? kindNames.join(", ") : "(none defined)"}.`);
   }
   if (part.on !== undefined) checkOn(part, place, top, rules.firstId, report);
   if (part.picture !== undefined) checkPicture(part.picture, place, rules.options, report);
+  if (part.model !== undefined) checkModel(part, place, rules.options, report);
   warnIdleFields(part, place, what, report);
   if (part.sign !== undefined) checkSign(part, place, kind !== undefined && rules.visitorKinds.has(kind), report);
   (part.reactions ?? []).forEach((reaction, i) => checkReaction(reaction, `${place}.reactions[${i}]`, kind, rules.bodyKinds, report));
@@ -317,7 +388,13 @@ function checkPart({ part, place, top, kind }: Visit, rules: PartRules, report: 
 
 /** size, smooth and background where they do nothing (`what`: what the part is). */
 function warnIdleFields(part: HomePart, place: string, what: readonly string[], report: Report): void {
-  if (part.size !== undefined && !what.some((w) => w === "shape" || w === "picture" || w === "sign" || w === "window")) {
+  if (part.model !== undefined) {
+    const idle = [...(part.size !== undefined ? ["size"] : []), ...(part.color !== undefined ? ["color"] : [])];
+    if (idle.length) report.warn(`${place}: ${idle.join(" and ")} ${idle.length > 1 ? "do" : "does"} nothing on a model: it has the size and colours of its file; to make it bigger or smaller use "scale" (like "scale": 0.5). Remove ${idle.length > 1 ? "them" : "it"} here.`);
+    const recolour = (part.reactions ?? []).find((r) => r.do === "glow" || r.do === "tint");
+    if (recolour) report.warn(`${place}: ${recolour.do} does not change a model (it keeps its file's own materials); show, hide, bob, spin, swing and pulse do. Remove it, or put a shape beside the model to ${recolour.do}.`);
+  }
+  if (part.size !== undefined && part.model === undefined && !what.some((w) => w === "shape" || w === "picture" || w === "sign" || w === "window")) {
     report.warn(`${place}: size means nothing on a ${what.includes("kind") ? "kind instance" : "group"}; to make it bigger or smaller use "scale" (like "scale": 1.5), which grows it and everything in it.`);
   }
   if (part.smooth && !(part.shape && (SMOOTHABLE.includes(part.shape) || part.shape === "rounded-box" || part.shape === "capsule"))) {
@@ -336,6 +413,15 @@ function checkPicture(picture: string, place: string, options: HomeCheckOptions,
   const refused = options.refusedAssets?.get(picture);
   if (refused) report.problem(`${place}: picture ${JSON.stringify(picture)} is in home/assets/ but cannot be used: ${refused}. Replace the file, or remove the picture.`);
   else if (options.assets && !options.assets.has(picture)) report.problem(`${place}: picture ${JSON.stringify(picture)} is not in home/assets/; put the image file there under exactly that name, or remove the picture.`);
+}
+
+/** A model that is missing or refused costs only itself: a warning, never a problem. */
+function checkModel(part: HomePart, place: string, options: HomeCheckOptions, report: Report): void {
+  const model = part.model!;
+  if (!options.models) return;
+  const refused = options.refusedModels?.get(model);
+  if (refused) report.warn(`${place}: model ${JSON.stringify(model)} is in home/assets/ but cannot be used: ${refused}. It is not drawn (the rest of the room is); replace the file, or remove this part.`);
+  else if (!options.models.has(model)) report.warn(`${place}: model ${JSON.stringify(model)} is not in home/assets/, so it is not drawn (the rest of the room is); put the .glb file there under exactly that name, or remove this part.`);
 }
 
 /** `at`: the reaction's place in words. */
@@ -549,13 +635,19 @@ function outsideBy(point: Readonly<Vec3>, room: Box): { axis: Axis; side: "min" 
 }
 const WALL = [["left wall", "right wall"], ["floor", "ceiling"], ["back wall", "front (the viewer's side)"]] as const;
 
-function checkPlacement(scene: HomeScene, report: Report): void {
+function checkPlacement(scene: HomeScene, models: ModelSizes | undefined, report: Report): void {
   const room = roomBox(scene);
   const [w, h, d] = scene.room.size;
   const extent = `the room is ${num(w)} m wide (x from ${num(-w / 2)} to ${num(w / 2)}), ${num(h)} m high and ${num(d)} m deep (z from ${num(-d / 2)} to ${num(d / 2)})`;
-  const placement = placeScene(scene);
+  const placement = placeScene(scene, models);
   const name = ({ index, part }: { index: number; part: HomePart }) => `objects[${index}]${part.id ? ` ${JSON.stringify(part.id)}` : ""}`;
   for (const object of placement.objects) {
+    // A model made in other units (centimetres, millimetres) comes out many times too big.
+    const huge = object.leaves.find((leaf) => leaf.part.model !== undefined && AXES.some((axis) => leaf.box.max[axis] - leaf.box.min[axis] > scene.room.size[axis] + 0.01));
+    if (huge) {
+      const sides = perAxis(huge.box.max, huge.box.min, (hi, lo) => hi - lo);
+      report.warn(`${name(object)}: model ${JSON.stringify(huge.part.model)} is ${num(sides[0])} m wide, ${num(sides[1])} m high and ${num(sides[2])} m deep as placed, larger than the room; ${extent}. Make it smaller with "scale" (0.1 to 10; a group around it can scale again).`);
+    }
     for (const leaf of object.leaves) {
       const at = centre(leaf.box);
       const out = outsideBy(at, room);
@@ -594,8 +686,8 @@ function checkPlacement(scene: HomeScene, report: Report): void {
 }
 
 /** Warnings only: the page fades the character out and in there instead. */
-function checkReach(scene: HomeScene, report: Report): void {
-  const reach = new SceneReach(scene);
+function checkReach(scene: HomeScene, models: ModelSizes | undefined, report: Report): void {
+  const reach = new SceneReach(scene, placeScene(scene, models));
   const room = scene.room.size;
   const extent = `x from ${num(-room[0] / 2)} to ${num(room[0] / 2)}, z from ${num(-room[2] / 2)} to ${num(room[2] / 2)}`;
   const say = (found: Unreachable, at: CharacterPlace, radius: number, stuck: boolean, many: boolean) => {

@@ -512,6 +512,56 @@ describe("one row per note", () => {
   });
 });
 
+describe("moving some of one session's notes to another (a task that changes whom it answers to)", () => {
+  const mine = (note: string) => note.startsWith("s1:");
+  function queues(dir: string) {
+    const store = makeSessionStore(dir);
+    const queue = new PendingNotesQueue(store);
+    for (const note of ["s1: asks", "s2: other task's", "s1: news"]) queue.queueNote("space:c1", note);
+    queue.queueNote("dm:alice", "alice's own");
+    return { store, queue };
+  }
+
+  it("takes the unread ones that match, in order, to the end of the other queue, with what is added on each side and the companion write: one commit", () => {
+    const dir = freshDir();
+    const { queue } = queues(dir);
+    let also = 0;
+    const moved = queue.moveNotesWith("space:c1", "dm:alice", mine, (note) => `${note} (owner's)`, (notes) => ({ from: [`left: ${notes.length}`], to: ["arrived"] }), () => { also += 1; });
+    expect(moved).toEqual(["s1: asks", "s1: news"]);
+    expect(also).toBe(1);
+    const fresh = makeSessionStore(dir);
+    expect(fresh.getPendingNotes("space:c1")).toEqual(["s2: other task's", "left: 2"]);
+    expect(fresh.getPendingNotes("dm:alice")).toEqual(["alice's own", "s1: asks (owner's)", "s1: news (owner's)", "arrived"]);
+    expect(queue.peekNotes("space:c1")).toEqual(["s2: other task's", "left: 2"]);
+    expect(queue.moveNotesWith("dm:alice", "dm:alice", mine, (n) => n, () => ({ from: [], to: [] }), () => {})).toBeUndefined();
+  });
+
+  it("leaves with its turn a note a turn already took: read there, it does not come along", () => {
+    const dir = freshDir();
+    const { store, queue } = queues(dir);
+    const prefix = queue.drain("space:c1");
+    queue.queueNote("space:c1", "s1: later");
+    expect(queue.moveNotesWith("space:c1", "dm:alice", mine, (n) => n, () => ({ from: [], to: [] }), () => {})).toEqual(["s1: later"]);
+    expect(store.getPendingNotes("dm:alice")).toEqual(["alice's own", "s1: later"]);
+    // The turn's batch is still the session's until it settles.
+    expect(store.getPendingNotes("space:c1").length).toBe(3);
+    queue.settle("space:c1", prefix);
+    expect(store.getPendingNotes("space:c1")).toEqual([]);
+  });
+
+  it("moves nothing when the companion write throws: both queues are as they were, on disk and in memory", () => {
+    const dir = freshDir();
+    const { queue } = queues(dir);
+    const moved = queue.moveNotesWith("space:c1", "dm:alice", mine, (n) => n, () => ({ from: ["left"], to: ["arrived"] }), () => { throw new Error("the record would not write"); });
+    expect(moved).toBeUndefined();
+    const fresh = makeSessionStore(dir);
+    expect(fresh.getPendingNotes("space:c1")).toEqual(["s1: asks", "s2: other task's", "s1: news"]);
+    expect(fresh.getPendingNotes("dm:alice")).toEqual(["alice's own"]);
+    expect(queue.peekNotes("space:c1")).toEqual(["s1: asks", "s2: other task's", "s1: news"]);
+    expect(queue.peekNotes("dm:alice")).toEqual(["alice's own"]);
+  });
+});
+
 describe("re-keying a session", () => {
   function linked(dir: string) {
     const store = makeSessionStore(dir);

@@ -45,7 +45,7 @@ export const common = {
     },
     deleteTitle: "Delete {{title}}?", deleteBody: "It leaves the sidebar and can no longer be opened. Its conversation, instructions and memory stay on this Mac; nothing is erased.",
     deleteConfirm: "Delete", deleteFailed: "Couldn't delete it. Try again.",
-    deleteHasTasks_one: "It still has {{n}} sub-session that is open or needs you. Cancel it, or do what it asks and mark it done, then delete.", deleteHasTasks_other: "It still has {{n}} sub-sessions that are open or need you. Cancel them, or do what they ask and mark them done, then delete.",
+    deleteHasTasks_one: "It still has {{n}} sub-session that is open or needs you. Cancel it, ask {{agent}} in your main chat to move it there, or do what it asks and mark it done, then delete.", deleteHasTasks_other: "It still has {{n}} sub-sessions that are open or need you. Cancel them, ask {{agent}} in your main chat to move them there, or do what they ask and mark them done, then delete.",
     error: {
       space_title_invalid: "Give it a name of up to 60 characters.", space_icon_invalid: "Pick an icon, or type one emoji.", space_limit: "You have as many spaces as Tomo keeps.",
       space_changed: "The instructions changed elsewhere. Close and open them again.", space_instructions_too_large: "That is longer than a space's instructions can be.",

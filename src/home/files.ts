@@ -1,6 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { ASSET_NAME, MAX_SCENE_BYTES, MODEL_NAME } from "./scene.js";
+import { pictureRefusal } from "./image-size.js";
+import { PICTURE_LIMITS } from "./model-limits.js";
 import { inspectGlb, MODEL_HEAD_BYTES, MODEL_LIMITS, type HomeModelMeta, type ModelInspection } from "./model.js";
 import { sniffImageType } from "../web/image-type.js";
 
@@ -176,9 +178,35 @@ function readAsset(dir: string, name: string, headOnly?: number): { bytes: Buffe
     if (!headOnly && length !== stat.size) return { error: "it changed while being read" };
     const type = assetType(name, bytes.subarray(0, length));
     if (!type) return { error: `its content is not the kind of image its name ends with (.${name.split(".").pop()})` };
+    const refusal = type === "image/svg+xml" ? undefined : pictureSized(fd, join(dir, name), stat, bytes.subarray(0, length));
+    if (refusal) return { error: refusal };
     return { bytes: bytes.subarray(0, length), type, stat };
   } catch { return { error: "it cannot be read" }; }
   finally { closeSync(fd); }
+}
+
+/**
+ * What a picture's own header says of its size in pixels, kept like a
+ * model's verdict for as long as the file is the same one: the header (which
+ * in a JPEG may lie a long way in) is read once per change. Per process.
+ */
+const sized = new Map<string, { stamp: string; refusal: string | undefined }>();
+/** How many pictures' headers were sized since the process started (tests). */
+export const pictureReads = { count: 0 };
+
+/** Why a raster picture cannot be used for its pixels; undefined when it can. `had`: the bytes of its start already read. */
+function pictureSized(fd: number, path: string, stat: Stats, had: Buffer): string | undefined {
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  const known = sized.get(path);
+  if (known?.stamp === stamp) return known.refusal;
+  const want = Math.min(stat.size, PICTURE_LIMITS.headBytes);
+  let head = had;
+  if (had.length < want) { head = Buffer.alloc(want); head = head.subarray(0, fill(fd, head)); }
+  pictureReads.count++;
+  const refusal = pictureRefusal(head);
+  if (sized.size >= MAX_JUDGED) sized.clear();
+  sized.set(path, { stamp, refusal });
+  return refusal;
 }
 
 /** A picture for the browser, or undefined (not found, refused). */

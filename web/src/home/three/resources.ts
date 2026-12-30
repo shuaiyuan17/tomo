@@ -4,6 +4,7 @@ import type { HomeShape } from "../../../../src/home/scene.js";
 import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { Vec3 } from "../evaluate.js";
 import { softBox } from "./soft-box.js";
+import { checkedPicture } from "../picture-source.js";
 
 /**
  * Geometry, materials and textures shared across a scene: one unit geometry
@@ -117,8 +118,9 @@ export class Resources {
   }
 
   /**
-   * `home/assets/<name>`, only ever loaded as an image, drawn to a canvas no
-   * larger than PICTURE_MAX_PX. `use` runs once it is there (now, if it is).
+   * `home/assets/<name>`, only ever loaded as an image, and only once its
+   * own header has said it is no larger than PICTURE_LIMITS; drawn to a canvas
+   * no larger than PICTURE_MAX_PX. `use` runs once it is there (now, if it is).
    */
   picture(name: string, use: (texture: Texture) => void): void {
     const known = this.pictures.get(name);
@@ -129,6 +131,7 @@ export class Resources {
     const image = new Image();
     image.decoding = "async";
     image.onload = () => {
+      release();
       if (this.disposed) return;
       const natural = Math.max(image.naturalWidth, image.naturalHeight);
       const scale = natural ? Math.min(1, PICTURE_MAX_PX / natural) : 1;
@@ -140,11 +143,15 @@ export class Resources {
       for (const waiting of entry.waiting.splice(0)) waiting(entry.texture);
       this.onChange();
     };
-    // A missing or unreadable picture keeps its blank panel.
-    image.onerror = () => { entry.waiting = []; };
-    const url = this.assetUrl(name);
-    if (typeof url === "string") image.src = url;
-    else url.then((ready) => { if (!this.disposed) image.src = ready; }, () => { entry.waiting = []; });
+    // A missing, unreadable or refused picture keeps its blank panel.
+    let release = (): void => {};
+    image.onerror = () => { release(); entry.waiting = []; };
+    // Its header is read first (picture-source.ts): one too large in pixels, or that does not say, is never handed to the browser to decode.
+    Promise.resolve(this.assetUrl(name)).then(checkedPicture).then((source) => {
+      release = source.release;
+      if (this.disposed) { release(); return; }
+      image.src = source.src;
+    }, () => { entry.waiting = []; });
   }
 
   /**

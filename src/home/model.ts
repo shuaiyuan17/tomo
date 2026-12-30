@@ -14,7 +14,8 @@
  * skins, morph targets and cameras are not read: the model stands still.
  */
 
-import { drawnTextures, imageOver, imagePixelSize } from "./model-image.js";
+import { imagePixelSize } from "./image-size.js";
+import { drawnTextures, imageOver } from "./model-image.js";
 import { MODEL_EXTENSIONS, MODEL_LIMITS } from "./model-limits.js";
 
 export { MODEL_EXTENSIONS, MODEL_LIMITS };

@@ -10,7 +10,7 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
-import { makeCubeGlb } from "../helpers/glb.js";
+import { flatPng, makeCubeGlb, pngHeader } from "../helpers/glb.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -75,7 +75,7 @@ async function magenta(reader: Page): Promise<number> {
   }, shot);
 }
 
-it("a room without models fetches no model code; one with a model fetches it and draws the model; a bad model is left out and the room stays", async () => {
+it("a room without models fetches no model code; one with a model fetches it and draws the model; a bad model is left out and the room stays; a hung picture is drawn", async () => {
   const reader = await browser.newPage();
   const view = page.getByTestId("home-view");
 
@@ -124,4 +124,15 @@ it("a room without models fetches no model code; one with a model fetches it and
   await browserExpect(page.getByText("Without it again")).toBeVisible();
   await browserExpect.poll(() => magenta(reader), { timeout: 20_000 }).toBe(0);
   await browserExpect(view).toHaveAttribute("data-state", "ready");
+
+  // 5. A hung picture, a real PNG: read by the page's own request, its header looked at, then drawn from those bytes.
+  writeFileSync(join(homeDir, "assets", "flat.png"), flatPng(64, [255, 0, 255]));
+  // One whose header says 16,000 by 16,000 is not served at all.
+  writeFileSync(join(homeDir, "assets", "huge.png"), pngHeader(16_000, 16_000));
+  writeFileSync(join(homeDir, "scene.json"), JSON.stringify({ ...mine, name: "With a picture", objects: [...mine.objects, { picture: "flat.png", size: [1.6, 1.2, 0.03], at: [0, 1.2, -2.9] }] }));
+  await browserExpect(page.getByText("With a picture")).toBeVisible();
+  await browserExpect.poll(() => magenta(reader), { timeout: 20_000 }).toBeGreaterThan(1_500);
+  expect(requested.filter((path) => path === "/api/v1/home/assets/flat.png")).toHaveLength(1);
+  expect(await page.evaluate(() => fetch("/api/v1/home/assets/huge.png").then((r) => r.status))).toBe(404);
+  await browserExpect(page.getByText(/latest change has a problem/)).toHaveCount(0);
 }, ROOM_TEST_TIMEOUT_MS);

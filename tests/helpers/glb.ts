@@ -1,3 +1,5 @@
+import { crc32, deflateSync } from "node:zlib";
+
 /**
  * Tiny .glb files built in code, for the home's model tests: one triangle's
  * three points, drawn `triangles` times through its index list, under one
@@ -107,4 +109,19 @@ export function webpHeader(width: number, height: number): Buffer {
   head.write("RIFF", 0, "latin1"); head.writeUInt32LE(22, 4); head.write("WEBPVP8X", 8, "latin1"); head.writeUInt32LE(10, 16);
   head.writeUIntLE(width - 1, 24, 3); head.writeUIntLE(height - 1, 27, 3);
   return head;
+}
+
+/** A real, whole PNG of one flat colour, `side` pixels square (zlib and crc32 are Node's own). */
+export function flatPng(side: number, rgb: [number, number, number]): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(8 + data.length + 4);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0); head.writeUInt32BE(side, 4); head.writeUInt8(8, 8); head.writeUInt8(2, 9);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(side * 3, Buffer.from(rgb))]);
+  const pixels = Buffer.concat(Array.from({ length: side }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", head), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
 }

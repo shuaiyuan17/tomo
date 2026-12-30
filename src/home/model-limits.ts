@@ -1,6 +1,7 @@
 /**
  * The limits on 3D models in the home (model.ts judges a file by them, the
- * page's reader holds them again), and the glTF extensions that are read.
+ * page's reader holds them again), the glTF extensions that are read, and
+ * the size in pixels a hung picture may have.
  * On their own, with nothing else in the module: the page loads these few
  * numbers with the room, and everything else about models only on demand.
  */
@@ -56,3 +57,21 @@ export const MODEL_LIMITS = {
 
 /** The one extension the page's reader acts on (web/src/home/three/models.ts): a single number, how strongly a material glows. */
 export const MODEL_EXTENSIONS: readonly string[] = ["KHR_materials_emissive_strength"];
+
+/**
+ * A picture hung in the room (`home/assets/<name>`, PNG, JPEG or WebP; an
+ * SVG has no pixels of its own and is drawn at the size it is shown).
+ * Provisional, like the limits above: not measured on a phone.
+ */
+export const PICTURE_LIMITS = {
+  /**
+   * The longer side, in pixels, read from the picture's own header. A
+   * picture is drawn at 1024 at most, but the browser decodes it whole
+   * first, four bytes a pixel: at this side, 64 MiB at most. Twice the side
+   * of a model's image, so a photo as a phone or a camera saves it small
+   * enough to be a picture at all (files.ts MAX_ASSET_BYTES) still passes.
+   */
+  side: 4_096,
+  /** The most of a picture read to find its size (a JPEG's comes after its EXIF block and preview). */
+  headBytes: 256 * 1024,
+} as const;

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { AllDeps } from "../../all-deps.js";
 import type { Channel } from "../../channels/types.js";
-import type { WebSubsessionAccess } from "../../channels/web.js";
+import type { WebSubsessionAccess, WebSubsessionScope } from "../../channels/web.js";
 import { config } from "../../config.js";
 import { EFFORT_LEVELS, type EffortLevel } from "../../config/models.js";
 import { redactionReady } from "../../credentials/redactor.js";
@@ -13,6 +13,7 @@ import { resolveGroupPolicy } from "../../permissions/group-policy.js";
 import type { OwnerRouter } from "../../router.js";
 import type { SessionStore } from "../../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { projectOf } from "../../spaces/project.js";
 import { markOwnerAudience } from "../../tomo-event.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import type { QuotaGateReader } from "../../usage/limits-log.js";
@@ -45,7 +46,7 @@ import type { SubsessionRecord } from "./types.js";
 import type { SubsessionWakes } from "./wakes.js";
 
 export interface SubsessionWiringDeps {
-  sessions: Pick<SessionStore, "registryReadable" | "hasSessionLink" | "ensureEntry" | "clearSdkSessionId" | "listActiveEntries" | "getEntry">;
+  sessions: Pick<SessionStore, "registryReadable" | "hasSessionLink" | "ensureEntry" | "clearSdkSessionId" | "listActiveEntries" | "getEntry" | "get">;
   router: Pick<OwnerRouter, "ownerSessionKey">;
   usageLedger: UsageLedger;
   quotaGate: QuotaGateReader;
@@ -72,6 +73,21 @@ export interface SubsessionWiringDeps {
 }
 
 /**
+ * Names a project's tasks for a view: its conversation and title, undefined for a key that is no project.
+ * One spaces read per key for the view it is made for.
+ */
+function projectNamer(): NonNullable<SubsessionViewer["projects"]> {
+  const known = new Map<string, { sessionId: string; title: string } | undefined>();
+  return (key) => {
+    if (!known.has(key)) {
+      const project = projectOf(key);
+      known.set(key, project ? { sessionId: webSessionId(key), title: project.title } : undefined);
+    }
+    return known.get(key);
+  };
+}
+
+/**
  * Wires `SubsessionService`, its managed/ACP backends, pull-request watch,
  * task-turn execution, and the owner's web Tasks rail adapter.
  */
@@ -91,8 +107,9 @@ export class SubsessionWiring {
         const scope = this.deps.router.ownerSessionKey();
         if (!scope) return [];
         if (!service.available()) throw new Error("the sub-session table is not available");
-        const records = service.list(scope);
-        const shown = new Set(subsessionList(records, scope, Date.now(), () => false).map((task) => task.id));
+        // The owner's own and their projects': what the owner's task list can show.
+        const records = service.ownerReach(scope);
+        const shown = new Set(subsessionList(records, { scope, projects: projectNamer() }, Date.now(), () => false).map((task) => task.id));
         return records.filter((record) => shown.has(record.id));
       },
       client: new PullRequestClient(),
@@ -177,34 +194,42 @@ export class SubsessionWiring {
       answering: service.answering(record),
       pullRequests: this.pullRequests?.view(record),
     });
-    // The owner's view: their own tasks, and every group's (each named as the sessions list names its chat) when the
-    // client asked for them (`groups`): an older client would show a group's task as the owner's own. The web is the owner's alone.
-    const viewer = (groups = false): SubsessionViewer | undefined => {
+    // The owner's view: their own tasks, and every group's (each named as the sessions list names its chat) and
+    // every project's when the client asked for them (`groups`, `projects`): an older client would show another
+    // session's task as the owner's own. The web is the owner's alone.
+    const viewer = (asked: WebSubsessionScope = {}): SubsessionViewer | undefined => {
       const scope = this.deps.router.ownerSessionKey();
       if (!scope) return undefined;
-      if (!groups) return { scope };
-      return { scope, groups: (key) => {
-        const title = this.deps.sessions.getEntry(key)?.chatTitle;
-        return { sessionId: webSessionId(key), ...(title ? { title } : {}) };
-      } };
+      return {
+        scope,
+        ...(asked.groups ? { groups: (key: string) => {
+          const title = this.deps.sessions.getEntry(key)?.chatTitle;
+          return { sessionId: webSessionId(key), ...(title ? { title } : {}) };
+        } } : {}),
+        ...(asked.projects ? { projects: projectNamer() } : {}),
+      };
     };
-    // The scope the owner writes to a task as: their own, or the group that owns it, so the task's words
+    // The scope the owner writes to a task as: their own, or the group or project that owns it, so the task's words
     // and report still go to the session that started it. Undefined for a task the owner's view does not show.
     const writeScope = (id: string, seen: SubsessionViewer): string | undefined => {
       let record;
       try { record = service.get(id); } catch { return seen.scope; }
       if (!record || record.parentKey === seen.scope) return seen.scope;
-      return isGroupSessionKey(record.parentKey) && seen.groups?.(record.parentKey) ? record.parentKey : seen.scope;
+      const named = isGroupSessionKey(record.parentKey) ? seen.groups : seen.projects;
+      return named?.(record.parentKey) ? record.parentKey : seen.scope;
     };
     return {
       owns: (id, ownerKey) => {
         const scope = this.deps.router.ownerSessionKey();
         if (!scope || !service.available()) return undefined;
         if (ownerKey !== scope) return false;
-        try { return service.get(id)?.parentKey === scope; } catch { return undefined; }
+        try {
+          const record = service.get(id);
+          return record !== undefined && service.ownerScopeOf(record, scope) !== undefined;
+        } catch { return undefined; }
       },
       list: (query, asked) => {
-        const seen = viewer(asked?.groups);
+        const seen = viewer(asked);
         if (!seen || !service.available()) return { available: false, tasks: [] };
         try {
           const records = service.list();
@@ -215,14 +240,14 @@ export class SubsessionWiring {
         }
       },
       get: (id, asked) => {
-        const seen = viewer(asked?.groups);
+        const seen = viewer(asked);
         if (!seen || !service.available()) return null;
         let record;
         try { record = service.get(id); } catch { return null; }
         return record ? subsessionDetail(record, seen, Date.now(), working(record.sessionKey), live(record)) : undefined;
       },
       message: (id, text, requestId, asked) => {
-        const seen = viewer(asked?.groups);
+        const seen = viewer(asked);
         const scope = seen && writeScope(id, seen);
         if (!seen || !scope) return { ok: false, reason: "unknown" };
         const result = service.ownerMessage(scope, id, text, { messageId: `web:${requestId}`, source: "panel" });
@@ -232,7 +257,7 @@ export class SubsessionWiring {
         return task ? { ok: true, duplicate: result.duplicate, task } : { ok: false, reason: "unknown" };
       },
       done: (id, report, asked) => {
-        const seen = viewer(asked?.groups);
+        const seen = viewer(asked);
         const scope = seen && writeScope(id, seen);
         if (!seen || !scope) return { ok: false, reason: "unknown" };
         const result = service.markDone(scope, id, report, { tellScope: scope !== seen.scope });
@@ -280,6 +305,8 @@ export class SubsessionWiring {
       acpBackend: () => (config.acp.enabled ? acp : undefined),
       acpPlace: (agent, cwd, readOnly) => acpPlaceNow(agent, cwd, readOnly),
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
+      projectOf: (parentKey) => projectOf(parentKey),
+      ownerSaid: (key) => this.deps.sessions.get(key).messages.filter((m) => m.role === "user").map((m) => m.content),
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {

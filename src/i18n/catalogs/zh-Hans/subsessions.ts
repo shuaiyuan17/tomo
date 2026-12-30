@@ -44,6 +44,7 @@ export const subsessions = {
     trustRegistry: "现在读不了 session 列表，没法判断哪些 session 子会话列表不认识。什么都没改，能读了再试。",
     more_other: "……还有 {{count}} 个更早的。",
     line: "{{id}} · {{title}} — {{status}}",
+    projectTitle: "[{{project}}] {{title}}",
     lineStep: "{{id}} · {{title}} — {{status}} · {{step}}",
     detailWaiting: "在等：{{reason}}",
     detailNeedsOwner: "等你处理：{{action}}（做完发 /s {{id}} done {{report}}）",

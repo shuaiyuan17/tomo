@@ -475,12 +475,12 @@ export class WebSupervisor implements WebLifecycle {
   /** One RPC from the web process: at most 32 at once per child. */
   private onRpc(run: Run, id: number, input: unknown): void {
     const parsed = rpcSchema.safeParse(input);
-    const failure = (status: number, code: string) => run.send({ type: "result", id, error: { status, code } });
+    const failure = (status: number, code: string, detail?: Record<string, string>) => run.send({ type: "result", id, error: { status, code, ...(detail ? { detail } : {}) } });
     if (!parsed.success) { failure(400, "invalid_rpc"); return; }
     if (run.activeRpc >= 32) { failure(429, "rpc_limit"); return; }
     run.activeRpc++;
     void answerRpc(this.channel, this.options, parsed.data).then((result) => run.send({ type: "result", id, value: result }), (err: unknown) => {
-      if (err instanceof WebError) failure(err.status, err.code);
+      if (err instanceof WebError) failure(err.status, err.code, err.detail);
       else failure(503, "service_unavailable");
     }).finally(() => { run.activeRpc--; });
   }

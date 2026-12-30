@@ -1,7 +1,7 @@
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import { spaceIdFromSessionKey } from "../sessions/keys.js";
-import { SpaceStore } from "./store.js";
+import { SpaceStore, type Space } from "./store.js";
 
 /**
  * Is `key` a project: a space made with a coordinator (`Space.coordinator`)?
@@ -11,12 +11,18 @@ import { SpaceStore } from "./store.js";
  * that is deleted or unknown, a store that cannot be read.
  */
 export function isProjectSessionKey(key: string, store?: Pick<SpaceStore, "get">): boolean {
+  return projectOf(key, store) !== undefined;
+}
+
+/** The project `key` names (for its title), by the judgement above: undefined is "a sandbox, or nothing". */
+export function projectOf(key: string, store?: Pick<SpaceStore, "get">): Space | undefined {
   const id = spaceIdFromSessionKey(key);
-  if (id === undefined) return false;
+  if (id === undefined) return undefined;
   try {
-    return (store ?? new SpaceStore(config.tomoHome)).get(id)?.coordinator === true;
+    const space = (store ?? new SpaceStore(config.tomoHome)).get(id);
+    return space?.coordinator === true ? space : undefined;
   } catch (err) {
     log.warn({ err, sessionKey: key }, "Could not read the spaces; this one is treated as a sandbox");
-    return false;
+    return undefined;
   }
 }

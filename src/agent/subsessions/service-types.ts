@@ -142,6 +142,10 @@ export interface SubsessionServiceDeps {
   acpBackend?(): TaskBackend | undefined;
   /** Is `parentKey` a group with the owner's reach (`groupFullAccess`, permissions/group-policy.ts)? Absent: none is. */
   ownerEquivalentScope?(parentKey: string): boolean;
+  /** The project `parentKey` names (spaces/project.ts), by its title; undefined for any other key. Absent: none is one. */
+  projectOf?(parentKey: string): { title: string } | undefined;
+  /** What the owner themselves wrote in the conversation `key` (their messages there, as recorded). Throws when it cannot be read. */
+  ownerSaid?(key: string): string[];
   /**
    * Where a new acp task works: a given cwd must resolve inside acp.roots;
    * none, its own scratch directory. `readOnly`: asked for or always; an agent

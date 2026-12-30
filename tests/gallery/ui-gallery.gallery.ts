@@ -47,8 +47,8 @@ import { machineFixture } from "../helpers/machine-fixture.js";
 import { memoryChecksFixture, memoryFileFixture, memoryOverviewFixture, memoryPersonFixture } from "../helpers/memory-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
-/** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
-const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1)?$`);
+/** A sub-session API path as the page asks for it (`?groups=1&projects=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
+const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1&projects=1)?$`);
 
 const OUT = resolve(process.env.GALLERY_DIR || "test-results/gallery");
 const ONLY = (process.env.GALLERY_ONLY ?? "").split(",").map((s) => s.trim()).filter(Boolean);

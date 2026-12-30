@@ -3,7 +3,7 @@ import { reportPlace, reportTime } from "../agent/subsessions/record-helpers.js"
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
-import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsession, type WebSubsessionAttachment, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionDoneStep, type WebSubsessionEarlierReport, type WebSubsessionPastReport, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
+import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsessionParent, type WebSubsession, type WebSubsessionAttachment, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionDoneStep, type WebSubsessionEarlierReport, type WebSubsessionPastReport, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
  * Pure: the caller says who looks (`SubsessionViewer`), so another session's
@@ -14,9 +14,13 @@ import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type Web
  * Whose tasks a view shows: those `scope` owns, and, only when `groups` is
  * given (the owner's view, never a group's), a group's own tasks, each named
  * by what `groups` says of its group. `groups` answers undefined for a key it
- * does not show.
+ * does not show. `projects`, the same for the tasks of the owner's projects.
  */
-export interface SubsessionViewer { scope: string; groups?: (parentKey: string) => WebSubsessionGroup | undefined }
+export interface SubsessionViewer {
+  scope: string;
+  groups?: (parentKey: string) => WebSubsessionGroup | undefined;
+  projects?: (parentKey: string) => Omit<WebSubsessionParent, "kind"> | undefined;
+}
 /** A plain scope sees its own tasks only. */
 const viewerOf = (viewer: string | SubsessionViewer): SubsessionViewer => (typeof viewer === "string" ? { scope: viewer } : viewer);
 
@@ -77,14 +81,19 @@ function resultOf(record: SubsessionRecord): string | undefined {
   return line ? clip(line, RESULT_LIMIT).text : undefined;
 }
 
-/** The group a task shown to `viewer` belongs to, null for the viewer's own, undefined when the viewer may not see it. */
-function groupOf(record: SubsessionRecord, viewer: SubsessionViewer): WebSubsessionGroup | null | undefined {
-  if (record.parentKey === viewer.scope) return null;
-  if (!viewer.groups || !isGroupSessionKey(record.parentKey)) return undefined;
-  const group = viewer.groups(record.parentKey);
-  if (!group) return undefined;
-  const title = group.title?.trim();
-  return { sessionId: group.sessionId, ...(title ? { title: clip(title, TITLE_LIMIT).text } : {}) };
+/** Whose a task shown to `viewer` is: nothing for the viewer's own, its group or its project, undefined when the viewer may not see it. */
+function placeOf(record: SubsessionRecord, viewer: SubsessionViewer): Pick<WebSubsession, "group" | "parent"> | undefined {
+  if (record.parentKey === viewer.scope) return {};
+  const named = (place: { sessionId: string; title?: string }) => {
+    const title = place.title?.trim();
+    return { sessionId: place.sessionId, ...(title ? { title: clip(title, TITLE_LIMIT).text } : {}) };
+  };
+  if (isGroupSessionKey(record.parentKey)) {
+    const group = viewer.groups?.(record.parentKey);
+    return group ? { group: named(group) } : undefined;
+  }
+  const project = viewer.projects?.(record.parentKey);
+  return project ? { parent: { kind: "project", ...named(project) } } : undefined;
 }
 
 /** What the running task says of itself: background work under way, an answer being written, its model. */
@@ -112,8 +121,8 @@ function backendOf(record: SubsessionRecord, live: SubsessionLive): Pick<WebSubs
 /** The browser's view of one record, or undefined when it is not one the viewer may see (another scope, archived). */
 export function subsessionView(record: SubsessionRecord, viewer: string | SubsessionViewer, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
   if (record.status === "archived") return undefined;
-  const group = groupOf(record, viewerOf(viewer));
-  if (group === undefined) return undefined;
+  const place = placeOf(record, viewerOf(viewer));
+  if (place === undefined) return undefined;
   const status = record.status as WebSubsessionStatus;
   const step = currentStep(record);
   const action = needsOwner(record);
@@ -142,19 +151,19 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     writable: WRITABLE.has(status),
     ...(context ? { context } : {}),
     ...(live.pullRequests?.length ? { pullRequests: live.pullRequests } : {}),
-    ...(group ? { group } : {}),
+    ...place,
   };
 }
 
 /**
- * The viewer's own tasks, then the groups' (each counted on its own, so a
- * group's never pushes out one of the viewer's): open first (oldest first),
+ * The viewer's own tasks, then the projects', then the groups' (each counted on
+ * its own, so another's never pushes out one of the viewer's): open first (oldest first),
  * then recently ended, newest first, within MAX_RAIL_SUBSESSIONS. An open task
  * is never left out, nor a finished one whose report still needs the owner.
  */
 export function subsessionList(records: readonly SubsessionRecord[], scope: string | SubsessionViewer, now: number, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
   const views = records.flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
-  return [...railOf(views.filter((v) => !v.group), now), ...railOf(views.filter((v) => !!v.group), now)];
+  return [...railOf(views.filter((v) => !v.group && !v.parent), now), ...railOf(views.filter((v) => !!v.parent), now), ...railOf(views.filter((v) => !!v.group), now)];
 }
 
 function railOf(views: readonly WebSubsession[], now: number): WebSubsession[] {
@@ -177,7 +186,7 @@ function folded(text: string): string {
 
 /**
  * Every task the viewer may see however old, archived excepted. Every word must
- * be found in id, title, status, brief, current step, owner action or its group's name. Most
+ * be found in id, title, status, brief, current step, owner action or its group's or project's name. Most
  * recently active first, within MAX_SEARCH_SUBSESSIONS and
  * SEARCH_ANSWER_MAX_CHARS. No word: nothing found.
  */
@@ -188,7 +197,7 @@ export function subsessionSearch(records: readonly SubsessionRecord[], scope: st
   for (const record of records) {
     const view = subsessionView(record, scope, now, working(record.sessionKey), live(record));
     if (!view) continue;
-    const text = folded([view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? "", view.group?.title ?? ""].join("\n"));
+    const text = folded([view.id, view.title, view.status, record.brief, view.step ?? "", view.ownerAction ?? "", view.group?.title ?? "", view.parent?.title ?? ""].join("\n"));
     if (words.every((word) => text.includes(word))) found.push(view);
   }
   const last = (v: WebSubsession) => Math.max(v.lastActivityAt, v.endedAt ?? 0);

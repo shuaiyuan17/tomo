@@ -8,8 +8,8 @@ const MAX_MCP_TOOL_SERVERS = 64;
 
 type Method = Rpc["method"];
 type RpcOf<M extends Method> = Extract<Rpc, { method: M }>;
-/** With `groups`, a group's task too (the owner's web view reads and writes those as the group's scope). */
-const scope = (input: { groups?: true }) => (input.groups ? { groups: true as const } : {});
+/** With `groups`, a group's task too (the owner's web view reads and writes those as the group's scope); with `projects`, a project's. */
+const scope = (input: { groups?: true; projects?: true }) => ({ ...(input.groups ? { groups: true as const } : {}), ...(input.projects ? { projects: true as const } : {}) });
 const unavailable = () => new WebError(503, "service_unavailable");
 
 /**

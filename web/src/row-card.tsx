@@ -7,7 +7,7 @@ import { formatAge, formatDate } from "./i18n/format.js";
 import { plainWords } from "./left-facts.js";
 import { agentModelLabel } from "./model-badge.js";
 import { PullRequestLines } from "./pull-requests.js";
-import { isWorkingState, planStepLook, subsessionAsk, subsessionGroupName, subsessionState, subsessionStateLabel } from "./subsessions.js";
+import { isWorkingState, planStepLook, subsessionAsk, subsessionPlace, subsessionState, subsessionStateLabel } from "./subsessions.js";
 import { Step } from "./task-story-view.js";
 import { modelLabel } from "./tasks.js";
 import { useMinutesSince } from "./use-now.js";
@@ -97,6 +97,7 @@ export function RowCard({ task, tone }: { task: WebSubsession; tone: string }) {
   const minutes = useMinutesSince(task.lastActivityAt);
   const working = subsessionState(task) === "working";
   const DOT = <span aria-hidden="true"> · </span>;
+  const place = subsessionPlace(task);
   return <div data-testid="row-card" data-row-card={task.id} className="space-y-3">
     <div>
       <p data-card-title className="m-0 font-serif text-[15.5px] leading-snug font-medium [overflow-wrap:anywhere]">{task.title}</p>
@@ -104,7 +105,7 @@ export function RowCard({ task, tone }: { task: WebSubsession; tone: string }) {
       <p data-card-facts className="m-0 mt-1 flex items-baseline text-[11px] leading-normal whitespace-pre text-muted-foreground tabular-nums">
         <span className={cn("shrink-0 font-medium", tone)}>{subsessionStateLabel(task)}</span>{DOT}<span className="shrink-0 font-mono text-[10.5px]">{task.id}</span>
         {model ? <>{DOT}<span className="min-w-0 shrink truncate">{model}</span></> : null}
-        {task.group ? <>{DOT}<span className="min-w-0 shrink-[4] truncate">{t("subsession.inGroup", { group: subsessionGroupName(task.group) })}</span></> : null}
+        {place ? <>{DOT}<span className="min-w-0 shrink-[4] truncate">{place.label}</span></> : null}
         {DOT}<time className="shrink-0" {...(working ? {} : { dateTime: new Date(task.lastActivityAt).toISOString(), title: formatDate(task.lastActivityAt, { dateStyle: "medium", timeStyle: "short" }) })}>
           {working ? t("subsession.activeNowTitle") : minutes < 1 ? t("subsession.card.justNow") : t("subsession.card.ago", { age: formatAge(minutes) })}</time></p>
     </div>

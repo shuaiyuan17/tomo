@@ -140,8 +140,9 @@ function spaceMemoryTools(callerSessionKey: string): RuntimeTool[] {
  * A project coordinator's tools. Memory: it reads what the owner's turn reads
  * and writes its own folder only, in the ledger under its session key (so the
  * nightly check judges those writes as it does a task's). Schedules: its own.
- * `post`: its own feed. None of the message tools: a project writes to no
- * chat, and names no other session.
+ * `post`: its own feed. Tasks: its own, local ones only (every turn here is
+ * the owner's alone, so the scope never changes). None of the message tools:
+ * a project writes to no chat, and names no other session.
  */
 function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
   const id = spaceIdFromSessionKey(callerSessionKey);
@@ -155,6 +156,15 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
       access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, ownSpaceDir, origin: callerSessionKey }),
       ownSpaceDir,
     }),
+    ...(ports.subsessions ? buildTaskOwnerTools({
+      service: () => ports.subsessions,
+      scope: () => callerSessionKey,
+      localOnly: true,
+      transcript: (record, turns) => readTaskTranscript(config.sdkSessionsDir, ports.sessions.getSdkSessionId(record.sessionKey), turns),
+      // A project's task runs on Claude only (runtime/select.ts).
+      providerModels: [],
+      ...(config.subsessions.defaultModel ? { defaultModel: config.subsessions.defaultModel } : {}),
+    }) : []),
   ];
 }
 
@@ -334,6 +344,11 @@ export function ownerTaskToolCatalog(ports: TomoToolPorts): RuntimeTool[] {
 function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, taskKey: string, catalog?: { ownerScoped: true }): RuntimeTool[] {
   // Privacy follows the owning scope; unknown fails closed (as a group).
   const groupScope = (): boolean => (catalog ? false : access.isPrivateMemoryBarred(taskKey));
+  /** The space that owns the task, when one does: a project's task reads memory and never writes it. */
+  const spaceParent = (): string | undefined => {
+    const parent = catalog ? undefined : subsessions?.parentKeyOf(taskKey);
+    return parent !== undefined && isSpaceSessionKey(parent) ? parent : undefined;
+  };
   return [
     ...buildTaskSelfTools({ service: () => subsessions, key: taskKey }),
     // Bound to the task key: a task schedules check-backs on itself only.
@@ -352,6 +367,13 @@ function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, 
     ...buildMemoryTools({
       store: memoryStore,
       access: () => {
+        const space = spaceParent();
+        if (space !== undefined) {
+          // What its coordinator reads, its project's notes listed with the rest (fenced, as any space's: they are
+          // not the task's own); what it learned goes in its report, and the coordinator decides what to keep.
+          const project = isProjectSessionKey(space) ? spaceIdFromSessionKey(space) : undefined;
+          return { privateBarred: false, canWrite: false, canWriteCore: false, ...(project ? { ownSpaceDir: spaceMemoryDir(project) } : {}) };
+        }
         if (!groupScope()) {
           const id = taskIdFromSessionKey(taskKey);
           return id
@@ -363,7 +385,7 @@ function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, 
         const view = access.barredGroupAccess(taskKey, taskKey, { once: false }).memory;
         return { privateBarred: true, canWrite: false, canWriteCore: false, view, ...(parent && isGroupSessionKey(parent) ? { groupDir: groupMemoryDir(parent) } : {}) };
       },
-      ...(groupScope() ? { readOnly: true } : { subsession: true }),
+      ...(groupScope() || spaceParent() !== undefined ? { readOnly: true } : { subsession: true }),
     }),
     // The owner's own tasks; one a group started never gets it (its privacy is the group's).
     ...(takeover && !groupScope() ? buildTakeoverTools({

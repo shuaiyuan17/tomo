@@ -313,7 +313,10 @@ function taskReopenTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
       const r = service("task_reopen");
       if (!r.ok) return r.error;
       const outcome = r.s.reopen(deps.key);
-      return outcome.ok ? ok("Reopened.") : fail("task_reopen", `this task is ${outcome.from ?? "unknown"}; only a finished task can be reopened.`);
+      if (outcome.ok) return ok("Reopened.");
+      return fail("task_reopen", outcome.refused
+        ? `${outcome.refused} This task stays finished: say so in a task_reply, and do no more work on it until it can be reopened.`
+        : `this task is ${outcome.from ?? "unknown"}; only a finished task can be reopened.`);
     },
     { alwaysLoad: true, searchHint: "task reopen more work" },
   );
@@ -377,6 +380,8 @@ interface TaskOwnerDeps {
   defaultModel?: string;
   /** A group not the owner's equal: `quote` refused, local tasks only. */
   groupScope?: boolean;
+  /** A project's coordinator: local tasks only (cloud and agent CLI tasks start from the owner's own conversation). */
+  localOnly?: boolean;
 }
 
 /**
@@ -487,10 +492,12 @@ function taskSpawnTool(deps: TaskOwnerDeps, { context, gated }: OwnerToolKit): R
       "The task gets no memory and none of this conversation: `brief` must say everything it needs (goal, where things are, what done looks like, what it may do without asking). Put the owner's own words about the task in `quote`, verbatim, so the task sees what they actually asked.",
       "",
       "It starts when a slot is free. It reports with task_finish; you get the report as a note and tell the owner.",
+      ...(deps.localOnly ? ["", "A project starts local tasks only (at most 3 open at a time): leave `backend` and its arguments out. A cloud or agent CLI task is started from the owner's main conversation."] : [
       "",
       "backend \"managed\" runs it in Anthropic's cloud instead (Claude Managed Agents): a fresh Linux sandbox with internet access, billed to the API account, with a spend cap. Only when the owner asks for a cloud task, in this turn. It has none of the owner's files, memory, accounts or keys, so it suits work whose inputs are all public (research, a public repository, a design draft). The brief leaves this machine and is kept on Anthropic's servers until the task ends: nothing private, no secrets.",
       "",
       "backend \"acp\" runs it in another vendor's agent CLI on this machine (`agent`: codex, or antigravity, Google's with Gemini models; each only if set up), on the owner's subscription with that vendor. Only when the owner names that agent in their own message, in this turn. It works in a sandbox: it reads files, but writes only inside `cwd` (in one of acp.roots; default: a scratch directory of its own), can't commit, and its shell has no network. With `read_only` it can't change `cwd`: for a code review, give it `cwd` (a worktree of the branch) and name the base to diff against in the brief. antigravity is always read-only and sees only `cwd`. It has none of your memory: the brief says everything, and goes to that vendor (no secrets). Its model is the agent's own (`model` takes that vendor's id).",
+      ]),
     ].join("\n"),
     {
       title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
@@ -518,7 +525,7 @@ function taskSpawnTool(deps: TaskOwnerDeps, { context, gated }: OwnerToolKit): R
 }
 
 /** Why task_spawn's arguments do not go together, checked in this order; undefined when they do. */
-function spawnArgsRefusal(args: SpawnArgs, deps: Pick<TaskOwnerDeps, "groupScope" | "acpAgents">): string | undefined {
+function spawnArgsRefusal(args: SpawnArgs, deps: Pick<TaskOwnerDeps, "groupScope" | "localOnly" | "acpAgents">): string | undefined {
   const { quote, backend, budget_usd, repo, branch, agent, cwd, read_only } = args;
   const managed = backend === "managed";
   const acp = backend === "acp";
@@ -527,6 +534,7 @@ function spawnArgsRefusal(args: SpawnArgs, deps: Pick<TaskOwnerDeps, "groupScope
     if (quote?.length) return "quote is only for the owner's own words, and in a group chat none of the messages count as that. Put what was asked into the brief, saying it is the group's request, and spawn again without quote.";
     if (managed || acp) return "a group's own chat starts local tasks only; cloud and agent CLI tasks are for the owner's own conversation.";
   }
+  if (deps.localOnly && (managed || acp)) return "a project starts local tasks only; a cloud or agent CLI task is started from the owner's main conversation. Tell the owner so if they asked for one.";
   if ((agent !== undefined || cwd !== undefined || read_only !== undefined) && !acp) return "agent, cwd and read_only are only for backend \"acp\".";
   if (acp) {
     const refused = acpAgentRefusal(args, deps.acpAgents?.());

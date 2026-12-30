@@ -9,7 +9,7 @@ import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
 import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
 import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
-import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, needsOwner, type SubsessionRecord } from "./types.js";
+import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, OPEN_STATUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, needsOwner, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { answersOwner, hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
@@ -313,6 +313,41 @@ export class SubsessionService {
     return parentKey === undefined ? all : all.filter((t) => t.parentKey === parentKey);
   }
 
+  /**
+   * The scope the owner reaches a task as from their own conversation
+   * (`ownerKey`): that conversation for its own tasks, the project for a
+   * project's (so what they write and mark done is told to its coordinator).
+   * Undefined: not theirs to reach from there (a group's task, an unknown parent).
+   */
+  ownerScopeOf(record: Pick<SubsessionRecord, "parentKey">, ownerKey: string): string | undefined {
+    if (record.parentKey === ownerKey) return ownerKey;
+    // A project's tasks are the owner's to reach from their own conversation, and from nowhere else: not a group that asks.
+    if (this.deps.ownerKey?.() !== ownerKey) return undefined;
+    return this.deps.projectOf?.(record.parentKey) ? record.parentKey : undefined;
+  }
+
+  /** What `parentKey` still holds: its tasks that have not ended, and its ended ones whose report still asks the owner something. Throws when the table cannot be read. */
+  heldBy(parentKey: string): { open: number; needsOwner: number } {
+    const own = this.store.list().filter((t) => t.parentKey === parentKey);
+    return { open: own.filter((t) => OPEN_STATUSES.has(t.status)).length, needsOwner: own.filter((t) => needsOwner(t) !== undefined).length };
+  }
+
+  /** {@link ownerScopeOf} by id, for a write: `ownerKey` itself for a task that is unknown, unreadable or out of reach, which the write then refuses as it does today. */
+  ownerScopeFor(id: string, ownerKey: string): string {
+    const record = this.safeGet(id);
+    return (record && this.ownerScopeOf(record, ownerKey)) ?? ownerKey;
+  }
+
+  /** The title of the project that owns a task, or undefined for any other task. */
+  projectTitleOf(record: Pick<SubsessionRecord, "parentKey">): string | undefined {
+    return this.deps.projectOf?.(record.parentKey)?.title;
+  }
+
+  /** Every task the owner reaches from `ownerKey`: {@link ownerScopeOf}. */
+  ownerReach(ownerKey: string): SubsessionRecord[] {
+    return this.store.list().filter((t) => this.ownerScopeOf(t, ownerKey) !== undefined);
+  }
+
   // ---------------------------------------------------------------------
   // Owning-session side (task_spawn / task_status / task_cancel / task_message)
   // ---------------------------------------------------------------------
@@ -470,6 +505,9 @@ export class SubsessionService {
   reopen(key: string): TransitionOutcome {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
+    // Back among the open tasks: held to what its owner may have open, as a new one is.
+    const full = record.status === "finished" && !isDmSessionKey(record.parentKey) ? this.admission.slotProblem(record.parentKey) : undefined;
+    if (full) return { ok: false, from: record.status, record, refused: full };
     const outcome = this.transition(record.id, "reopen", { patch: (r) => {
       r.turnsWithoutProgress = 0;
       r.stepsDone = 0;
@@ -1150,6 +1188,7 @@ export class SubsessionService {
       unsavedSeen: this.runtimes.unsavedSeen.get(id),
       lostAnswer: this.runtimes.peek(id)?.answerLost,
       lastTurnFailed: this.runtimes.peek(id)?.lastTurnFailed === true,
+      project: this.projectTitleOf(record),
     });
   }
 

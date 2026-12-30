@@ -35,10 +35,11 @@ export interface Space {
 const INDEX_FILE = "spaces.json";
 const INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
 
-export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_icon_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable";
+export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_icon_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable" | "space_has_tasks";
 
 export class SpaceError extends Error {
-  constructor(readonly code: SpaceErrorCode) {
+  /** `detail`: what the refusal counts, for the page to say. */
+  constructor(readonly code: SpaceErrorCode, readonly detail?: Readonly<Record<string, string>>) {
     super(code);
     this.name = "SpaceError";
   }
@@ -98,6 +99,11 @@ export class SpaceStore {
 
   get(id: string): Space | undefined {
     return this.list().find((s) => s.id === id);
+  }
+
+  /** Was this space deleted? Only what the index holds as deleted: an id it does not know is not that. */
+  wasDeleted(id: string): boolean {
+    return this.readIndex().spaces.some((s) => s.id === id && !live(s));
   }
 
   /** `coordinator`: make it a project. Only `true` does; this is the one place the mark is set. */

@@ -17,8 +17,8 @@ import { PullRequestClient } from "../../src/agent/subsessions/pull-request-clie
 import { watchBus } from "../../src/watch/bus.js";
 import { settledBox } from "../helpers/e2e-box.js";
 
-/** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
-const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1)?$`);
+/** A sub-session API path as the page asks for it (`?groups=1&projects=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
+const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1&projects=1)?$`);
 
 installAgentTestHooks();
 let agent: Agent;

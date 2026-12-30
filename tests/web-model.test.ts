@@ -233,7 +233,7 @@ describe("model switch over HTTP", () => {
     spaces.create("Rewrite");
     store.touchSession(TASK);
     channel = new WebChannel(owner, new WatchBus(), { models: models.access, ownerKey: () => "dm:owner", sessionKeys: () => ["dm:owner", GROUP, TASK],
-      spaces: spaceService({ store: spaces, retireSession: () => {}, forgetSettings: () => {} }) });
+      spaces: spaceService({ store: spaces, retireSession: () => {}, stopSession: () => {}, forgetSettings: () => {}, tasksHeld: () => ({ open: 0, needsOwner: 0 }), removeSchedules: () => {} }) });
     channel.onMessage(async () => true);
     service = await startWebHttp(0, { accessToken: token, assetsDir: root,
       data: new WebData({ cronDbPath: join(root, "jobs.json"), sessionsDir, sdkSessionsDir, owner, tomoHome: root }),

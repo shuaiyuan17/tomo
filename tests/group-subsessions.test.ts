@@ -239,6 +239,18 @@ describe("whose words, and how many", () => {
     expect(spawn(OTHER)).toMatchObject({ ok: false, error: expect.stringContaining("kept for the owner") });
     expect(spawn(DM).ok).toBe(true);
   });
+
+  it("a group's finished task goes back to work only while the group has a slot for it", async () => {
+    const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
+    const spawn = () => agent.subsessions!.spawn(GROUP, { title: "t", brief: "b" });
+    expect([spawn().ok, spawn().ok]).toEqual([true, true]);
+    expect(agent.subsessions!.finish("task:s1", "Done.").ok).toBe(true);
+    expect(spawn().ok).toBe(true);
+    expect(agent.subsessions!.reopen("task:s1")).toMatchObject({ ok: false, refused: expect.stringContaining("at most 2") });
+    expect(agent.subsessions!.get("s1")!.status).toBe("finished");
+    await agent.subsessions!.cancel("s3", "x");
+    expect(agent.subsessions!.reopen("task:s1").ok).toBe(true);
+  });
 });
 
 describe("turning the switch", () => {

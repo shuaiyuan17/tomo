@@ -114,8 +114,8 @@ export interface WebTakeoverAccess {
 }
 
 /** The owner's own scope only. `message` is the owner writing to one, as `/s <id> <text>` does. */
-/** `groups`: the client asked for groups' tasks too (`?groups=1`); without it, a group's task is unknown. */
-export interface WebSubsessionScope { groups?: boolean }
+/** `groups`: the client asked for groups' tasks too (`?groups=1`); without it, a group's task is unknown. `projects`: the same for the projects' (`?projects=1`). */
+export interface WebSubsessionScope { groups?: boolean; projects?: boolean }
 /** The owner's spaces (src/spaces/store.ts); each call may throw `SpaceError`. */
 export interface WebSpaceAccess {
   list(): Space[];
@@ -1640,13 +1640,13 @@ export class WebChannel implements Channel {
 }
 
 const SPACE_ERROR_STATUS: Readonly<Record<SpaceErrorCode, number>> = {
-  space_not_found: 404, space_title_invalid: 400, space_icon_invalid: 400, space_limit: 409, space_instructions_too_large: 413, space_changed: 409, space_store_unreadable: 503,
+  space_not_found: 404, space_title_invalid: 400, space_icon_invalid: 400, space_limit: 409, space_instructions_too_large: 413, space_changed: 409, space_store_unreadable: 503, space_has_tasks: 409,
 };
 
 /** The store's refusals as the page reads them. */
 function spaceCall<T>(fn: () => T): T {
   try { return fn(); } catch (err) {
-    if (err instanceof SpaceError) throw new WebError(SPACE_ERROR_STATUS[err.code], err.code);
+    if (err instanceof SpaceError) throw new WebError(SPACE_ERROR_STATUS[err.code], err.code, err.detail);
     throw err;
   }
 }

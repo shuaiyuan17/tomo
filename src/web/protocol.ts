@@ -122,7 +122,7 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
  * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 /** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }
@@ -652,7 +652,8 @@ export interface WebShelfTrashed { id: string; name: string; folder?: string; ex
 
 /** Always valid: with `problems`, `scene` is the last good one (or the starter). `revision` changes with scene or an asset. */
 /** `models`: the 3D models the scene draws, by file name, in numbers (GET /home/models/<name> has the file); a part whose model is not listed is left out. Absent when it draws none. */
-export interface WebHome { scene: HomeScene; revision: string; starter: boolean; problems?: string[]; models?: Record<string, ServedModel>; status: HomeStatus }
+/** `pictures`: the pictures the scene hangs that can be used, by file name, each with a token that changes with its file; one the scene names that is not listed has an empty panel. Absent when it names none. */
+export interface WebHome { scene: HomeScene; revision: string; starter: boolean; problems?: string[]; models?: Record<string, ServedModel>; pictures?: Record<string, string>; status: HomeStatus }
 /** A picture of the room as a browser drew it, for Tomo to look at: a PNG as base64, at most HOME_SNAPSHOT_MAX_BYTES decoded. */
 export const HOME_SNAPSHOT_MAX_BYTES = 1024 * 1024;
 export const homeSnapshotSchema = z.object({ requestId: z.uuid().optional(), revision: z.string().max(80), png: z.string().min(1).max(Math.ceil(HOME_SNAPSHOT_MAX_BYTES * 4 / 3) + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict();

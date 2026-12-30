@@ -8,6 +8,8 @@ import type { SceneModels } from "./layout.js";
 import type { LoadedModel } from "./three/resources.js";
 import { chunk } from "../chunk.js";
 import { ModelCache } from "./model-cache.js";
+import { loadPicture } from "./picture-source.js";
+import { VersionedCache } from "./versioned-cache.js";
 import { i18n, useTranslation } from "../i18n/index.js";
 
 /**
@@ -46,8 +48,10 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-export function RoomView({ scene, revision, models, status, now, label, handle, onFailure, onReady, backdrop = "scene" }: {
-  scene: HomeScene; revision: string; models?: SceneModels; status: HomeStatus; now: number; label: string;
+export function RoomView({ scene, revision, models, pictures, status, now, label, handle, onFailure, onReady, backdrop = "scene" }: {
+  scene: HomeScene; revision: string; models?: SceneModels;
+  /** The pictures that can be used, each with its version (WebHome.pictures); one the scene names that is not here keeps an empty panel. Absent: the scene names none (or the server says nothing of them, and each is asked for by its address). */
+  pictures?: Readonly<Record<string, string>>; status: HomeStatus; now: number; label: string;
   /** "clear": the canvas stays clear so the page's own (light theme) backdrop shows; "scene": the scene's backdrop. */
   backdrop?: "scene" | "clear";
   handle: MutableRefObject<RoomHandle | null>; onFailure: (failure: RoomFailure) => void; onReady?: () => void;
@@ -56,6 +60,7 @@ export function RoomView({ scene, revision, models, status, now, label, handle, 
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HomeStage | null>(null);
   const modelCache = useRef<ModelCache | null>(null);
+  const pictureCache = useRef<VersionedCache<HTMLCanvasElement> | null>(null);
   const [ready, setReady] = useState(false);
   /** The owner moved the view away from the default: a reset button shows. */
   const [moved, setMoved] = useState(false);
@@ -67,8 +72,13 @@ export function RoomView({ scene, revision, models, status, now, label, handle, 
     if (!canvas.current || !box.current) return;
     const kept = new ModelCache(fetchModel);
     modelCache.current = kept;
+    // Each picture as the small canvas it is drawn from, by name and version: a room built again asks for no picture whose file did not change.
+    // What is let go of gives its pixels back at once.
+    const hung = new VersionedCache<HTMLCanvasElement>((name, version) => loadPicture(`/api/v1/home/assets/${encodeURIComponent(name)}?r=${encodeURIComponent(version)}`),
+      (canvas) => { canvas.width = 0; canvas.height = 0; });
+    pictureCache.current = hung;
     let made: HomeStage;
-    try { made = new HomeStage(canvas.current, (name, revision) => `/api/v1/home/assets/${encodeURIComponent(name)}?r=${encodeURIComponent(revision)}`, (name, version) => kept.get(name, version)); }
+    try { made = new HomeStage(canvas.current, (name, revision) => `/api/v1/home/assets/${encodeURIComponent(name)}?r=${encodeURIComponent(revision)}`, (name, version) => kept.get(name, version), (name, version) => hung.get(name, version)); }
     catch { failure.current("webgl"); return; }
     stage.current = made;
     // The view, rounded, on the element: for tests and anything that reads the DOM.
@@ -97,6 +107,7 @@ export function RoomView({ scene, revision, models, status, now, label, handle, 
       handle.current = null; stage.current = null;
       made.dispose();
       kept.clear();
+      hung.clear();
       setReady(false);
     };
   }, [handle]);
@@ -104,7 +115,7 @@ export function RoomView({ scene, revision, models, status, now, label, handle, 
   useEffect(() => { if (stage.current) stage.current.reducedMotion = reduced; stage.current?.invalidate(); }, [reduced, ready]);
   useEffect(() => { stage.current?.setBackdrop(backdrop); }, [backdrop, ready]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new onReady from the parent is no reason to rebuild the scene
-  useEffect(() => { if (ready) { modelCache.current?.keepOnly(new Set(Object.keys(models ?? {}))); stage.current?.setScene(scene, revision, models); onReady?.(); } }, [scene, revision, ready]);
+  useEffect(() => { if (ready) { modelCache.current?.keepOnly(new Set(Object.keys(models ?? {}))); pictureCache.current?.keepOnly(new Set(Object.keys(pictures ?? {}))); stage.current?.setScene(scene, revision, models, pictures); onReady?.(); } }, [scene, revision, ready]);
 
   // The sign values are words (an idle span, the caption): worked out again when the language changes.
   const { i18n: language } = useTranslation();

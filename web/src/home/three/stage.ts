@@ -8,6 +8,7 @@ import { layoutKind, layoutScene } from "../layout.js";
 import { buildNodes, redrawSigns, retarget, signPixels, signScaleFor, stepPart, updateSigns, type Built } from "./build.js";
 import { Resources, SIGN_FONT, type LoadedModel } from "./resources.js";
 import type { SceneModels } from "../layout.js";
+import { listedPictures, loadPicture } from "../picture-source.js";
 import { drawSky } from "./sky-canvas.js";
 import { skyLight, skyMoves, type Sky } from "../sky.js";
 import { base64Bytes } from "../snapshot.js";
@@ -161,9 +162,11 @@ export class HomeStage {
   /**
    * `assetUrl`: the embedded page is handed its pictures, so one may arrive later.
    * `modelSource`: where a model's objects come from; without one (the embedded page) models are left out.
+   * `pictureSource`: the room's kept pictures, by name and version; without one each picture is loaded from `assetUrl`.
    */
   constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string, revision: string) => string | Promise<string>,
-    private readonly modelSource?: (name: string, version: string) => Promise<LoadedModel>) {
+    private readonly modelSource?: (name: string, version: string) => Promise<LoadedModel>,
+    private readonly pictureSource?: (name: string, version: string) => Promise<HTMLCanvasElement>) {
     // Throws without WebGL: the caller says so in words.
     // alpha: the light theme shows the page's own backdrop through a clear canvas (setBackdrop).
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: true });
@@ -188,13 +191,15 @@ export class HomeStage {
   }
 
   /** A new scene: everything is built again (characters start where they belong, without walking there). */
-  setScene(home: HomeScene, revision: string, models: SceneModels = {}): void {
+  /** `pictures`: the pictures that can be used, each with its version; one not listed keeps an empty panel. Not given (the embedded page): every picture is asked for. */
+  setScene(home: HomeScene, revision: string, models: SceneModels = {}, pictures?: Readonly<Record<string, string>>): void {
     this.clearWorld();
     this.home = home;
     this.models = this.modelSource ? models : {};
     this.grids.clear(); this.placement = null; this.walkable.clear();
     const source = this.modelSource, drawn = this.models;
-    this.resources = new Resources((name) => this.assetUrl(name, revision), () => this.invalidate(), source ? (name) => source(name, drawn[name]?.version ?? "") : undefined);
+    this.resources = new Resources((name) => this.assetUrl(name, revision), () => this.invalidate(), source ? (name) => source(name, drawn[name]?.version ?? "") : undefined,
+      listedPictures(pictures, this.pictureSource ?? ((name, version) => Promise.resolve(this.assetUrl(name, version)).then(loadPicture))));
     const layout = layoutScene(home, undefined, this.models);
     const [w, h, d] = home.room.size;
     this.world = new Group();

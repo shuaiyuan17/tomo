@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { pathStamp, pollForChanges } from "../fs-poll.js";
 import { writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
-import { checkHomeScene, checkHomeSceneText, drawnModels, type HomeCheckResult } from "./check.js";
+import { checkHomeScene, checkHomeSceneText, drawnModels, namedPictures, type HomeCheckResult } from "./check.js";
 import type { HomeModelMeta, ServedModel } from "./model.js";
 import { ASSETS_DIR, describeHomeReadError, HOME_DIR, homeDirectory, listHomeAssets, MAX_ASSET_ENTRIES, noHomeAssets, readHomeJson, SCENE_FILE, type HomeAssets } from "./files.js";
 import { MAX_SCENE_BYTES, type HomeScene } from "./scene.js";
@@ -25,6 +25,12 @@ export interface HomeView {
   revision: string;
   /** The models the served scene draws, by file name, numbers only; absent when it draws none. A model it names that is not here is left out. */
   models?: Record<string, ServedModel>;
+  /**
+   * The pictures the served scene hangs that can be used, by file name, each
+   * with a token that changes when its file does; absent when the scene names
+   * no picture. A picture it names that is not here has an empty panel.
+   */
+  pictures?: Record<string, string>;
   /** The served scene is the starter room (the built-in fallback, or a file still identical to it). */
   starter: boolean;
   /** Why the file on disk is not what is shown; absent when it is. */
@@ -111,11 +117,14 @@ export class HomeSceneStore {
     const hash = createHash("sha256").update(JSON.stringify(scene)).update("\0").update(JSON.stringify(problems));
     for (const asset of [...assets.usable, ...assets.models]) hash.update(`\0${asset.name}:${asset.size}:${asset.mtimeMs}:${asset.ino}`);
     // Whatever scene is served (the file's, the last good one, the starter), its models are judged against the files there are now.
-    const versions = new Map(assets.models.map((file) => [file.name, createHash("sha256").update(`${file.size}:${file.mtimeMs}:${file.ino}`).digest("hex").slice(0, 16)]));
+    const version = (file: { size: number; mtimeMs: number; ino: number }): string => createHash("sha256").update(`${file.size}:${file.mtimeMs}:${file.ino}`).digest("hex").slice(0, 16);
+    const versions = new Map(assets.models.map((file) => [file.name, version(file)]));
+    const named = namedPictures(scene);
+    const pictures = Object.fromEntries(assets.usable.filter((file) => named.has(file.name)).map((file) => [file.name, version(file)]));
     const drawn = drawnModels(scene, new Map(assets.models.map((file) => [file.name, file.model]))).drawn;
     const models = Object.fromEntries([...drawn].map(([name, model]): [string, ServedModel] => [name, { ...model, version: versions.get(name) ?? "" }]));
     return {
-      scene, revision: hash.digest("hex").slice(0, 32), ...(Object.keys(models).length ? { models } : {}),
+      scene, revision: hash.digest("hex").slice(0, 32), ...(Object.keys(models).length ? { models } : {}), ...(named.size ? { pictures } : {}),
       starter: fallback || isDeepStrictEqual(scene, STARTER_SCENE),
       ...(problems.length ? { problems } : {}), ...(warnings.length ? { warnings } : {}),
     };
@@ -172,8 +181,8 @@ export class HomeSceneStore {
 }
 
 /** What a check needs to know of the files in `home/assets/`. */
-export function checkOptionsFor(assets: HomeAssets): { assets: Set<string>; refusedAssets: Map<string, string>; models: Map<string, HomeModelMeta>; refusedModels: Map<string, string> } {
-  return { assets: new Set(assets.usable.map((a) => a.name)), refusedAssets: assets.refused,
+export function checkOptionsFor(assets: HomeAssets): { assets: Set<string>; refusedAssets: Map<string, string>; models: Map<string, HomeModelMeta>; refusedModels: Map<string, string>; assetsUnlistable?: boolean } {
+  return { ...(assets.unlistable ? { assetsUnlistable: true } : {}), assets: new Set(assets.usable.map((a) => a.name)), refusedAssets: assets.refused,
     models: new Map(assets.models.map((file) => [file.name, file.model])), refusedModels: assets.refusedModels };
 }
 

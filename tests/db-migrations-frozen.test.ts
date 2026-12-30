@@ -20,6 +20,7 @@ const SHIPPED: Readonly<Record<number, string>> = {
   9: "cca0e617d1deee5a2cf52adefecff70c35dce78697958db0e6650c11f5930277",
   10: "923cbacc1c58ce17cac43ccce620056e93c7a2eb3615fabd13284a065319e74c",
   11: "11c937916c0583f3dddac8ff32fcd9ce50e37d2ab0ff8381bc538f737ca457c9",
+  12: "46a4fc45416a4dd1ed3e337ec5cc0af4f28f0fc71488832c3a886937dbbb2e2d",
 };
 
 /** Every call a step makes on the database, in order: the digest is of what it does, not how its source is laid out. */

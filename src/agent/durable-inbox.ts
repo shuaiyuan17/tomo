@@ -495,8 +495,12 @@ export class DurableInbox {
     return out;
   }
 
-  /** Persist a message before custody is acknowledged: committed on return. */
-  accept(channelName: string, message: IncomingMessage, resolution: SessionResolution): AcceptResult {
+  /**
+   * Persist a message before custody is acknowledged: committed on return.
+   * `revise` runs in the row's transaction, for a new message only, and gives
+   * the message to keep: what it writes stands exactly when the row does.
+   */
+  accept(channelName: string, message: IncomingMessage, resolution: SessionResolution, revise?: () => IncomingMessage): AcceptResult {
     const id = DurableInbox.idFor(channelName, message.chatId, message.id, message.inboxKey);
     try {
       if (this.has(id)) return { status: "duplicate", id };
@@ -514,6 +518,7 @@ export class DurableInbox {
     };
     try {
       this.write("accept", [id], () => {
+        if (revise) rec.message = persistableMessage(revise());
         this.db.run(
           "INSERT INTO inbox (id, status, received_at, record) VALUES (?, 'received', ?, ?)",
           id, rec.receivedAt, JSON.stringify(rec),

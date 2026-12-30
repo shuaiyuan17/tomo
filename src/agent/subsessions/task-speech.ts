@@ -17,6 +17,8 @@ import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionR
 import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
+import { choicesForModel, type Choices } from "../../owner-questions/options.js";
+import { isDmSessionKey, isGroupSessionKey } from "../../sessions/keys.js";
 import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
 import { NotifyWakeLimiter } from "./notify-wake.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
@@ -72,7 +74,7 @@ export class TaskSpeech {
   }
 
   /** task_ask: sent first, then the task waits for the answer; a failed send leaves the status unchanged. */
-  async ask(key: string, question: string): Promise<SpeakResult> {
+  async ask(key: string, question: string, choices?: Choices): Promise<SpeakResult> {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (record.status !== "active" && record.status !== "waiting") {
@@ -83,7 +85,7 @@ export class TaskSpeech {
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.host.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
     if (!this.host.traitsOf(record).localFiles && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
-    return this.askViaMain(record, trimBlock(question), guard);
+    return this.askViaMain(record, trimBlock(question), guard, choices);
   }
 
   /**
@@ -91,24 +93,27 @@ export class TaskSpeech {
    * so neither stands without the other. A guard refusing the wait (input
    * pending) rolls the note back: the task reads that input first.
    */
-  private askViaMain(record: SubsessionRecord, question: string, guard: (r: SubsessionRecord) => string | undefined): SpeakResult {
+  private askViaMain(record: SubsessionRecord, question: string, guard: (r: SubsessionRecord) => string | undefined, choices?: Choices): SpeakResult {
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
     if (!question) return { ok: false, error: "text is empty" };
+    const asked = choices ? `${question}\n\nOptions:\n${choicesForModel(choices)}` : question;
     let waiting = false;
     // Runs inside the note's transaction (see handToMain): what the wait
     // ends (an earlier question) is taken back only once both committed.
     let after: (() => void) | undefined;
-    const result = this.handToMain(record, "ask", question, (name, at) => {
+    const result = this.handToMain(record, "ask", asked, (name, at) => {
       const t = this.host.transitionThen(record.id, "ask", {
         reason: `asked the main session: ${truncate(question, 200)}`,
         guard,
         // The main session's task_message with the answer is marked as that answer.
-        patch: (r) => { r.askViaMain = { at, text: question, note: name }; },
+        patch: (r) => { r.askViaMain = { at, text: asked, note: name }; },
       });
       waiting = t.outcome.ok;
       after = t.after;
+      // A group's question stays words: its members can read it, and only the owner's chat takes an answer.
+      if (waiting && choices && !isGroupSessionKey(record.parentKey)) this.deps.questions?.taskAsked(record.parentKey, record.id, at, question, choices);
       return t.outcome.ok;
-    });
+    }, choices !== undefined);
     if (result.ok && waiting) this.host.safely(() => after?.(), "take back the question an ask replaced");
     if (!result.ok) return result;
     if (!waiting) {
@@ -204,7 +209,7 @@ export class TaskSpeech {
    * retry while the first is unread adds nothing. `commit` (task_ask's wait)
    * runs right after the save with no await; if it declines, the note goes.
    */
-  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean): SpeakResult {
+  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, withOptions = false): SpeakResult {
     const at = this.host.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
@@ -236,7 +241,7 @@ export class TaskSpeech {
     const together = !already && !!commit;
     let refused = false;
     if (!already) {
-      const note = formatMessageNote(record, kind, body, name, this.host.inflight.get(record.id)?.retry === true, this.host.traitsOf(record).localFiles);
+      const note = formatMessageNote(record, kind, body, name, this.host.inflight.get(record.id)?.retry === true, this.host.traitsOf(record).localFiles, withOptions && isDmSessionKey(record.parentKey));
       let saved = false;
       try {
         saved = together

@@ -32,7 +32,7 @@ export class HistoryReadError extends Error {
  * `groupChat`: that group's session key, for the route to authorize the line's attachments; the route
  * removes it before sending.
  */
-export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: SummonedGroupLine; groupChat?: string }
+export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked"> { id: string; group?: SummonedGroupLine; groupChat?: string }
 /** The record before a page's first (protocol.ts, HistoryPage). */
 export interface PreviousRecord { id: string; role: SessionMessage["role"]; at: number; saidAt?: number }
 interface CandidateRecord {

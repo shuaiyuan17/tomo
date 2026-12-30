@@ -485,7 +485,7 @@ On by default (`"subsessions": { "enabled": false }` turns them off). The owner'
   - `"note"`: it reads the exchange only on its next turn.
   - Either way each exchange is shown once and it sends nothing by itself. A silent turn reuses the prompt cache but costs a little; use `"note"` if it adds up.
 - `ownerMessages`: where `task_reply` and `task_ask` go. Only `"via-main"` (default): to the conversation that started the task (a group's task never reaches your DM), as a note plus a short silent turn that passes it on, holds it, or folds it into other news.
-  - A question (`task_ask`) goes to the main conversation, which answers it with `task_message`, ending the wait. When the call is yours it asks you first. You can also answer the task yourself (`/s s3 <answer>`, the web or iOS Tasks panel; replying to the old message in your chat does not reach the task). A task waiting on its question does not show as **Needs you**.
+  - A question (`task_ask`) goes to the main conversation, which answers it with `task_message`, ending the wait. When the call is yours it asks you first; a question with options reaches your chat as a numbered list under the task's title, and one digit sent back picks that option, for the last question shown there only (the web UI and the app show every chat's, so a digit works there too). Anything else you write is an ordinary message, and Tomo reads it as your answer in words; a question in another chat stays open. You can also answer the task yourself (`/s s3 <answer>`, the web or iOS Tasks panel; replying to the old message in your chat does not reach the task). A task waiting on its question does not show as **Needs you**.
   - Writing to a task in the web Tasks panel keeps its answer in the panel (the main conversation still sees the exchange, per `mirror`).
   - The harness's notices about a task (paused: no progress, failing turns, stopped, `maxActiveHours`, the quota; gave up; a dropped check-back) and about the task list (unreadable, restored from backup, waiting for `/s trust`) go the same way, with why it stopped and, for failing turns, the category (a refusal such as `reasoning_extraction`, an API error such as `invalid_request`).
   - Only when the session registry cannot be read does a notice go straight to your DM; a note that cannot be saved falls back to your chat. A note is kept on disk until a turn reads it, across restarts.
@@ -733,7 +733,7 @@ What compaction moves out is appended to `data/sessions/_archive_<sdkSessionId>.
     secrets/                  # Harness-managed credentials (e.g. MCP OAuth tokens, mode 0600)
     .claude/skills/           # Agent skills
   data/
-    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, what you did by hand in the app until Tomo has read it (owner_actions), scheduled tasks (cron_jobs), sub-session tasks, the durable inbox. `tomo db check|dump|export`
+    tomo.db                   # SQLite database (+ -wal/-shm): pending prompt notes, what you did by hand in the app until Tomo has read it (owner_actions), questions with options put to you (owner_questions), scheduled tasks (cron_jobs), sub-session tasks, the durable inbox. `tomo db check|dump|export`
     cron/jobs.json            # Placeholder only: the old jobs file, imported into tomo.db (renamed .migrated-<ts>)
     todos/                    # Todo store (todos.json + done.ndjson)
     sessions/                 # Transcript logs and session registry

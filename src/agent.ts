@@ -454,6 +454,7 @@ export class Agent {
     } catch (err) {
       log.error({ err }, "Sub-session recovery failed");
     }
+    this.parts.ownerQuestions.dropUnconfirmed();
     // Before any channel ingests (see OpencodeHostService.warm). Nothing to wait for with the switch off.
     const opencodeWarming = this.parts.opencodeHost.warm();
     if (opencodeWarming) await opencodeWarming;

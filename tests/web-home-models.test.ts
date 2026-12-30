@@ -253,6 +253,29 @@ describe("the model reader", () => {
     }
   });
 
+  /** `textures`: for each material, the glTF texture it shows; `samplers`: for each glTF texture, its sampler (all show image 0). */
+  it.each<[string, number[], Array<number | undefined>, { textures: number; sources: number; acrossCopies: number }]>([
+    ["six materials, each through a glTF texture of its own, all of one image shown one way", [0, 1, 2, 3, 4, 5], [undefined, undefined, 0, 0, 2, undefined], { textures: 1, sources: 1, acrossCopies: 1 }],
+    ["six materials through one glTF texture", [0, 0, 0, 0, 0, 0], [undefined], { textures: 1, sources: 1, acrossCopies: 1 }],
+    ["one image shown two ways (repeated, held at the edge)", [0, 1, 2, 3], [0, 1, 0, 1], { textures: 2, sources: 2, acrossCopies: 2 }],
+  ])("one image shown the same way is one texture, in every copy of the model, and is decoded once (%s)", async (_name, textures, samplers, expected) => {
+    const glb = makeGlb({ extra: pngHeader(64, 64), doc: (doc) => {
+      doc.images = [{ bufferView: 2, mimeType: "image/png" }];
+      doc.samplers = [{ wrapS: 10497, wrapT: 10497 }, { wrapS: 33071, wrapT: 33071 }, {}];
+      doc.textures = samplers.map((sampler) => ({ source: 0, ...(sampler === undefined ? {} : { sampler }) }));
+      doc.materials = textures.map((index, i) => i % 2 ? { emissiveTexture: { index } } : { pbrMetallicRoughness: { baseColorTexture: { index } } });
+      doc.meshes[0].primitives = textures.map((_t, material) => ({ attributes: { POSITION: 0 }, indices: 1, material }));
+    } });
+    const decode = vi.fn<DecodeImage>(async () => ({ width: 64, height: 64 }) as HTMLCanvasElement);
+    const model = await parseModel(bytesOf(glb), decode);
+    const maps = (root: Object3D) => { const found: unknown[] = []; root.traverse((object) => { const material = (object as Mesh).material as MeshStandardMaterial | undefined; if (material) found.push(material.map ?? material.emissiveMap); }); return found; };
+    const first = maps(model.instance()), second = maps(model.instance());
+    expect(first).toHaveLength(textures.length);
+    // What is sent to the graphics card is counted by texture object, and by the image source each holds.
+    expect({ decoded: decode.mock.calls.length, textures: new Set(first).size, sources: new Set(first.map((map) => (map as { source: unknown }).source)).size, acrossCopies: new Set([...first, ...second]).size })
+      .toEqual({ decoded: 1, ...expected });
+  });
+
   it("the server's limits on pieces and points are held again, before the memory is set aside", async () => {
     const pieces = (primitives: number, nodes: number) => makeGlb({ triangles: 1, doc: (doc) => {
       doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 0 }, indices: 1 }));

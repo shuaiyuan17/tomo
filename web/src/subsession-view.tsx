@@ -11,6 +11,7 @@ import { Text } from "./markdown.js";
 import { ShelfLinksInline } from "./shelf-link.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { IdPill } from "./id-pill.js";
+import { ModelBadge } from "./model-badge.js";
 import { isShellTask, shellLabel } from "./shell.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { SplitPage } from "./subsession-split.js";
@@ -146,14 +147,18 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         {/* In a short window the state and the pull requests share a line: the state keeps its word, and the pull requests scroll sideways in what is left. */}
         <div className="short:flex short:items-center short:gap-2"><div className="mt-1 flex min-w-0 items-start gap-1.5 short:max-w-[65%] short:shrink-0">
           <StatusMark status={subsessionMark(state)} {...(running && shown.progress ? { progress: shown.progress } : {})} />
-          <p className="m-0 min-w-0 text-meta text-muted-foreground [overflow-wrap:anywhere] short:truncate" data-testid="subsession-state">
+          {/* The state comes first: a long model name gives way to it, and only a state that fills the line leaves the name a little room (4.5rem, after the mark and the gaps). */}
+          <p className="m-0 min-w-0 text-meta text-muted-foreground [overflow-wrap:anywhere] not-last:max-w-[calc(100%-6.125rem)] not-last:shrink-0 short:truncate" data-testid="subsession-state">
             <span className={cn("font-medium", asksOwner(state) ? "text-warn" : running && "text-primary")}>{subsessionStateLabel(shown)}</span>
             {/* A group's task: which group started it (its words and report go back there). */}
             {place ? <> · <span data-testid="subsession-group">{place.label}</span></> : null}
             {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
             {showableTime(shown.lastActivityAt) ? <> · <When at={shown.lastActivityAt} className="text-meta" /></> : null}
-            {/* Only when it is filling up: what the task is now has it always. */}
+            {/* Only when it is filling up: the foot of what the task is now has it always. */}
             {context && contextIsHigh(context) ? <> · <span data-testid="subsession-context" className="font-medium tabular-nums text-warn">{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>
+          {(shown.model || shown.agent || shown.backend === "managed") && <span data-testid="subsession-model" className="ml-auto flex min-w-0 pl-1"><ModelBadge model={shown.model} className="ml-0 min-w-0 shrink"
+            {...(shown.backend === "managed" ? { cloud: { ...(shown.spentUsd !== undefined ? { spentUsd: shown.spentUsd } : {}), ...(shown.budgetUsd !== undefined ? { budgetUsd: shown.budgetUsd } : {}) } } : {})}
+            {...(shown.agent ? { agent: shown.agent } : {})} /></span>}
         </div>
         <PullRequestRow list={(detail ?? current).pullRequests} className="short:mt-1 short:ml-auto short:min-w-0 short:flex-nowrap short:overflow-x-auto short:[scrollbar-width:none]" /></div>
       </div>

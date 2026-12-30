@@ -35,7 +35,6 @@ export const tasks = {
     short: { background: "Background" }, card: { asks: "Yours to do", ago: "{{age}} ago", justNow: "just now", more_one: "{{count}} more step after these", more_other: "{{count}} more steps after these" },
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
-    checkpoint: { heading: "Checkpoint" },
     pullRequest: {
       heading: "Pull requests", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "open", draft: "draft", merged: "merged", closed: "closed" },
@@ -48,9 +47,8 @@ export const tasks = {
       reading: "Context: {{reading}}",
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
-    plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done", latest: "Latest {{count}}" },
-    split: { status: "Now", talk: "Conversation", reports: "Reports", planChanged: "Plan changed", pastSteps: "Steps so far", stepOf: "Step {{at}} of {{total}}", newPlan: "New plan", asksYou: "A question for you", empty: "Nothing said yet." },
-    history: { someDone: "{{done}} of {{total}} steps done" },
+    plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done", latest_one: "Latest {{count}} step", latest_other: "Latest {{count}} steps", earlier: "Earlier rounds", andEarlier: "{{steps}} · earlier rounds", thisRound: "This round" },
+    split: { status: "Now", talk: "Conversation", planChanged: "Plan changed", earlierReports_one: "{{count}} earlier report", earlierReports_other: "{{count}} earlier reports", stepOf: "Step {{at}} of {{total}}", newPlan: "New plan", asksYou: "A question for you", empty: "Nothing said yet." },
     looking: "Looking at it", newReport: "New report",
     updates: {
       planChanged: "Plan changed: {{reason}}", withReason: "{{label}}: {{reason}}", heading: "Decisions and updates", more: "Show all ({{count}})", fewer: "Show fewer",

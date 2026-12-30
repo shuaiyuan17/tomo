@@ -163,6 +163,11 @@ const MAX_MEDIA_BYTES = MAX_UPLOAD_BYTES;
 const INBOUND_CHANNELS = new Set(["telegram", "imessage", "web"]);
 /** The meta.sessionKey the web channel files the owner's uploads under. */
 export const WEB_IMAGE_KEY = webUploadKey();
+/** What the browser uploads of the conversation `key` are filed as: the owner's, or that one space's; no other has any. */
+function uploadKeysOf(key: string, owner: boolean): string[] {
+  const spaceId = spaceIdFromSessionKey(key);
+  return owner ? [WEB_IMAGE_KEY] : spaceId !== undefined ? [webUploadKey(spaceId)] : [];
+}
 /** Most images taken from one message (the UI shows "+N more" past this). */
 export const MAX_MESSAGE_IMAGES = 20;
 
@@ -566,12 +571,13 @@ export class WebData {
    * a renderable image of at most MAX_MEDIA_BYTES.
    */
   async mediaFile(id: string, path: string): Promise<{ type: string; bytes: Buffer }> {
-    // Named by a served history page or, in the owner's conversation, one of
-    // the owner's own browser uploads (an interrupted request's bubble shows
-    // them before any history names them).
+    // Named by a served history page, or one of the conversation's own browser
+    // uploads (an interrupted request's bubble shows them, and its resend
+    // takes them back, before any history names them).
     const catalog = this.catalog();
-    const named = this.media.get(id)?.has(path) || (id === catalog.ownerId && isImageFiledFor(basename(path), [WEB_IMAGE_KEY]));
-    if (!catalog.keys.has(id) || !named) throw new WebError(404, "media_not_found");
+    const key = catalog.keys.get(id);
+    const named = this.media.get(id)?.has(path) || (key !== undefined && isImageFiledFor(basename(path), uploadKeysOf(key, id === catalog.ownerId)));
+    if (key === undefined || !named) throw new WebError(404, "media_not_found");
     try { return await this.readImage(path, (file) => file.readFile()); }
     catch (error) { throw error instanceof WebError ? error : new WebError(404, "media_not_found"); }
   }
@@ -930,7 +936,6 @@ export class WebData {
     const key = catalog.keys.get(id);
     if (!key) throw new WebError(404, "session_not_found");
     const owner = id === catalog.ownerId;
-    const spaceId = spaceIdFromSessionKey(key);
     try {
       const page = await readHistoryPage(this.options, key, cursor);
       // Transcripts keep only the text marker, which a typed message could
@@ -949,10 +954,10 @@ export class WebData {
         })(message));
       for (const message of page.messages) {
         if (message.role !== "user" || !INBOUND_CHANNELS.has(message.channel)) continue;
-        // A browser upload is filed as web_owner, or under the project it was
+        // A browser upload is filed as web_owner, or under the space it was
         // sent in (channels/web.ts), and only a web message may name one; a
         // web message names nothing else.
-        const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : spaceId !== undefined ? [webUploadKey(spaceId)] : []) : filedAs;
+        const filed = message.channel === "web" ? uploadKeysOf(key, owner) : filedAs;
         const pictures = imagePaths(message.content).filter((path) => isImageFiledFor(basename(path), filed));
         for (const path of attachmentPaths(message.content)) if (isAttachmentFiledFor(basename(path), filed)) files.add(path);
         // A group summoned into the owner's conversation: its line's markers follow the head, and name

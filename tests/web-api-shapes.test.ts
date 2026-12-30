@@ -26,6 +26,7 @@ import { fetchUsage } from "../src/agent/usage.js";
 import { watchBus } from "../src/watch/bus.js";
 import { formatGroupLineHead, formatGroupTag } from "../src/agent/inbound-markers.js";
 import type { HistoryMessage, RequestState, WebSession, WebSubsessionStatus, WebTask } from "../src/web/protocol.js";
+import type { WebAttachmentKinds } from "../src/web/space-protocol.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
 import { openTomoDb } from "../src/db/index.js";
 import { seedTodos } from "./helpers/web-todos-fixture.js";
@@ -172,6 +173,7 @@ const END = "end of shapes";
 
 /** Every value of a string union, checked by `satisfies` against the type (tsc fails on one missing or extra). */
 const all = <T extends string>(set: Record<T, true>): T[] => (Object.keys(set) as T[]).sort();
+const ATTACHMENT_KINDS = all({ none: true, images: true, all: true } satisfies Record<WebAttachmentKinds, true>);
 const SESSION_KINDS = all({ dm: true, group: true, space: true } satisfies Record<WebSession["kind"], true>);
 const REQUEST_STATES = all({ queued: true, running: true, completed: true, refused: true, failed: true, unknown: true, interrupted: true } satisfies Record<RequestState, true>);
 const ROLES = all({ user: true, assistant: true, tool_summary: true } satisfies Record<HistoryMessage["role"], true>);
@@ -180,14 +182,14 @@ const SUBSESSION_STATUSES = all({ queued: true, active: true, waiting: true, fin
 
 /** Per endpoint: what its responses' paths are, beyond plain JSON. */
 const RULES: Record<string, Rules> = {
-  "GET /api/v1/bootstrap": { maps: ["$.reactions", "$.suggestions"], enums: { "$.sessions[].kind": SESSION_KINDS } },
-  "GET /api/v1/sessions": { enums: { "$.sessions[].kind": SESSION_KINDS } },
+  "GET /api/v1/bootstrap": { maps: ["$.reactions", "$.suggestions"], enums: { "$.sessions[].kind": SESSION_KINDS, "$.sessions[].attachments": ATTACHMENT_KINDS } },
+  "GET /api/v1/sessions": { enums: { "$.sessions[].kind": SESSION_KINDS, "$.sessions[].attachments": ATTACHMENT_KINDS } },
   "GET /api/v1/sessions/:id/messages": { maps: ["$.messages[].pictureSizes"], enums: { "$.messages[].role": ROLES } },
   "GET /api/v1/messages/:id": { enums: { "$.state": REQUEST_STATES } },
   "POST /api/v1/messages": { enums: { "$.state": REQUEST_STATES } },
   "GET /api/v1/subsessions": { enums: { "$.tasks[].status": SUBSESSION_STATUSES } },
   "event snapshot": { maps: ["$.reactions", "$.suggestions"] },
-  "event bootstrap": { maps: ["$.reactions", "$.suggestions"], enums: { "$.sessions[].kind": SESSION_KINDS } },
+  "event bootstrap": { maps: ["$.reactions", "$.suggestions"], enums: { "$.sessions[].kind": SESSION_KINDS, "$.sessions[].attachments": ATTACHMENT_KINDS } },
   "GET /api/v1/home": { opaque: ["$.scene"] },
   "event update": { variants: { $: "type", "$<type=turn>.status": "kind" }, enums: { "$<type=tasks>.tasks[].state": TASK_STATES } },
   "GET /api/v1/sessions/:id/tools": { variants: { "$.items[]": "kind" } },

@@ -5,7 +5,7 @@ import { dismissAfterAcceptedSend, pendingUserMessages, resendAfterDraftChange }
 
 describe("composer attachments", () => {
   const file = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
-  const item = (key: string, status: Attachment["status"], uploadId?: string): Attachment => ({ key, file: file(`${key}.png`, "image/png"), preview: "", status, progress: 0.5, uploadId });
+  const item = (key: string, status: Attachment["status"], uploadId?: string): Attachment => ({ key, home: "owner", file: file(`${key}.png`, "image/png"), preview: "", status, progress: 0.5, uploadId });
   it("paste and drop take image files only — text items paste as usual", () => {
     const png = file("shot.png", "image/png");
     const items = [{ kind: "string", type: "text/plain", getAsFile: () => null }, { kind: "file", type: "image/png", getAsFile: () => png },
@@ -18,7 +18,7 @@ describe("composer attachments", () => {
   });
   it("limits: 6 images, 20 MB each, images only — with a note", () => {
     let n = 0;
-    const make = (f: File): Attachment => ({ key: `k${n++}`, file: f, preview: "", status: "uploading", progress: 0 });
+    const make = (f: File): Attachment => ({ key: `k${n++}`, home: "owner", file: f, preview: "", status: "uploading", progress: 0 });
     const many = Array.from({ length: 8 }, (_, i) => file(`${i}.png`, "image/png"));
     const out = addFiles([], [...many, file("big.jpg", "image/jpeg", 21 * 1024 * 1024), file("x.svg", "image/svg+xml")], make);
     expect(out.next).toHaveLength(MAX_ATTACHMENTS);

@@ -166,3 +166,33 @@ describe("a result whose pictures are kept after it was read", () => {
     expect(calls).toHaveLength(5);
   });
 });
+
+it("does not scan an idle empty transcript twice, but still follows a tool event", async () => {
+  render();
+  await act(async () => calls[0].resolve(page("")));
+  await pass(TOOLS_POLL_MS);
+  expect(calls).toHaveLength(1);
+  await act(async () => toolEvent("s1"));
+  await pass(200);
+  expect(calls).toHaveLength(2);
+});
+
+it("follows a tool event that arrived during a slow idle scan", async () => {
+  render();
+  await act(async () => toolEvent("s1"));
+  await pass(200);
+  expect(calls).toHaveLength(1);
+  await act(async () => calls[0].resolve(page("")));
+  await pass(200);
+  expect(calls).toHaveLength(2);
+});
+
+it("stops rescanning when a picture event has no transcript to read", async () => {
+  render();
+  await act(async () => calls[0].resolve(page("")));
+  await act(async () => toolEvent("s1", "picture"));
+  await pass(200);
+  await act(async () => calls[1].resolve(page("")));
+  await pass(TOOLS_POLL_MS);
+  expect(calls).toHaveLength(2);
+});

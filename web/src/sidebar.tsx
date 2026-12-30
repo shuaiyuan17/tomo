@@ -31,8 +31,8 @@ const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home"
  * sidebar where the window is too short for that (`short:`). At phone width it
  * is a drawer (a modal layer) behind the top bar's menu button.
  */
-export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, onOpenSpace, closeDrawer, theme, onTheme, store }: {
-  sidebarRef: Ref<HTMLElement>; view: View; onNavigate: (view: View) => void;
+export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, anticipate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, onOpenSpace, closeDrawer, theme, onTheme, store }: {
+  sidebarRef: Ref<HTMLElement>; view: View; anticipate?: (view: View) => void; onNavigate: (view: View) => void;
   /** Open as the phone drawer. */ drawer: boolean;
   /** The drawer is in its open position: one frame after `drawer`, so it slides in rather than appearing (useMountedFor). */ drawerShown?: boolean;
   /** True while the phone drawer is open or animating closed (prevents fly-out when resizing past 600px). */ drawerMounted?: boolean;
@@ -55,7 +55,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
     <nav aria-label={t("sidebar.workspace")} data-intro="title" className="isolate mb-6 flex shrink-0 flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
-        <Button key={label} variant="ghost" data-press="row" aria-current={currentPlace === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
+        <Button key={label} variant="ghost" data-press="row" onPointerEnter={() => anticipate?.(target)} onFocus={() => anticipate?.(target)} aria-current={currentPlace === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
           className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground hover:bg-hover hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-body">
           {currentPlace === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-selected" />}
           <Icon strokeWidth={1.75} className={selectionContent} /><span className={selectionContent}>{t(label)}</span></Button>)}

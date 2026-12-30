@@ -39,10 +39,11 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
   const covered = useRef({ since: Infinity, rescan: 0 });
   /** The calls whose pictures to ask for (picturesFrom), and what asks for them once a scan is done. */
   const late = useRef(new Set<string>());
+  const eventDuringScan = useRef(false);
   const readSoon = useRef<() => void>(() => {});
   const set = (next: ToolsState) => { ref.current = next; setState(next); };
 
-  useEffect(() => () => { scanning.current?.abort(); scanning.current = null; covered.current = { since: Infinity, rescan: 0 }; late.current.clear(); }, [sessionId]);
+  useEffect(() => () => { scanning.current?.abort(); scanning.current = null; covered.current = { since: Infinity, rescan: 0 }; late.current.clear(); eventDuringScan.current = false; }, [sessionId]);
   useEffect(() => {
     if (!sessionId || since === null) return;
     if (scope.current !== sessionId) { scope.current = sessionId; set(NO_TOOLS); }
@@ -51,7 +52,12 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
     covered.current = { since, rescan };
     scanning.current?.abort();
     const controller = scanning.current = new AbortController();
-    const done = () => { if (scanning.current !== controller) return; scanning.current = null; if (late.current.size) readSoon.current(); };
+    const done = () => {
+      if (scanning.current !== controller) return;
+      scanning.current = null;
+      if (eventDuringScan.current || (late.current.size && ref.current.transcript)) readSoon.current();
+      eventDuringScan.current = false;
+    };
     void api<SessionTools>(`/sessions/${sessionId}/tools?from=${Math.max(0, Math.floor(since))}`, { signal: controller.signal })
       .then((page) => { if (!controller.signal.aborted) set(mergeTools(ref.current, page, "full")); }, () => { if (!controller.signal.aborted) covered.current = { since: before, rescan }; })
       .finally(done);
@@ -63,6 +69,8 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
     let timer: ReturnType<typeof setTimeout> | undefined;
     // One read at a time; an event during a read asks for another right after it.
     let reading = false, again = false;
+    // Only suppress the speculative second scan. A turn, event or reconnect may have created a transcript.
+    let initialScan = !!scanning.current && !active;
     const schedule = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => void read(), ms); };
     const newer = (after: number, transcript: string) =>
       api<SessionTools>(`/sessions/${sessionId}/tools?after=${after}&transcript=${encodeURIComponent(transcript)}`, { signal: controller.signal });
@@ -90,7 +98,7 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
           const page = await newer(current.end, current.transcript);
           if (!controller.signal.aborted && ref.current.transcript === current.transcript) set(mergeTools(ref.current, page, "newer"));
           await readLate(current.transcript);
-        } else if (!scanning.current) setRescan((value) => value + 1);
+        } else if (!scanning.current && (!initialScan || current.unreadable || covered.current.since > since)) setRescan((value) => value + 1);
       } catch (error) {
         if (controller.signal.aborted) return;
         // Keep the active poll timer alive across a reset. A slow rescan
@@ -103,12 +111,13 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
     };
     const soon = () => { if (reading) again = true; else schedule(AFTER_EVENT_MS); };
     for (const id of missingPictures(ref.current.items, Date.now())) late.current.add(id);
-    readSoon.current = soon;
+    readSoon.current = () => { initialScan = false; soon(); };
     soon();
     const stop = onToolEvent((id, picturesOf) => {
       if (id !== sessionId) return;
+      if (scanning.current) eventDuringScan.current = true;
       if (picturesOf) { late.current.add(picturesOf); if (late.current.size > MAX_LATE) late.current.delete(late.current.values().next().value!); }
-      soon();
+      readSoon.current();
     });
     return () => { controller.abort(); clearTimeout(timer); stop(); readSoon.current = () => {}; };
   }, [sessionId, since, revision, active, onToolEvent]);

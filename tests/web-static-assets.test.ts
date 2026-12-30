@@ -202,3 +202,16 @@ describe("static assets", () => {
     expect(localizeIndexHtml(html, '"><script>')).toBe(html);
   });
 });
+
+it("uses a matching build copy and falls back when its contents are wrong", async () => {
+  const { brotliCompressSync, constants } = await import("node:zlib");
+  const { createHash } = await import("node:crypto");
+  const source = Buffer.from("hello world ".repeat(500));
+  const file = join(root, createHash("sha256").update(source).digest("hex") + ".br");
+  const packed = brotliCompressSync(source, { params: { [constants.BROTLI_PARAM_QUALITY]: 1 } });
+  writeFileSync(file, packed);
+  const get = () => new CompressedAssets(root).get("assets/app.js", "1", "br", source);
+  expect((await get()).equals(packed)).toBe(true);
+  writeFileSync(file, brotliCompressSync(Buffer.from("other")));
+  expect(brotliDecompressSync(await get()).equals(source)).toBe(true);
+});

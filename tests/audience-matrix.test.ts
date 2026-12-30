@@ -690,6 +690,11 @@ const EVENT_PRODUCERS: Record<string, Producer> = {
     queue: (world, key, marker) => key === DM && (agentInternals(world.agent).subsessions as unknown as { deps: { queuePendingNoteWith(k: string, n: string, also: () => void): boolean } })
       .deps.queuePendingNoteWith(key, formatTomoEvent("project-task-ended", marker), () => {}),
   },
+  // As ProjectNotes.toMain queues it: for the owner's main conversation.
+  "project-note": {
+    queue: (world, key, marker) => key === DM && (world.agent.toolPorts.projectNotes as unknown as { deps: { queueForMain(k: string, n: string): boolean } })
+      .deps.queueForMain(key, formatTomoEvent("project-note", marker)),
+  },
   "summon-busy": { queue: async (world, key, marker) => key === DM && agentInternals(world.agent).groupWaitNotices.tellDeferredGivenUp(DM, [SUMMONED], 1, [marker]) },
   // A start's replay of a message whose turn a restart cut short, from the chat a message on `key` comes from (the world runs the durable inbox for it).
   "inbox/interrupted": {

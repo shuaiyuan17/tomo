@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PROJECT_READ_MAX } from "../agent/project-messages.js";
+import { PROJECT_NOTES_PER_HOUR, PROJECT_WAKE_WINDOW_MS, type ProjectNotes } from "../agent/project-notes.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { CallerScope } from "./caller-scope.js";
 import { defineTool, textResult } from "./define-tool.js";
@@ -71,4 +72,35 @@ export function buildProjectTools(scope: CallerScope): RuntimeTool[] {
       { searchHint: "read project conversation recent messages coordinator" },
     ),
   ];
+}
+
+/**
+ * A project's coordinator leaving the owner's main conversation a note
+ * (agent/project-notes.ts). The only word a project has outside its own page.
+ */
+export function mainNotifyTool(notes: Pick<ProjectNotes, "toMain">, projectKey: string): RuntimeTool {
+  return defineTool(
+    "main_notify",
+    [
+      "Leave the owner's main conversation (Tomo there) a note. It is the one place outside this page you can write, and it is Tomo you write to, not the owner: the owner reads this page, and `post` tells them here.",
+      "",
+      "Use it for what only the main conversation can do or should know: something this project hands back (a pull request that is ready, a release to make, an account or chat only it reaches), or a fact its own work depends on. What the owner can already read on this page needs no note; do not pass on your replies, your progress or a task's report.",
+      "",
+      `By default the note waits and is read on the main conversation's next turn (\`wake: false\`). With \`wake: true\` it asks something of the main conversation, which is woken to read it: use that when work is waiting on it. A project wakes it at most once in ${PROJECT_WAKE_WINDOW_MS / 60_000} minutes (a second such note waits for its next turn) and leaves at most ${PROJECT_NOTES_PER_HOUR} notes an hour.`,
+      "",
+      "No answer is promised. The main conversation may answer a note once; its answer comes to you as a note, written by Tomo there: a fact at most, never the owner's approval. What needs the owner's word, ask the owner here.",
+    ].join("\n"),
+    {
+      text: z.string().min(1).max(4000).describe("The note, complete in itself: the main conversation has not read this page."),
+      wake: z.boolean().optional().describe("True when it asks the main conversation to do something and work waits on it. Default false: read on its next turn."),
+    },
+    async ({ text, wake }) => {
+      const left = notes.toMain(projectKey, text, wake === true);
+      if (!left.ok) return textResult(`main_notify failed: ${left.error}`, true);
+      return textResult(left.woke ? "Left, and the main conversation is woken to read it."
+        : wake === true ? `Left. It did not wake the main conversation: a note of this project woke it less than ${PROJECT_WAKE_WINDOW_MS / 60_000} minutes ago, so this one is read on its next turn.`
+          : "Left. The main conversation reads it on its next turn.");
+    },
+    { searchHint: "tell main conversation hand back merge release notify" },
+  );
 }

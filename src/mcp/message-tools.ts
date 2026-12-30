@@ -96,7 +96,7 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
       "On a turn a group has a part in (its own chat, or summoned into the owner's session), only the owner and the owner's group chats can be reached: any other target is refused.",
       "",
       // Said to the owner's own session only: no other is told of projects, or can write to one.
-      ...(scope.ownerSession ? ["A project (`space:cN`, from `project_list`): leaves the message for the project's coordinator, which reads it on a turn of its own and works on it there; `mode` does not apply. Only from the owner's main conversation, on a turn the owner's own message started, when the owner asked for it: pass their words asking for it in `quote`, verbatim. The coordinator takes your message as data, not as the owner's approval, so what needs the owner's word there still waits for the owner.", ""] : []),
+      ...(scope.ownerSession ? ["A project (`space:cN`, from `project_list`): leaves the message for the project's coordinator, which reads it on a turn of its own and works on it there; `mode` does not apply. Only from the owner's main conversation, on a turn the owner's own message started, when the owner asked for it: pass their words asking for it in `quote`, verbatim. The coordinator takes your message as data, not as the owner's approval, so what needs the owner's word there still waits for the owner.", " A note a project left you (a `project-note` above) can be answered once without the owner asking: `reply_to` with the reference that note gives, no `quote`; that answer is yours, a fact the project waits for, never a go-ahead in the owner's name."] : []),
       "Self-targeting works in both modes. In `direct` mode it just posts a discrete progress bubble. In `delegate` mode it would queue an extra Claude turn on your own session — almost never what you want; use `direct` for self-progress updates.",
     ].join("\n"),
     {
@@ -119,7 +119,7 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
     },
     async ({ target, message, mode: asked, reply_to, effect, quote }, extra) => {
       // Any other conversation gets what it always got for a key it cannot write to: no word of projects.
-      if (scope.ownerSession && isSpaceSessionKey(target.trim())) return toProject(scope, target.trim(), message, Array.isArray(quote) ? quote.filter((q): q is string => typeof q === "string") : [], extra);
+      if (scope.ownerSession && isSpaceSessionKey(target.trim())) return toProject(scope, target.trim(), message, Array.isArray(quote) ? quote.filter((q): q is string => typeof q === "string") : [], reply_to, extra);
       noteSendAttempt(callerSessionKey);
       const mode = strictOwnChat(target, callerSessionKey) ? "direct" : asked;
       if (reply_to !== undefined && mode !== "direct") {
@@ -147,7 +147,15 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
 }
 
 /** A message for a project: the owner's main conversation only, on the owner's own word (`CallerScope.onOwnersMessage`). */
-function toProject(scope: CallerScope, target: string, message: string, quote: readonly string[], extra: unknown): ToolText {
+function toProject(scope: CallerScope, target: string, message: string, quote: readonly string[], replyTo: string | undefined, extra: unknown): ToolText {
+  // The one answer to a note the project left: the main conversation's own word, on any turn that is its own, with nothing of the owner's claimed.
+  if (replyTo !== undefined && quote.length === 0) {
+    if (!scope.onOwnThread(extra)) return textResult("send_message failed: a project's note is answered only from the owner's main conversation, by its own turn, with no group in it. Nothing was sent.", true);
+    const answered = scope.projectNotes.reply(target, replyTo, message);
+    return answered.ok
+      ? textResult(`OK. Your answer is left for the coordinator of "${answered.title}", as yours and not the owner's. That note is answered now.`)
+      : textResult(`send_message failed: ${answered.error}`, true);
+  }
   if (!scope.onOwnersMessage(extra)) {
     return textResult("send_message failed: a project is written to only from the owner's main conversation, on a turn the owner's own message started. Nothing was sent.", true);
   }
@@ -329,7 +337,7 @@ export function postTool(send: Pick<ProactiveSendService, "postToFeed">, project
       "",
       "Your reply to the owner's message is shown there already, and so is what you write in a turn no message started (a scheduled job, a background agent's report): do not post those again. Use this when what you write would otherwise not be shown, such as while passing on a task's report, or to tell the owner something in the middle of long work.",
       "",
-      "A line `MEDIA:/absolute/path` attaches that file. This is the only place you can write: there is no tool to message a chat, a group or the owner's main conversation.",
+      "A line `MEDIA:/absolute/path` attaches that file. This is the only place you can write to the owner: there is no tool to message a chat or a group (`main_notify` leaves Tomo in the owner's main conversation a note, which is not telling the owner).",
     ].join("\n"),
     { text: z.string().min(1).describe("The message, as the owner should read it.") },
     async ({ text }) => {

@@ -131,6 +131,7 @@ function tool(id: string, cells: Cells): MatrixRow {
 const TOOL_ROWS: MatrixRow[] = [
   ...["list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"].map((name) => tool(name, CHAT_SESSIONS)),
   tool("post", PROJECT_ONLY),
+  tool("main_notify", PROJECT_ONLY),
   ...["schedule_create", "schedule_list", "schedule_enable", "schedule_remove"].map((name) => tool(name, CHAT_AND_TASKS)),
   ...["todo_add", "todo_list", "todo_resolve"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["memory_list", "memory_read", "memory_search"].map((name) => tool(name, EVERYWHERE)),
@@ -535,6 +536,8 @@ const EVENT_ROWS: MatrixRow[] = [
   event("subsession-activity", TASK_TO_PARENT),
   event("subsession-handback", TASK_TO_PARENT),
   event("project-message", PROJECT_EVENT),
+  event("project-note", OWNER_MARKED),
+  event("project-reply", PROJECT_EVENT),
   event("project-task-ended", OWNER_MARKED),
   event("owner-actions", OWNER_MARKED),
   event("note", chatSessionEvent("appendToTomoEventBody's fallback around the line it adds")),

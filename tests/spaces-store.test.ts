@@ -176,8 +176,7 @@ describe("a project's prompt", () => {
     while (end < lines.length && lines[end]!.startsWith("| ")) end++;
     return { inside: lines.slice(start + 1, end).map((line) => line.slice(2)), after: lines.slice(end).join("\n") };
   };
-  // eslint-disable-next-line no-control-regex
-  const LINE_END = /\r\n|[\n\r\u000B\u000C\u0085\u2028\u2029]/;
+  const LINE_END = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
   /** The prompt's lines that are not behind the prefix: all the model can take for the harness's or the block leads. */
   const outside = (prompt: string) => prompt.split(LINE_END).filter((line) => !line.startsWith("| ")).join("\n");
 

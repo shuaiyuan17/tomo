@@ -139,10 +139,10 @@ describe("deleting a project that still has tasks", () => {
     store.refreshBootstrap = async () => bootstrap;
     const space = { id: "p1", kind: "space", title: "Launch", project: true } as unknown as WebSession;
     await act(async () => { root.render(createElement(TooltipProvider, null, createElement(SpacesSection, { store, sessions: [space, { id: "c2", kind: "space", title: "Notes" } as unknown as WebSession], current: undefined, pill: "p", onOpen: () => undefined }))); });
-    // Told apart from a space in the sidebar, for the eye and for a screen reader.
-    expect(host.querySelector("[data-project-mark]")!.getAttribute("title")).toBe("Project");
+    // In the sidebar its row looks like any space's; its name says it is a project to a screen reader.
+    const icons = [...host.querySelectorAll("[data-press=row]")].map((el) => el.querySelectorAll("svg").length);
+    expect(icons[0]).toBe(icons[1]);
     expect([...host.querySelectorAll("[data-press=row]")].map((el) => el.getAttribute("aria-label"))).toEqual(["Launch, project", null]);
-    expect(host.querySelectorAll("[data-project-mark]").length).toBe(1);
     const more = host.querySelector<HTMLElement>("button[aria-label='Actions for Launch']") ?? host.querySelector<HTMLElement>("button[aria-haspopup=menu]")!;
     await act(async () => {
       more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));

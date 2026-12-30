@@ -5,6 +5,7 @@ import { LINK_URL_MAX } from "../link-kind.js";
 import { stopSchema } from "../space-protocol.js";
 import type { ServedAsset } from "../link-preview/service.js";
 import { byteRange, rangeHeaders } from "./byte-range.js";
+import { listedCatalog } from "./attachment-kinds.js";
 import { body, capture, cursorParam, json, type RequestContext } from "./route.js";
 
 /** One of the owner's spaces, as the catalog lists them now. */
@@ -17,8 +18,8 @@ function isStoppable(deps: RequestContext["deps"], sessionId: string): boolean {
   return deps.data.catalog().sessions.some((s) => s.id === sessionId && (s.kind === "space" || s.kind === "group"));
 }
 
-export function sessions({ deps, res }: RequestContext): void {
-  const { sessions, ownerId, setupRequired, spacesUnreadable } = deps.data.catalog();
+export function sessions({ server, res }: RequestContext): void {
+  const { sessions, ownerId, setupRequired, spacesUnreadable } = listedCatalog(server);
   json(res, 200, { sessions, ownerId, setupRequired, ...(spacesUnreadable ? { spacesUnreadable } : {}) });
 }
 

@@ -8,6 +8,7 @@ import { ROUNDED_BOX_EDGE } from "./geometry.js";
 import { PET_MOODS } from "./check.js";
 import { MAX_ASSET_BYTES } from "./files.js";
 import { mib, MODEL_EXTENSIONS, MODEL_LIMITS } from "./model.js";
+import { PICTURE_LIMITS } from "./model-limits.js";
 import { STARTER_SCENE } from "./starter.js";
 
 /**
@@ -105,6 +106,7 @@ export const HOME_SKILL_VALUES: Record<string, () => string> = {
   "pet-moods": () => PET_MOODS.map((m) => `\`${m}\``).join(", "),
   "asset-name": () => `\`${ASSET_NAME.source}\``,
   "asset-kib": () => String(MAX_ASSET_BYTES / 1024),
+  "picture-side": () => String(PICTURE_LIMITS.side),
   "model-name": () => `\`${MODEL_NAME.source}\`: lowercase, no folders, ending \`.glb\``,
   "model-extensions": () => MODEL_EXTENSIONS.map((name) => `\`${name}\``).join(", "),
   "model-limits": () => list(MODEL_LIMIT_WORDS).replace(/^/gm, "  "),
@@ -121,7 +123,7 @@ export const HOME_SKILL_VALUES: Record<string, () => string> = {
     ["characters.others", `at most ${MAX_OTHERS}`],
     ["reactions on one part", `at most ${MAX_REACTIONS}`],
     ["sign text", `at most ${MAX_SIGN_CHARS} characters`],
-    ["a picture file", `at most ${MAX_ASSET_BYTES / 1024} KiB`],
+    ["a picture file", `at most ${MAX_ASSET_BYTES / 1024} KiB, and (PNG, JPEG, WebP) at most ${PICTURE_LIMITS.side} pixels on its longer side`],
     ...MODEL_LIMIT_WORDS,
   ]),
   "walk-wander": () => list([

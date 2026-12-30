@@ -54,6 +54,9 @@ beforeEach(async () => {
   page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   page.on("request", (request) => requested.push(new URL(request.url()).pathname));
   address = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#home`;
+  // Noon by the page's clock, whenever the test runs: the room is lit by the time of day, and a hung picture's colour is counted below.
+  // (At dusk or night it is drawn darker than the count's threshold; a model's own glow is not.)
+  await page.clock.install({ time: new Date("2026-06-15T12:00:00") });
   await page.goto(address);
 });
 afterEach(async () => { home.stop(); await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });

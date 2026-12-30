@@ -208,7 +208,7 @@ describe("a message with a file (web channel)", () => {
   it("resending an interrupted text + file message re-attaches its filed file: the agent gets the same file marker, nothing re-uploaded", async () => {
     const { channel, handled, request, firstText } = await interrupted("see notes", "notes.md");
     // The page: the file comes back into the tray as it is, and is sent by path.
-    const item = filedAttachment("k1", request.files![0]);
+    const item = filedAttachment("k1", "owner", request.files![0]);
     const sent = captureSend([item]);
     expect(sent).toMatchObject({ keys: ["k1"], ids: [], files: [], refiled: [request.files![0].path] });
     const resend = { requestId: request.requestId, original: "see notes", fileKeys: ["k1"] };
@@ -221,7 +221,7 @@ describe("a message with a file (web channel)", () => {
   });
   it("resending an interrupted file-only message: re-attached by its file, the resend is recognised and the original dismissed", async () => {
     const { channel, handled, request, firstText } = await interrupted("", "only.md");
-    const item = filedAttachment("k7", request.files![0]);
+    const item = filedAttachment("k7", "owner", request.files![0]);
     const resend = { requestId: request.requestId, original: "", fileKeys: ["k7"] };
     // An empty draft does not cancel it; the send names the file; once accepted the original goes.
     expect(resendAfterDraftChange(resend, "")).toBe(resend);
@@ -255,7 +255,7 @@ describe("a message with a file (web channel)", () => {
   });
   it("a full tray that took only some of the original's images keeps the original queued", () => {
     let n = 0;
-    const make = (f: File): Attachment => ({ key: `k${n++}`, file: f, preview: "", status: "uploading", progress: 0 });
+    const make = (f: File): Attachment => ({ key: `k${n++}`, home: "owner", file: f, preview: "", status: "uploading", progress: 0 });
     const full: Attachment[] = Array.from({ length: 5 }, (_, i) => make({ name: `x${i}.png`, type: "image/png", size: 1 } as File));
     const back = [1, 2, 3].map((i) => ({ name: `p${i}.png`, type: "image/png", size: 1 }) as File);
     const { added } = addFiles(full, back, make);
@@ -284,10 +284,10 @@ describe("a message with a file (web channel)", () => {
   });
   it("switching resend is one atomic tray change: A's items (files and images) out, B's in — a send then carries only B's", () => {
     const file = (path: string, name: string) => ({ path, name, type: "text/markdown", size: 1 });
-    const image = (key: string, uploadId: string): Attachment => ({ key, file: { name: `${key}.png`, type: "image/png", size: 1 } as File, preview: "", kind: "image", status: "done", progress: 1, uploadId });
+    const image = (key: string, uploadId: string): Attachment => ({ key, home: "owner", file: { name: `${key}.png`, type: "image/png", size: 1 } as File, preview: "", kind: "image", status: "done", progress: 1, uploadId });
     const typed = image("mine", "u0");
-    const tray = [typed, filedAttachment("fa", file("/f/a.md", "a.md")), image("ia", "uA")];
-    const { next, dropped } = replaceItems(tray, ["fa", "ia"], [filedAttachment("fb", file("/f/b.md", "b.md"))]);
+    const tray = [typed, filedAttachment("fa", "owner", file("/f/a.md", "a.md")), image("ia", "uA")];
+    const { next, dropped } = replaceItems(tray, ["fa", "ia"], [filedAttachment("fb", "owner", file("/f/b.md", "b.md"))]);
     expect(dropped.map((item) => item.key)).toEqual(["fa", "ia"]);
     const withB = [...next, image("ib", "uB")];
     const sent = captureSend(withB);
@@ -801,7 +801,7 @@ describe("the page's side", () => {
   const file = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
   it("with files on, any file may be attached (images still as images); the caps are the server's", () => {
     let n = 0;
-    const make = (f: File): Attachment => ({ key: `k${n++}`, file: f, preview: "", status: "uploading", progress: 0 });
+    const make = (f: File): Attachment => ({ key: `k${n++}`, home: "owner", file: f, preview: "", status: "uploading", progress: 0 });
     const out = addFiles([], [file("notes.md", "text/markdown"), file("a.png", "image/png"), file("huge.zip", "application/zip", 33 * 1024 * 1024)], make, { images: true, files: true });
     expect(out.next.map((item) => item.file.name)).toEqual(["notes.md", "a.png"]);
     expect(noteText(out.note)).toContain("Files can be at most 32 MB.");
@@ -815,8 +815,8 @@ describe("the page's side", () => {
   });
   it("a send names images by id and files by id, name and type", () => {
     const items: Attachment[] = [
-      { key: "a", file: file("a.png", "image/png"), preview: "", status: "done", progress: 1, uploadId: "u1", kind: "image" },
-      { key: "b", file: file("n.md", "text/markdown"), preview: "", status: "done", progress: 1, uploadId: "u2", kind: "file" },
+      { key: "a", home: "owner", file: file("a.png", "image/png"), preview: "", status: "done", progress: 1, uploadId: "u1", kind: "image" },
+      { key: "b", home: "owner", file: file("n.md", "text/markdown"), preview: "", status: "done", progress: 1, uploadId: "u2", kind: "file" },
     ];
     expect(captureSend(items)).toEqual({ keys: ["a", "b"], ids: ["u1"], files: [{ id: "u2", name: "n.md", type: "text/markdown" }], refiled: [] });
     expect(formatSize(820)).toBe("820 B");

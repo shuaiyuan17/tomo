@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
-import { SPACE_RPCS } from "./space-protocol.js";
+import { SPACE_RPCS, type WebAttachmentKinds } from "./space-protocol.js";
 import type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
 export type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionMilestone, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
 import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/types.js";
@@ -81,6 +81,8 @@ export interface WebSession {
   /** A space made as a project: its conversation is a coordinator with tools. Absent: not one. Fixed when the space is made. */
   project?: true;
   writable: boolean;
+  /** What a message written here may carry, the config's switches counted in ({@link WebAttachmentKinds}). Absent from an older server. */
+  attachments?: WebAttachmentKinds;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
   linkPreviews?: boolean;
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;

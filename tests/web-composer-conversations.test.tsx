@@ -25,17 +25,18 @@ type Handle = import("../web/src/composer.js").ComposerHandle;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const owner = { id: "owner", kind: "dm", title: "Me", writable: true } as unknown as WebSession;
-const space = { id: "space-1", kind: "space", title: "Garden", writable: true } as unknown as WebSession;
+const space = { id: "space-1", kind: "space", title: "Garden", writable: true, attachments: "none" } as unknown as WebSession;
+const pictureSpace = { ...space, attachments: "images" } as WebSession;
 
 let root: Root;
 let host: HTMLElement;
 let store: ReturnType<typeof createWebStore>;
 const handle = createRef<Handle>();
-/** The composer under the conversation on screen, as the conversation view passes it (attachments: the owner's own conversation only). */
-const show = (session: WebSession, filesOn = true) => act(async () => {
+/** The composer under the conversation on screen, as the conversation view passes it. */
+const show = (session: WebSession, filesOn = session.kind !== "space") => act(async () => {
   root.render(createElement(TooltipProvider, null, createElement(Composer, {
     handle, store, session, sessionId: session.id, agent: "Tomo", turnActive: false,
-    canAttach: session.kind !== "space", uploadsOn: true, filesOn,
+    canAttach: session.attachments !== "none", uploadsOn: session.attachments !== "none", filesOn,
     claim: () => undefined, onSending: () => undefined, onAccepted: () => undefined, onSent: () => undefined, onDismiss: () => undefined,
   })));
 });
@@ -122,30 +123,45 @@ describe("a file dragged onto the page", () => {
 describe("files offered where none are taken", () => {
   const picture = new File(["x"], "cat.png", { type: "image/png" });
 
-  it("a space says it takes no attachments, and attaches nothing", async () => {
+  const OFF = "saveInboundImages is false";
+  const pdf = () => new File(["x"], "a.pdf", { type: "application/pdf" });
+  const paste = (file: File) => act(async () => {
+    field().dispatchEvent(Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+      clipboardData: { types: ["Files"], items: [{ kind: "file", type: file.type, getAsFile: () => file }] },
+    }));
+  });
+
+  it("a space whose pictures are off in the config says so, and attaches nothing", async () => {
     await show(space);
-    expect(said()).not.toContain("A space takes no attachments.");
+    expect(said()).not.toContain(OFF);
     await act(async () => { handle.current!.attach([picture]); });
-    expect(said()).toContain("A space takes no attachments.");
+    expect(said()).toContain(OFF);
     expect(host.querySelectorAll("li")).toHaveLength(0);
     // The note belonged to the space.
     await show(owner);
-    expect(said()).not.toContain("A space takes no attachments.");
+    expect(said()).not.toContain(OFF);
   });
 
-  it("a file pasted in a space gets the same answer, also where only pictures are taken elsewhere", async () => {
-    await show(space, false);
-    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
-      clipboardData: { types: ["Files"], items: [{ kind: "file", type: "application/pdf", getAsFile: () => new File(["x"], "a.pdf", { type: "application/pdf" }) }] },
-    });
-    await act(async () => { field().dispatchEvent(paste); });
-    expect(said()).toContain("A space takes no attachments.");
+  it("a space's picker lists pictures, a picture pasted there is attached, and any other file is refused aloud", async () => {
+    await show(pictureSpace);
+    expect(host.querySelector("input[type=file]")!.getAttribute("accept")).toContain("image/png");
+    expect(host.querySelector('button[aria-label="Attach images"]')!.hasAttribute("disabled")).toBe(false);
+    await paste(pdf());
+    expect(said()).toContain("Only PNG");
+    expect(host.querySelectorAll("li")).toHaveLength(0);
+    await paste(picture);
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(said()).not.toContain("Only PNG");
+    // The owner's own picker lists every file, as before.
+    await show(owner);
+    expect(host.querySelector("input[type=file]")!.hasAttribute("accept")).toBe(false);
+    expect(host.querySelectorAll("li")).toHaveLength(0);
   });
 
   it("the owner's own conversation attaches them and says nothing", async () => {
     await show(owner);
     await act(async () => { handle.current!.attach([picture]); });
     expect(host.querySelectorAll("li")).toHaveLength(1);
-    expect(said()).not.toContain("A space takes no attachments.");
+    expect(said()).not.toContain(OFF);
   });
 });

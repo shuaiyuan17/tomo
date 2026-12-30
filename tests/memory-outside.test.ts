@@ -164,6 +164,17 @@ describe("edits outside the memory tools", () => {
       expect(findings()).toHaveLength(1);
     });
 
+    it("a project whose whole folder was removed around the tools has its files reported deleted; a space that is no project any more does not", () => {
+      scanProjects();
+      writer().writeFile(PROJECT, "private/spaces/c1/notes.md", topic("- a note\n"), "new");
+      scanProjects();
+      rmSync(join(mem, "private", "spaces", "c1"), { recursive: true });
+      expect(scanProjects(() => false)).toEqual({ baseline: false, recorded: 0, partial: false });
+      expect(scanProjects()).toEqual({ baseline: false, recorded: 1, partial: false });
+      expect(outsideRows()).toMatchObject([{ tool: "delete", path: "private/spaces/c1/notes.md" }]);
+      expect(findings()).toHaveLength(1);
+    });
+
     it("its notes are not offered to the re-check of old content", () => {
       mkdirSync(join(mem, "private", "spaces", "c1"), { recursive: true });
       hand("private/spaces/c1/notes.md", topic("- a note\n"));

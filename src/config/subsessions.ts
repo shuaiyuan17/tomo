@@ -14,6 +14,8 @@ export interface SubsessionConfig {
   maxRunningPerProject: number;
   /** Tasks not yet finished, cancelled or failed; task_spawn refuses beyond it. Default 5. */
   maxOpen: number;
+  /** Of those, how many one project may hold (never the ones kept for the main conversation). Default 5. */
+  maxOpenPerProject: number;
   /** `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for a task (at least 100000). Null: the SDK's default. Tomo never compacts a task for size. */
   maxContextTokens: number | null;
   /** Model for a task that names none; unset follows `model`. */
@@ -47,6 +49,7 @@ export const DEFAULT_SUBSESSIONS: SubsessionConfig = {
   maxRunning: 2,
   maxRunningPerProject: 2,
   maxOpen: 5,
+  maxOpenPerProject: 5,
   maxContextTokens: null,
   defaultModel: null,
   mirror: "turn",
@@ -73,6 +76,7 @@ export function parseSubsessionConfig(raw: unknown, opencode: OpencodeRuntimeCon
     maxRunning: validated("subsessions.maxRunning", positiveInt, entry.maxRunning, DEFAULT_SUBSESSIONS.maxRunning),
     maxRunningPerProject: validated("subsessions.maxRunningPerProject", positiveInt, entry.maxRunningPerProject, DEFAULT_SUBSESSIONS.maxRunningPerProject),
     maxOpen: validated("subsessions.maxOpen", positiveInt, entry.maxOpen, DEFAULT_SUBSESSIONS.maxOpen),
+    maxOpenPerProject: validated("subsessions.maxOpenPerProject", positiveInt, entry.maxOpenPerProject, DEFAULT_SUBSESSIONS.maxOpenPerProject),
     // The CLI ignores a CLAUDE_CODE_AUTO_COMPACT_WINDOW under 100000.
     maxContextTokens: validated("subsessions.maxContextTokens",
       z.coerce.number().finite().min(MIN_AUTO_COMPACT_WINDOW, `expected at least ${MIN_AUTO_COMPACT_WINDOW} tokens`).transform(Math.floor),

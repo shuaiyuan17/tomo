@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendInput } from "../src/agent/subsessions/types.js";
 import type { SubsessionConfig } from "../src/config/subsessions.js";
+import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness, type TurnHandler } from "./helpers/subsession-harness.js";
 
 let dir: string;
@@ -106,6 +107,10 @@ describe("a project's tasks working at once", () => {
     await flush();
     expect(w.h.turns).toHaveLength(turns);
     expect(w.h.service.unread(a)?.wait).toEqual({ on: "slot", holders: { ids: [b], others: 0, project: true } });
+    // Its coordinator is told which limit, and whose it is to change.
+    const status = buildTaskOwnerTools({ service: () => w.h.service, scope: () => PROJECT }).find((t) => t.name === "task_status")!;
+    const told = await (status.handler({ id: a } as never, undefined as never) as Promise<{ content: Array<{ text: string }> }>);
+    expect(told.content[0]!.text).toContain(`its project already runs as many tasks at once as it may (${b}; subsessions.maxRunningPerProject, which the owner can change in the web UI: Study, Settings)`);
     await w.end(b);
     expect(w.h.turns.at(-1)).toMatchObject({ key: `task:${a}` });
     expect(w.h.turns.at(-1)!.prompt).toContain("one more thing");

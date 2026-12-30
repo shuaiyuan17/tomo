@@ -861,7 +861,7 @@ describe("subsessions", () => {
     const { config } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
-    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxContextTokens: null, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxOpenPerProject: 5, maxContextTokens: null, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
       idleCompact: { enabled: true, idleMinutes: 55, minTokens: 150_000 } });
   });
 
@@ -940,6 +940,10 @@ describe("subsessions", () => {
     const bad = await load({ subsessions: { maxRunningPerProject: 0 } });
     expect(bad.config.subsessions.maxRunningPerProject).toBe(2);
     expect(bad.configIssues.join("\n")).toContain("subsessions.maxRunningPerProject");
+    expect((await load({ subsessions: { maxOpenPerProject: 7 } })).config.subsessions.maxOpenPerProject).toBe(7);
+    const none = await load({ subsessions: { maxOpenPerProject: -1 } });
+    expect(none.config.subsessions.maxOpenPerProject).toBe(5);
+    expect(none.configIssues.join("\n")).toContain("subsessions.maxOpenPerProject");
   });
 
   it("takes the Phase 2 keys and refuses a bad mirror mode", async () => {

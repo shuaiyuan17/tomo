@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -94,4 +94,59 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
   await browserExpect(settings.getByRole("button", { name: /Messages Tomo starts/ })).toContainText("The app, with a ping");
   expect(file().proactiveDelivery).toBe("app");
   expect(refused).toEqual([]);
+});
+
+/** Set TOMO_SETTINGS_SHOTS to a folder to keep screenshots of the task limits, for review by eye. */
+const SHOTS = process.env.TOMO_SETTINGS_SHOTS;
+
+it("the limits on background tasks: a number saved at once, and one that cannot stand beside another refused with the reason", async () => {
+  const file = () => JSON.parse(readFileSync(agentEnv.configFilePath, "utf8")) as Record<string, unknown>;
+  writeFileSync(agentEnv.configFilePath, JSON.stringify({ subsessions: { maxContextTokens: null } }));
+  const running = mockConfig as unknown as TomoConfig;
+  Object.assign(running, { model: "claude-opus-5-6", proactiveDelivery: "chat", showThinking: false, steering: true, city: null, effort: null, locale: null, continuity: false, notifyOwnerOnSuppressedErrors: true });
+  Object.assign(running.subsessions, { maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxOpenPerProject: 5 });
+  agent = new Agent();
+  const applied: string[] = [];
+  const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
+  const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0,
+    settings: createWebSettings({ config: running, configPath: agentEnv.configFilePath, env: {}, applied: (key) => applied.push(key) }) });
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  await channel.start();
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/config`);
+  const settings = page.getByRole("region", { name: "Settings" });
+  const open = settings.getByRole("textbox", { name: "Open tasks", exact: true });
+  const perProject = settings.getByRole("textbox", { name: "Open tasks, per project" });
+  await browserExpect(open).toHaveValue("5");
+
+  // No question asked: written into its section, and the daemon uses it now.
+  await open.fill("12");
+  await open.press("Enter");
+  await expect.poll(() => file()).toEqual({ subsessions: { maxContextTokens: null, maxOpen: 12 } });
+  expect(running.subsessions.maxOpen).toBe(12);
+  expect(applied).toEqual(["tasksOpen"]);
+  await browserExpect(page.getByText("Some settings take effect after a restart.")).toHaveCount(0);
+
+  // More for one project than for all: refused, the saved number back in the field.
+  await perProject.fill("20");
+  await settings.locator("[data-setting=tasksOpenPerProject]").getByRole("button", { name: "Save" }).click();
+  await browserExpect(settings.locator("[data-setting=tasksOpenPerProject] [role=alert]")).toHaveText("Can't be more than the limit for all tasks.");
+  await browserExpect(perProject).toHaveValue("5");
+  expect(running.subsessions.maxOpenPerProject).toBe(5);
+
+  // Not a number of tasks: nothing to save.
+  await perProject.fill("0");
+  await browserExpect(settings.locator("[data-setting=tasksOpenPerProject]").getByRole("button", { name: "Save" })).toBeDisabled();
+  await perProject.press("Escape");
+  await browserExpect(perProject).toHaveValue("5");
+
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await settings.locator("[data-setting=tasksOpenPerProject]").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/study-task-limits-wide-light.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settings.locator("[data-setting=city]").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/study-task-limits-phone-light.png` });
+  }
 });

@@ -197,6 +197,7 @@ export const study = {
     key: {
       proactiveDelivery: "Messages Tomo starts", model: "Default model", effort: "Reasoning effort", locale: "Tomo's language", city: "City",
       showThinking: "Show thinking", steering: "Join a running reply", notifyOwnerOnSuppressedErrors: "Tell me about hidden errors", continuity: "Free time",
+      tasksRunning: "Tasks working at once", tasksRunningPerProject: "Working at once, per project", tasksOpen: "Open tasks", tasksOpenPerProject: "Open tasks, per project",
     },
     option: {
       chat: "Your chat", app: "The app, with a ping", appOnly: "The app only", unset: "Default",
@@ -209,6 +210,8 @@ export const study = {
       showThinking: "Its thinking is sent to the chat as well as its reply", steering: "What you send mid-reply reaches it at once. Off: it waits for the reply to end",
       notifyOwnerOnSuppressedErrors: "A failure kept out of a chat, as in a group or a scheduled job, is reported to you",
       continuity: "Time of its own now and then, to reflect, tidy memory or prepare something",
+      tasksRunning: "More wait their turn", tasksRunningPerProject: "A project's further tasks wait their turn",
+      tasksOpen: "Started and not yet done. No new one starts past this", tasksOpenPerProject: "A project starts no new one past this",
     },
     afterRestart: "After restart", setBy: "Set by {{env}}",
     cityPlaceholder: "Not set", save: "Save",
@@ -218,6 +221,7 @@ export const study = {
       changed: "Changed elsewhere. This shows what is saved now.", invalid: "That value was not accepted.", env_override: "An environment variable sets this.",
       persist_failed: "Could not write config.json. Nothing changed.", config_unreadable: "config.json could not be read.", epoch_changed: "Tomo restarted. Try again.",
       other: "Not saved. Try again.",
+      above_total: "Can't be more than the limit for all tasks.", below_project: "Can't be less than the limit per project. Lower that one first.",
     },
   },
 } as const;

@@ -84,7 +84,7 @@ function holdersText({ ids, others }: SlotHolders): string {
 /** "every slot is taken (s12, s15)"; no holders: a limit of 0. */
 function slotsTaken(holders: SlotHolders): string {
   const by = holdersText(holders);
-  if (holders.project) return `its project already runs as many tasks at once as it may (${by}; subsessions.maxRunningPerProject)`;
+  if (holders.project) return `its project already runs as many tasks at once as it may (${by}; subsessions.maxRunningPerProject, which the owner can change in the web UI: Study, Settings)`;
   return by ? `every slot is taken (${by})` : "there is no slot (subsessions.maxRunning)";
 }
 

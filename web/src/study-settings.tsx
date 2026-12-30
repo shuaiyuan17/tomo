@@ -20,12 +20,13 @@ import { gutter, meta, SectionHeading, type Mutator } from "./study-ui.js";
 // i18n-dynamic: study:settings.option.*
 // i18n-dynamic: study:settings.error.*
 
-/** The order on the page: where messages go and how Tomo thinks first, then switches, then the city. */
-const ORDER: readonly WebSettingKey[] = ["proactiveDelivery", "model", "effort", "locale", "showThinking", "steering", "notifyOwnerOnSuppressedErrors", "continuity", "city"];
+/** The order on the page: where messages go and how Tomo thinks first, then switches, the city, and the limits on background tasks. */
+const ORDER: readonly WebSettingKey[] = ["proactiveDelivery", "model", "effort", "locale", "showThinking", "steering", "notifyOwnerOnSuppressedErrors", "continuity", "city",
+  "tasksRunning", "tasksRunningPerProject", "tasksOpen", "tasksOpenPerProject"];
 /** Picked from a list; "Default" (null) first where the file may leave it unset. */
 const UNSET_FIRST: ReadonlySet<WebSettingKey> = new Set(["effort", "locale"]);
 const OPTION_KEY: Record<string, string> = { "app-only": "appOnly", "zh-Hans": "zhHans" };
-const ERRORS = new Set(["changed", "invalid", "env_override", "persist_failed", "config_unreadable", "epoch_changed"]);
+const ERRORS = new Set(["changed", "invalid", "env_override", "persist_failed", "config_unreadable", "epoch_changed", "above_total", "below_project"]);
 
 /**
  * The Study's Settings (Config page): everyday config.json keys, each saved
@@ -113,6 +114,7 @@ function Control({ setting, value, labelId, hintId, disabled, onChange }: { sett
     return <Switch checked={value === true} disabled={disabled} aria-labelledby={labelId} aria-describedby={hintId} onCheckedChange={(checked) => onChange(checked)} />;
   }
   if (setting.options) return <Picker setting={setting} value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} />;
+  if (typeof setting.value === "number") return <NumberSetting value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} />;
   return <TextSetting value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} />;
 }
 
@@ -167,5 +169,24 @@ function TextSetting({ value, labelId, hintId, disabled, onChange }: { value: We
       onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } else if (event.key === "Escape" && dirty) { event.preventDefault(); setDraft(saved); } }}
       className={cn(textField, "w-40")} />
     {action}
+  </span>;
+}
+
+/** A whole number, saved as a line of text is. Anything else typed is not sent: the field goes back to what is saved. */
+function NumberSetting({ value, labelId, hintId, disabled, onChange }: { value: WebSettingValue; labelId: string; hintId: string; disabled: boolean; onChange: (value: WebSettingValue) => void }) {
+  const { t } = useTranslation("study");
+  const saved = String(value);
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => { setDraft(saved); }, [saved]);
+  const typed = draft.trim();
+  const dirty = typed !== saved;
+  const whole = /^[1-9]\d?$/.test(typed);
+  const save = () => { if (dirty && whole) onChange(Number(typed)); };
+  return <span className="flex items-center gap-2">
+    <Input value={draft} inputMode="numeric" maxLength={2} disabled={disabled} aria-labelledby={labelId} aria-describedby={hintId} aria-invalid={dirty && !whole} autoComplete="off"
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } else if (event.key === "Escape" && dirty) { event.preventDefault(); setDraft(saved); } }}
+      className={cn(textField, "w-16 text-right tabular-nums")} />
+    {dirty && <Button size="sm" className={smallButton} disabled={disabled || !whole} onClick={save}>{t("settings.save")}</Button>}
   </span>;
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HOME_SNAPSHOT_MAX_BYTES, homeSnapshotSchema, WebError, type WebHome } from "../protocol.js";
 import { homeSceneSchema } from "../../home/scene.js";
 import { decodeSnapshotPng } from "../../home/snapshot.js";
@@ -34,6 +35,21 @@ export function homeAsset({ deps, res, params }: RequestContext): void {
   const file = deps.data.homeAsset(name);
   res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
     ...(file.type === "image/svg+xml" ? { "content-security-policy": HOME_ASSET_CSP } : {}) });
+  res.end(file.bytes);
+}
+
+/**
+ * A home model's file, read by the page's own script (with the API header,
+ * like any read) and only ever parsed as data. `no-cache` with an ETag of
+ * its bytes: the page asks each time, and gets the file again only when it
+ * changed.
+ */
+export function homeModel({ deps, req, res, params }: RequestContext): void {
+  const file = deps.data.homeModel(capture(params, 0));
+  const etag = `"${createHash("sha256").update(file.bytes).digest("base64url").slice(0, 32)}"`;
+  const headers = { etag, "cache-control": "private, no-cache", "x-content-type-options": "nosniff", "content-security-policy": HOME_ASSET_CSP };
+  if (req.headers["if-none-match"] === etag) { res.writeHead(304, headers); res.end(); return; }
+  res.writeHead(200, { ...headers, "content-type": file.type, "content-length": file.bytes.length });
   res.end(file.bytes);
 }
 

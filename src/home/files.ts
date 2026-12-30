@@ -1,11 +1,13 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, type Stats } from "node:fs";
 import { join } from "node:path";
-import { ASSET_NAME, MAX_SCENE_BYTES } from "./scene.js";
+import { ASSET_NAME, MAX_SCENE_BYTES, MODEL_NAME } from "./scene.js";
+import { inspectGlb, MODEL_HEAD_BYTES, MODEL_LIMITS, type HomeModelMeta, type ModelInspection } from "./model.js";
 import { sniffImageType } from "../web/image-type.js";
 
 /**
  * The home's files, read one careful way by the daemon and the web process:
- * `home/scene.json`, drafts `home/<draft>.json`, pictures `home/assets/<name>`.
+ * `home/scene.json`, drafts `home/<draft>.json`, pictures and models
+ * `home/assets/<name>`.
  * Rules in src/home/AGENTS.md (Assets confined). No config, no logger: this
  * runs in the web process too.
  */
@@ -100,12 +102,20 @@ export function describeHomeReadError(name: string, error: HomeReadError): strin
 }
 
 interface HomeAsset { name: string; size: number; mtimeMs: number; ino: number }
+/** A model file that can be used, and what the home keeps of it (model.ts): never its content. */
+interface HomeModelFile extends HomeAsset { model: HomeModelMeta }
 export interface HomeAssets {
   /** Pictures that can be used: a name ASSET_NAME accepts, an ordinary single-link file, at most MAX_ASSET_BYTES, content of the type its extension says. */
   usable: HomeAsset[];
   /** Files in assets/ that cannot be used, and why (for problems). */
   refused: Map<string, string>;
+  /** Models that can be used: a name MODEL_NAME accepts, an ordinary single-link file, a glb model.ts accepts. */
+  models: HomeModelFile[];
+  /** Model files that cannot be used, and why. */
+  refusedModels: Map<string, string>;
 }
+/** No file at all. */
+export function noHomeAssets(): HomeAssets { return { usable: [], refused: new Map(), models: [], refusedModels: new Map() }; }
 
 /** SVG by content: text whose first element (after a BOM, an XML declaration, comments, a doctype) is <svg. */
 function looksLikeSvg(head: Buffer): boolean {
@@ -124,14 +134,20 @@ function assetType(name: string, head: Buffer): string | undefined {
   return sniffImageType(head.subarray(0, 16)) === type ? type : undefined;
 }
 
-/** The pictures in home/assets/ (sync; bounded by MAX_ASSET_ENTRIES). */
+/** The pictures and models in home/assets/ (sync; bounded by MAX_ASSET_ENTRIES). A model's file is read only when it changed (`judged`). */
 export function listHomeAssets(workspaceDir: string): HomeAssets {
-  const result: HomeAssets = { usable: [], refused: new Map() };
+  const result = noHomeAssets();
   const dir = homeDirectory(workspaceDir, ASSETS_DIR);
   if (!dir) return result;
   let names: string[];
   try { names = readdirSync(dir).sort().slice(0, MAX_ASSET_ENTRIES); } catch { return result; }
   for (const name of names) {
+    if (MODEL_NAME.test(name)) {
+      const read = readModel(dir, name, false);
+      if ("error" in read) result.refusedModels.set(name, read.error);
+      else result.models.push({ name, size: read.stat.size, mtimeMs: read.stat.mtimeMs, ino: read.stat.ino, model: read.model });
+      continue;
+    }
     if (!ASSET_NAME.test(name)) continue;
     const read = readAsset(dir, name, 4096);
     if ("error" in read) result.refused.set(name, read.error);
@@ -172,4 +188,64 @@ export function readHomeAsset(workspaceDir: string, name: string): { bytes: Buff
   if (!dir) return undefined;
   const read = readAsset(dir, name);
   return "error" in read ? undefined : { bytes: read.bytes, type: read.type };
+}
+
+/**
+ * What model.ts said of a file, kept for as long as the file is the same one
+ * (device, inode, size, both times): a model is read and parsed once per
+ * change, not once per look. Per process; bounded.
+ */
+const judged = new Map<string, { stamp: string; result: ModelInspection }>();
+const MAX_JUDGED = MAX_ASSET_ENTRIES * 2;
+/** How many model files were read and parsed since the process started (tests). */
+export const modelReads = { count: 0 };
+
+function fill(fd: number, bytes: Buffer, from = 0): number {
+  let length = 0;
+  while (length < bytes.length) { const n = readSync(fd, bytes, length, bytes.length - length, from + length); if (n === 0) break; length += n; }
+  return length;
+}
+
+/** A model as the checks of `readAsset` and model.ts leave it; its bytes only when asked for (the browser), and only when it can be used. */
+function readModel(dir: string, name: string, withBytes: boolean): { model: HomeModelMeta; stat: Stats; bytes?: Buffer } | { error: string } {
+  const path = join(dir, name);
+  let fd: number;
+  try { fd = openNoFollow(path); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return { error: code === "ELOOP" ? "it is a symbolic link; models must be ordinary files" : "it cannot be read" };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { error: "it is not an ordinary file" };
+    if (stat.nlink !== 1) return { error: "it is a hard link; copy the model in as its own file" };
+    const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    let known = judged.get(path);
+    if (known?.stamp !== stamp) {
+      // Over the size limit: judged by its size alone, nothing of it is read.
+      const head = Buffer.alloc(stat.size > MODEL_LIMITS.fileBytes ? 0 : Math.min(stat.size, MODEL_HEAD_BYTES));
+      const length = fill(fd, head);
+      modelReads.count++;
+      // An embedded image's first bytes, where its own header says how large it is: read from the file, not decoded.
+      const readAt = (offset: number, want: number): Buffer => { const part = Buffer.alloc(Math.max(0, Math.min(want, stat.size - offset))); return part.subarray(0, fill(fd, part, offset)); };
+      known = { stamp, result: inspectGlb(head.subarray(0, length), stat.size, readAt) };
+      if (judged.size >= MAX_JUDGED) judged.clear();
+      judged.set(path, known);
+    }
+    if (!known.result.ok) return { error: known.result.reason };
+    if (!withBytes) return { model: known.result.model, stat };
+    const bytes = Buffer.alloc(stat.size);
+    if (fill(fd, bytes) !== stat.size || fstatSync(fd).mtimeMs !== stat.mtimeMs) return { error: "it changed while being read" };
+    return { model: known.result.model, stat, bytes };
+  } catch { return { error: "it cannot be read" }; }
+  finally { closeSync(fd); }
+}
+
+/** A model for the browser, or undefined (not found, refused): the same checks as the listing, every time. */
+export function readHomeModel(workspaceDir: string, name: string): { bytes: Buffer; type: string } | undefined {
+  if (!MODEL_NAME.test(name)) return undefined;
+  const dir = homeDirectory(workspaceDir, ASSETS_DIR);
+  if (!dir) return undefined;
+  const read = readModel(dir, name, true);
+  return "error" in read || !read.bytes ? undefined : { bytes: read.bytes, type: "model/gltf-binary" };
 }

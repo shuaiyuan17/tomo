@@ -14,8 +14,8 @@ export type StoryLine = { kind: "entry"; key: string; entry: StoryEntry } | { ki
 /** A place in the conversation where something of the other part happened. */
 export type Marker = { kind: "report"; report: StoryReport } | { kind: "plan"; at: number; reason: string } | { kind: "reopened"; at: number };
 export type TalkLine = Extract<StoryLine, { kind: "entry" }> | { kind: "marker"; key: string; marker: Marker };
-/** The plan of the round under way: the steps done in it and those ahead. */
-export interface Plan { done: WebSubsessionDoneStep[]; ahead: WebSubsessionPlanStep[] }
+/** The plan of the round under way: the steps done in it and those ahead. The server lists only the latest steps done, so `doneCount` can be more than `done` holds. */
+export interface Plan { done: WebSubsessionDoneStep[]; doneCount: number; ahead: WebSubsessionPlanStep[] }
 
 const ENDED = new Set<string>(["finished", "failed", "cancelled"]);
 export const storyEnded = (detail: Pick<WebSubsessionDetail, "status">): boolean => ENDED.has(detail.status);
@@ -92,7 +92,7 @@ export function livePlan(detail: WebSubsessionDetail): Plan | undefined {
   if (storyEnded(detail)) return undefined;
   const done = (detail.doneSteps ?? []).filter((step) => !step.earlier);
   const ahead = (detail.plan ?? []).filter((step) => step.status !== "left");
-  return done.length + ahead.length > 0 ? { done, ahead } : undefined;
+  return done.length + ahead.length > 0 ? { done, doneCount: Math.max(detail.progress?.done ?? 0, done.length), ahead } : undefined;
 }
 
 /** The steps the live plan does not show: earlier rounds', and all of an ended task's, with those it left undone. */
@@ -116,7 +116,7 @@ export function nowOf(detail: WebSubsessionDetail, asks: string | undefined): No
   if (asks !== undefined) return { kind: "ask", text: asks };
   const plan = livePlan(detail);
   const step = plan?.ahead.find((each) => each.status === "in_progress") ?? plan?.ahead[0];
-  if (plan && step) return { kind: "step", at: plan.done.length + 1, total: plan.done.length + plan.ahead.length, text: step.text };
+  if (plan && step) return { kind: "step", at: plan.doneCount + 1, total: plan.doneCount + plan.ahead.length, text: step.text };
   const report = reportsOf(detail)[0];
   const first = report && firstLine(report.text);
   return report && first ? { kind: "report", report, text: first } : undefined;

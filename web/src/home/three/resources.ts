@@ -1,6 +1,7 @@
-import { BoxGeometry, BufferGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DataTexture, IcosahedronGeometry, MeshStandardMaterial, SRGBColorSpace, type Texture } from "three";
+import { BoxGeometry, BufferGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DataTexture, IcosahedronGeometry, MeshStandardMaterial, SRGBColorSpace, type Object3D, type Texture } from "three";
 import { edgeRadius } from "../../../../src/home/geometry.js";
 import type { HomeShape } from "../../../../src/home/scene.js";
+import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { Vec3 } from "../evaluate.js";
 import { softBox } from "./soft-box.js";
 
@@ -30,6 +31,17 @@ export function isSmooth(shape: HomeShape, smooth = false): boolean {
 export function roundSteps(radius: number): number { return radius < 0.015 ? 1 : radius < 0.06 ? 2 : radius < 0.3 ? 3 : 4; }
 
 const PICTURE_MAX_PX = 1024;
+
+/** A model file as three.js objects (three/models.ts makes them, in a chunk of its own). */
+export interface LoadedModel {
+  /** Triangles in one copy, as loaded. */
+  triangles: number;
+  /** A copy to stand in the room; copies share geometry and materials. */
+  instance(): Object3D;
+  dispose(): void;
+}
+/** Where a scene's models come from. The embedded page has none: it draws a room without them. */
+export type ModelSource = (name: string) => Promise<LoadedModel>;
 /** All sign canvases together stay under this many pixels (GPU memory). */
 export const SIGN_PIXEL_BUDGET = 8_000_000;
 
@@ -38,11 +50,12 @@ export class Resources {
   private materials = new Map<string, MeshStandardMaterial>();
   private owned = new Set<{ dispose(): void }>();
   private pictures = new Map<string, { texture: Texture | null; waiting: Array<(texture: Texture) => void> }>();
+  private models = new Map<string, { loaded: LoadedModel | null; waiting: Array<(model: LoadedModel) => void> }>();
   private disposed = false;
   /** A 1×1 stand-in, so a panel's material never changes shape when its texture arrives. */
   readonly blank: DataTexture;
 
-  constructor(private readonly assetUrl: (name: string) => string | Promise<string>, private readonly onChange: () => void) {
+  constructor(private readonly assetUrl: (name: string) => string | Promise<string>, private readonly onChange: () => void, private readonly modelSource?: ModelSource) {
     this.blank = new DataTexture(new Uint8Array([233, 225, 208, 255]), 1, 1);
     this.blank.colorSpace = SRGBColorSpace; this.blank.needsUpdate = true;
     this.owned.add(this.blank);
@@ -134,6 +147,30 @@ export class Resources {
     else url.then((ready) => { if (!this.disposed) image.src = ready; }, () => { entry.waiting = []; });
   }
 
+  /**
+   * `home/assets/<name>` as a model, loaded once however often it is placed.
+   * `place` runs for each placement once it is there (now, if it is). One
+   * that cannot be loaded (gone, refused, damaged, no loader) is never
+   * placed: its part stays empty and everything else is drawn.
+   */
+  model(name: string, place: (model: LoadedModel) => void): void {
+    const known = this.models.get(name);
+    if (known) { if (known.loaded) place(known.loaded); else known.waiting.push(place); return; }
+    const entry = { loaded: null as LoadedModel | null, waiting: [place] };
+    this.models.set(name, entry);
+    if (!this.modelSource) { entry.waiting = []; return; }
+    let asked: Promise<LoadedModel>;
+    try { asked = this.modelSource(name); } catch { entry.waiting = []; return; }
+    asked.then((loaded) => {
+      // The server counted the file's triangles before it served it; a file that loads as more is not placed.
+      if (this.disposed || loaded.triangles > MODEL_LIMITS.triangles) { loaded.dispose(); entry.waiting = []; return; }
+      entry.loaded = loaded;
+      this.owned.add(loaded);
+      for (const waiting of entry.waiting.splice(0)) { try { waiting(loaded); } catch { /* one placement, not the room */ } }
+      this.onChange();
+    }, () => { entry.waiting = []; });
+  }
+
   /** Disposes a scoped subset of resources (e.g. a departing visitor's own materials and sign textures). */
   release(items: Iterable<{ dispose(): void }>): void {
     for (const item of items) {
@@ -145,7 +182,7 @@ export class Resources {
     this.disposed = true;
     for (const geometry of this.geometries.values()) geometry.dispose();
     for (const item of this.owned) item.dispose();
-    this.geometries.clear(); this.materials.clear(); this.owned.clear(); this.pictures.clear();
+    this.geometries.clear(); this.materials.clear(); this.owned.clear(); this.pictures.clear(); this.models.clear();
   }
 }
 

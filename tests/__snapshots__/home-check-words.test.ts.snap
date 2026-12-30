@@ -484,8 +484,8 @@ exports[`home check: every problem in words > whole scene: two things at once, a
 {
   "ok": false,
   "problems": [
-    "objects[2] "both": it is a shape and a sign at once; a part is exactly one of shape, kind, picture, sign or window. Split it into separate parts.",
-    "objects[3] "nothing": it is nothing: give it a shape, kind, picture, sign or window, or parts to group.",
+    "objects[2] "both": it is a shape and a sign at once; a part is exactly one of shape, kind, picture, sign, window or model. Split it into separate parts.",
+    "objects[3] "nothing": it is nothing: give it a shape, kind, picture, sign, window or model, or parts to group.",
   ],
   "warnings": [],
 }

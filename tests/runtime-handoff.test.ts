@@ -36,6 +36,11 @@ describe("buildHandoff", () => {
     expect(lines(buildHandoff(transcript, all(2), 10_000))).toEqual(["Owner: my bike is blue", "You: noted"]);
   });
 
+  it("names what the main conversation left a project as that, not as the session's own words", () => {
+    expect(lines(buildHandoff([rec(1, "assistant", "Compare the venues.", { fromMain: true }), rec(2, "assistant", "On it.")], all(0), 10_000)))
+      .toEqual(["The main conversation (Tomo there, not the owner): Compare the venues.", "You: On it."]);
+  });
+
   it("is undefined when nothing was said in the range", () => {
     expect(buildHandoff(transcript, all(5), 10_000)).toBeUndefined();
     expect(buildHandoff([], all(0), 10_000)).toBeUndefined();

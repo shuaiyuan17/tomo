@@ -1629,6 +1629,11 @@ export class WebChannel implements Channel {
     this.events.publish({ type: "invalidate", sessionId });
   }
 
+  /** A conversation got a record no turn of its own announces (what the main conversation left a project, a harness notice): an open page reads its history again. */
+  historyChanged(sessionKey: string): void {
+    try { this.events.publish({ type: "invalidate", sessionId: webSessionId(sessionKey) }); } catch { /* best effort: a reload shows it */ }
+  }
+
   /** The last 50 per session, for the last 256 sessions. */
   private recordCompaction(sessionId: string, event: Extract<WatchEvent, { type: "compact" }>): void {
     const list = this.compactions.get(sessionId) ?? [];

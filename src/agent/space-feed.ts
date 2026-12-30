@@ -71,13 +71,13 @@ export class SpaceFeed {
     this.deps.changed?.(spaceKey);
   }
 
-  /** Did the space's page get `text` (white space aside) at or after `since`, as something Tomo said there? A turn's closing words that repeat its own `post` are not said twice. */
+  /** Did a tool put `text` (white space aside) on the space's page at or after `since` (a record with the send marker)? A turn's closing words that repeat its own `post` are not said twice; the turn's own reply, recorded block by block, is not what is asked about. */
   saidSince(spaceKey: string, text: string, since: number): boolean {
     const plain = (words: string): string => words.replace(SEND_MARKER, "").replace(/\s+/g, " ").trim();
     const wanted = plain(text);
     if (!wanted) return false;
     try {
-      return this.deps.sessions.get(spaceKey).messages.some((m) => m.role === "assistant" && m.fromMain !== true && m.timestamp >= since && plain(m.content) === wanted);
+      return this.deps.sessions.get(spaceKey).messages.some((m) => m.role === "assistant" && m.fromMain !== true && m.timestamp >= since && SEND_MARKER.test(m.content) && plain(m.content) === wanted);
     } catch { return false; }
   }
 

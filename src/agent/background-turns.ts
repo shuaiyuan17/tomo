@@ -862,7 +862,8 @@ export class BackgroundTurns {
     onUsageLimit?: UsageLimitHook,
   ): Promise<boolean> {
     // A space has no chat: its page is where it speaks, in a turn a note woke it for as in any other.
-    const page = isSpaceSessionKey(key) ? this.deps.routing.resolveDeliveryTargetForSession(key, "Task relay") : undefined;
+    // Not a look at what the owner wrote to a task (a mirror wake): they wrote it themselves a moment ago, and nothing needs saying back.
+    const page = isSpaceSessionKey(key) && parseTomoEvent(prompt)?.type !== "subsession-activity" ? this.deps.routing.resolveDeliveryTargetForSession(key, "Task relay") : undefined;
     if (page) return this.runOnSpacePage(prompt, key, page, turnKind, usageSource, taskId, onUsageLimit);
     const sends = watchSendAttempts(key);
     let unsent: string | undefined;

@@ -13,8 +13,16 @@ import type { SessionMessage } from "./types.js";
 const LEGACY_HEAD = "[proactive] From the main conversation, written by Tomo there for this project's coordinator:\n\n";
 
 /** The text the main conversation left, when `record` of the conversation `key` is such a line; undefined for any other record. */
-export function mainConversationLine(key: string, record: Pick<SessionMessage, "role" | "content" | "fromMain">): string | undefined {
+/**
+ * Records in the old shape were written only before this moment. A later one
+ * that begins with the same sentence is somebody quoting it (a coordinator's
+ * `post` writes "[proactive] " and then its own words): only the field marks
+ * a line from then on.
+ */
+export const LEGACY_MAIN_LINES_BEFORE = Date.UTC(2026, 11, 31);
+
+export function mainConversationLine(key: string, record: Pick<SessionMessage, "role" | "content" | "fromMain" | "timestamp">): string | undefined {
   if (record.role !== "assistant" || !isSpaceSessionKey(key)) return undefined;
   if (record.fromMain === true) return record.content;
-  return record.fromMain === undefined && record.content.startsWith(LEGACY_HEAD) ? record.content.slice(LEGACY_HEAD.length) : undefined;
+  return record.fromMain === undefined && record.timestamp < LEGACY_MAIN_LINES_BEFORE && record.content.startsWith(LEGACY_HEAD) ? record.content.slice(LEGACY_HEAD.length) : undefined;
 }

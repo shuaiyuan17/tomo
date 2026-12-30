@@ -305,6 +305,7 @@ describe("the task a push is about, per conversation", () => {
       { role: "assistant", content: "Left by the main conversation.", channel: "app", timestamp: 200, fromMain: true },
       { role: "user", content: "The owner's words.", channel: "web", timestamp: 200 },
       { role: "assistant", content: "[proactive] New\nwords.", channel: "app", timestamp: 200 },
+      { role: "assistant", content: "The turn's own reply.", channel: "app", timestamp: 200 },
     ];
     const feed = new SpaceFeed({
       sessions: { append: () => {}, get: () => ({ messages: records }) as never },
@@ -317,6 +318,8 @@ describe("the task a push is about, per conversation", () => {
     // What the main conversation left, and what the owner wrote, are not Tomo's words there.
     expect(feed.saidSince("space:c1", "Left by the main conversation.", 0)).toBe(false);
     expect(feed.saidSince("space:c1", "The owner's words.", 0)).toBe(false);
+    // The turn's own reply, recorded as it was written, is not a tool's line: it is not compared with itself.
+    expect(feed.saidSince("space:c1", "The turn's own reply.", 0)).toBe(false);
     expect(feed.saidSince("space:c1", "  ", 0)).toBe(false);
   });
 

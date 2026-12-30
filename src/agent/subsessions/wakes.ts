@@ -122,10 +122,8 @@ export class SubsessionWakes {
   /** Mirror "turn": one queued per session, carrying all unseen rounds, skipped if another turn showed them. */
   mirror(parentKey: string): void {
     if (this.mirrorWakes.isQueued(parentKey)) return;
-    // A space is read on its page (BackgroundTurns.runOnSpacePage says where its reply goes).
-    const prompt = formatTomoEvent("subsession-activity", isSpaceSessionKey(parentKey)
-      ? "A sub-session conversation is shown above. Take it in."
-      : "A sub-session conversation is shown above. Take it in; nothing you write here is sent. If nothing needs doing, end with NO_REPLY.",
+    const prompt = formatTomoEvent("subsession-activity",
+      "A sub-session conversation is shown above. Take it in; nothing you write here is sent. If nothing needs doing, end with NO_REPLY.",
       { name: "check" });
     this.mirrorWakes.schedule(parentKey, async () => {
       // Only for words the owner wrote (another turn may have shown them meanwhile).

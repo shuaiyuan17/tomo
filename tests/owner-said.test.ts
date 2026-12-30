@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_REACH, ownerSaidLately, unsaidQuote, withPicksMarked } from "../src/sessions/owner-said.js";
+import { QUOTE_REACH, ownerSaidLately, unsaidQuote, markPicks } from "../src/sessions/owner-said.js";
 import { LEGACY_LINES_BEFORE } from "../src/sessions/summoned-group-line.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
@@ -67,10 +67,12 @@ describe("a quote", () => {
     for (const quote of ["send", "Don't send", QUESTION, "option 1", "The owner picked option 1", ""]) expect(unsaidQuote(messages, [quote]), quote).toBe(quote);
   });
 
-  it("of a pick reads as one, with its question; typed words stay as they are, and come first", () => {
+  it("of a pick reads as one, with its question; typed words stay as they are, and the later of the two counts", () => {
     const picked = ownerSaidLately([pick("Yes")]);
-    expect(withPicksMarked(picked, ["Yes"])).toEqual([`Yes (an option the owner picked, not typed, as the answer to: "Which 'plan' should it follow?")`]);
-    expect(withPicksMarked([...picked, ...typed("Yes, and make a project")], ["Yes"])).toEqual(["Yes"]);
+    const marked = `Yes (an option the owner picked, not typed, as the answer to: "Which 'plan' should it follow?")`;
+    expect(markPicks(picked, ["Yes"])).toEqual({ quotes: [marked], picks: [marked] });
+    expect(markPicks([...typed("Yes, and make a project"), ...picked], ["Yes", "make a project"])).toEqual({ quotes: [marked, "make a project"], picks: [marked] });
+    expect(markPicks([...picked, ...typed("Yes, and make a project")], ["Yes"])).toEqual({ quotes: ["Yes"], picks: [] });
   });
 
   it("reaches a pick no further back than a typed message", () => {

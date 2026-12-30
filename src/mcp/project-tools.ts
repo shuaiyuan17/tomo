@@ -39,6 +39,7 @@ export function buildProjectTools(scope: CallerScope): RuntimeTool[] {
         const wrote = instructions?.trim() ? instructions : undefined;
         return textResult(JSON.stringify({
           project: made.key, title: made.title,
+          ...(made.picks.length > 0 ? { made_on: made.picks } : {}),
           ...(wrote !== undefined ? { instructions: wrote, tell_the_owner: "Show the owner these instructions word for word: you wrote them, and the project follows them as theirs." } : {}),
         }));
       },

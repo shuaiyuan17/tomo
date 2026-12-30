@@ -84,14 +84,16 @@ function unknownTarget(reach: ChatReach, error: string): { ok: false; error: str
   return reach === "any" ? { ok: false, error } : reachRefusal(reach);
 }
 
+const CALLED_OFF: SendResult = { ok: false, error: "it was called off before it went out. Nothing was sent." };
+
 export interface DirectSendOptions {
   replyTo?: string;
   effect?: string;
   reach?: ChatReach;
   /** Sent literally, without Markdown. */
   plainText?: true;
-  /** Told the channel and chat just before the text goes out there; a throw stops the send. */
-  onTarget?: (channelName: string, chatId: string) => void;
+  /** Asked with the channel and chat just before the text goes out there, again if it goes to another after all. False: it is not sent. */
+  onTarget?: (channelName: string, chatId: string) => boolean;
 }
 
 export interface SessionCatalog {
@@ -475,8 +477,8 @@ export class ProactiveSendService {
     } else {
       // No attachments: verbatim text (direct-mode contract), behind the
       // advisory only when the guard fired.
-      options?.onTarget?.(channel.name, replyTarget.chatId);
-      const sent = await channel.send({ chatId: replyTarget.chatId, text: guard(text), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}), ...(options?.plainText ? { plainText: true } : {}) })
+      if (options?.onTarget?.(channel.name, replyTarget.chatId) === false) return CALLED_OFF;
+      const sent = await channel.send({ chatId: replyTarget.chatId, text: guard(text), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}), ...(options?.plainText ? { plainText: true } : {}), ...(options?.onTarget ? { onFallback: options.onTarget } : {}) })
         .catch(logDirectSendFailure);
       messageIds = sent?.messageIds;
     }
@@ -516,7 +518,9 @@ export class ProactiveSendService {
       const fallbackText = mediaPaths.length > 0 || stickerIds.length > 0 ? cleanText : text;
       if (routedNote !== undefined && fallbackText.trim()) {
         this.deps.cancelPing?.(chatChannel, replyTarget.chatId, channel);
-        await chatChannel.send({ chatId: replyTarget.chatId, text: guard(fallbackText) }).catch(logDirectSendFailure);
+        if (options?.onTarget?.(chatChannel.name, replyTarget.chatId) === false) return CALLED_OFF;
+        const sent = await chatChannel.send({ chatId: replyTarget.chatId, text: guard(fallbackText), ...(options?.plainText ? { plainText: true } : {}) }).catch(logDirectSendFailure);
+        messageIds = sent?.messageIds;
         routedNote = `Note: the owner's app conversation could not be written, so the text went to their ${replyTarget.channelName} chat in full.`;
       }
     }

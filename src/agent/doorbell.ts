@@ -71,7 +71,7 @@ interface RingState {
 interface HeldPush {
   outlet: DoorbellOutlet;
   chatId: string;
-  texts: string[];
+  texts: Array<Pick<OutgoingMessage, "text" | "onFallback">>;
   waiting: WaitingTask | undefined;
 }
 
@@ -120,14 +120,14 @@ export class Doorbell {
   }
 
   /** `text` was handed to the app: ring, or push once it is recorded. */
-  arrived(outlet: DoorbellOutlet, chatId: string, text: string): void {
+  arrived(outlet: DoorbellOutlet, { chatId, text, onFallback }: OutgoingMessage): void {
     if (!outlet.pushes) {
       this.ring(outlet.chat, chatId);
       return;
     }
     const same = this.held.find((held) => held.outlet === outlet);
-    if (same) same.texts.push(text);
-    else this.held.push({ outlet, chatId, texts: [text], waiting: this.waitingTask() });
+    if (same) same.texts.push({ text, onFallback });
+    else this.held.push({ outlet, chatId, texts: [{ text, onFallback }], waiting: this.waitingTask() });
   }
 
   /** What `outlet` (without it, the owner's turn) handed to the app is in the conversation now: push it. */
@@ -149,7 +149,7 @@ export class Doorbell {
 
   private release(pushes: HeldPush[]): void {
     for (const held of pushes) {
-      this.push({ text: held.texts.join("\n\n"), ...(held.waiting ? { waiting: held.waiting } : {}) }, this.fallback(held));
+      this.push({ text: held.texts.map((t) => t.text).join("\n\n"), ...(held.waiting ? { waiting: held.waiting } : {}) }, this.fallback(held));
     }
   }
 
@@ -178,7 +178,7 @@ export class Doorbell {
     const mode = this.deps.mode();
     if (mode === "app") return { with: "line", send: () => this.schedule(chat, chatId) };
     if (mode === "app-only") return { with: "nothing", send: () => {} };
-    return { with: "text", send: async () => { for (const text of texts) await chat.send({ chatId, text }); } };
+    return { with: "text", send: async () => { for (const { text, onFallback } of texts) if (onFallback?.(chat.name, chatId) !== false) await chat.send({ chatId, text }); } };
   }
 
   /** Something new is in the conversation: ring the chat (`"app"`), coalesced. */
@@ -291,7 +291,7 @@ class DoorbellOutlet extends RecordedOutlet {
       // Ring first: a caption is the app's whatever becomes of its picture.
       // The record still marks a failed picture as not known to have arrived:
       // claiming it provably unsent could resend it.
-    if (message.text.trim()) this.bell.arrived(this, message.chatId, message.text);
+    if (message.text.trim()) this.bell.arrived(this, message);
     if (message.photo !== undefined || message.sticker !== undefined) {
       await this.chat.send({ chatId: message.chatId, text: "", ...(message.photo !== undefined ? { photo: message.photo } : {}), ...(message.sticker !== undefined ? { sticker: message.sticker } : {}) });
     }

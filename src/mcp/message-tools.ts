@@ -153,7 +153,7 @@ function toProject(scope: CallerScope, target: string, message: string, quote: r
   }
   const result = scope.projects.send(scope.key, target, message, quote);
   return result.ok
-    ? textResult(`OK. Left for the coordinator of "${result.title}". It reads it on a turn of its own; a sub-session it starts on that turn tells you here when it ends.`)
+    ? textResult(`OK. Left for the coordinator of "${result.title}". It reads it on a turn of its own; a sub-session it starts on that turn tells you here when it ends.${result.picks.length > 0 ? ` It was told the owner's word for this: ${result.picks.join("; ")}.` : ""}`)
     : textResult(`send_message failed: ${result.error}`, true);
 }
 

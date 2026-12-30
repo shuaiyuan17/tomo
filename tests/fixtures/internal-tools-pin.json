@@ -676,7 +676,7 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "Put a question with 2 to 4 options to the owner in their chat, which they answer with a number or in their own words. Use it when you need them to choose; for an open question just write it.\n\nIt returns at once and does not wait: end the turn, and don't repeat the question or its options in your reply (NO_REPLY when nothing else needs saying). The answer comes as a message of the owner's: a line saying which option they picked, or what they wrote. Asking again replaces your last question.\n\nFor a sub-session's question (task_ask), pass its id as `task`: the owner sees its title, and the question is withdrawn when the sub-session goes on without the answer. If it gave options, `task` alone asks its question as it stands. Pass the answer on with task_message.\n\nA pick is the owner's word on this question and nothing else. Where a tool asks for a `quote` of theirs, the whole label they picked is one; the question, a detail or another option is not.",
+      "description": "Put a question with 2 to 4 options to the owner in their chat, which they answer with a number or in their own words. Use it when you need them to choose; for an open question just write it.\n\nIt returns at once and does not wait: end the turn, and don't repeat the question or its options in your reply (NO_REPLY when nothing else needs saying). The answer comes as a message of the owner's: a line saying which option they picked, or what they wrote. Asking again replaces your last question.\n\nFor a sub-session's question (task_ask), pass its id as `task`: the owner reads its question as it wrote it, under its title, and the question is withdrawn when the sub-session goes on without the answer. If it gave options, pass `task` alone; if not, add `options`. Pass the answer on with task_message. To ask something else, or in other words, leave `task` out: that is a question of your own.\n\nA pick is the owner's word on this question and nothing else. Where a tool asks for a `quote` of theirs, the whole label they picked is one; the question, a detail or another option is not.",
       "alwaysLoad": true,
       "searchHint": "ask owner question options choose decision poll",
       "annotations": "[unset]",
@@ -685,7 +685,7 @@
         "type": "object",
         "properties": {
           "question": {
-            "description": "One question, without the options. Leave out only with `task`.",
+            "description": "One question, without the options. Leave out with `task`.",
             "type": "string",
             "maxLength": 1000
           },

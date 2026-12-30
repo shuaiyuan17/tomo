@@ -50,11 +50,10 @@ const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The line about a pick shows its label with these folded. */
 const sameLabel = (a: string, b: string): boolean => plain(a).replace(/["“”]/g, "'") === plain(b).replace(/["“”]/g, "'");
 
-/** What `quote` is of: words they typed that hold it, else an option they picked whose whole label it is ("Don't send" is no "send"). */
+/** What `quote` is of, the latest that fits: words they typed that hold it, or an option they picked whose whole label it is ("Don't send" is no "send"). */
 function sourceOf(said: readonly OwnerWords[], quote: string): OwnerWords | undefined {
   if (plain(quote) === "") return undefined;
-  return said.find((m) => m.pickedFor === undefined && plain(m.text).includes(plain(quote)))
-    ?? [...said].reverse().find((m) => m.pickedFor !== undefined && sameLabel(m.text, quote));
+  return [...said].reverse().find((m) => (m.pickedFor === undefined ? plain(m.text).includes(plain(quote)) : sameLabel(m.text, quote)));
 }
 
 /** The first of `quotes` that is in none of `said` (white space aside); an empty quote is in none. */
@@ -62,11 +61,18 @@ export function unsaidQuote(said: readonly OwnerWords[], quotes: readonly string
   return quotes.find((q) => sourceOf(said, q) === undefined);
 }
 
-/** `quotes` for another conversation to read: a picked one says so and carries its question, so "Yes" is a yes to that and nothing else. */
-export function withPicksMarked(said: readonly OwnerWords[], quotes: readonly string[]): string[] {
-  return quotes.map((q) => {
+/**
+ * `quotes` for another conversation to read: a picked one says so and carries
+ * its question, so "Yes" is a yes to that and nothing else. `picks`: those alone.
+ */
+export function markPicks(said: readonly OwnerWords[], quotes: readonly string[]): { quotes: string[]; picks: string[] } {
+  const picks: string[] = [];
+  const marked = quotes.map((q) => {
     const source = sourceOf(said, q);
-    return source?.pickedFor === undefined ? q
-      : `${plain(source.text)} (an option the owner picked, not typed, as the answer to: "${source.pickedFor.replace(/["“”]/g, "'")}")`;
+    if (source?.pickedFor === undefined) return q;
+    const pick = `${plain(source.text)} (an option the owner picked, not typed, as the answer to: "${source.pickedFor.replace(/["“”]/g, "'")}")`;
+    picks.push(pick);
+    return pick;
   });
+  return { quotes: marked, picks };
 }

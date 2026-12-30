@@ -73,6 +73,8 @@ export interface OutgoingMessage {
   permissionPrompt?: true;
   /** Send literally, e.g. a permission receipt containing a path. */
   plainText?: true;
+  /** Of a text that goes to the app: asked with the chat's channel and id before it goes to the chat after all. False: it does not. */
+  onFallback?: (channelName: string, chatId: string) => boolean;
   chatId: string;
   text: string;
   /** Provider message id to reply to. */

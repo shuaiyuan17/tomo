@@ -101,14 +101,18 @@ export class OwnerQuestionStore {
     return this.db.all<Row>(`SELECT ${COLUMNS} FROM owner_questions WHERE state = 'open' AND task IS NOT NULL ORDER BY id`).map(read);
   }
 
-  /** The questions this conversation last showed the owner, newest first, settled ones included. */
-  lastShown(conversation: string, limit: number): OwnerQuestion[] {
-    return this.db.all<Row>(`SELECT ${COLUMNS} FROM owner_questions WHERE conversation = ? AND shown_at IS NOT NULL ORDER BY shown_at DESC, id DESC LIMIT ?`, conversation, limit).map(read);
+  /** The question this conversation showed last in each place it shows them, settled or not; the newest first. */
+  lastShown(conversation: string): OwnerQuestion[] {
+    return this.db.all<Row>(
+      `SELECT ${COLUMNS} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY shown_channel, shown_chat ORDER BY shown_at DESC, id DESC) AS nth
+        FROM owner_questions WHERE conversation = ? AND shown_at IS NOT NULL) WHERE nth = 1 ORDER BY shown_at DESC, id DESC`,
+      conversation,
+    ).map(read);
   }
 
-  /** About to be sent there. */
-  showing(id: number, channel: string, chatId: string): void {
-    this.db.run("UPDATE owner_questions SET shown_channel = ?, shown_chat = ?, shown_at = ? WHERE id = ?", channel, chatId, this.now(), id);
+  /** About to be sent there, or, sent before, to be shown there instead. False: it is over, and must not go out. */
+  showing(id: number, channel: string, chatId: string): boolean {
+    return this.db.run("UPDATE owner_questions SET shown_channel = ?, shown_chat = ?, shown_at = ?, message_ids = NULL WHERE id = ? AND state = 'open'", channel, chatId, this.now(), id) > 0;
   }
 
   /** The send went out, as these provider messages (none known: an empty list). */

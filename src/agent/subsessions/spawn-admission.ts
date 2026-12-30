@@ -3,7 +3,7 @@
  * one (cloud and acp from the owner's conversation only), secrets in a brief
  * leaving this machine, open-task limits, and an id no registry session holds.
  */
-import { unsaidQuote, withPicksMarked, type OwnerWords } from "../../sessions/owner-said.js";
+import { markPicks, unsaidQuote, type OwnerWords } from "../../sessions/owner-said.js";
 import { log } from "../../logger.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey } from "../../sessions/keys.js";
 import { isProviderModelId } from "../../runtime/model-ref.js";
@@ -123,7 +123,7 @@ export class SpawnAdmission {
       ok: true,
       create: {
         parentKey, title: input.title, brief: input.brief,
-        ...(input.quote ? { quote: isGroupSessionKey(parentKey) ? input.quote : withPicksMarked(this.ownerSaid(parentKey), input.quote) } : {}),
+        ...(input.quote ? { quote: isGroupSessionKey(parentKey) ? input.quote : markPicks(this.ownerSaid(parentKey), input.quote).quotes } : {}),
         ...this.originOf(parentKey),
         ...(input.model ? { model: input.model.trim() } : {}),
         ...(input.effort ? { effort: input.effort } : {}),

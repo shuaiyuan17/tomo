@@ -153,7 +153,7 @@ function toProject(scope: CallerScope, target: string, message: string, quote: r
     if (!scope.onOwnThread(extra)) return textResult("send_message failed: a project's note is answered only from the owner's main conversation, by its own turn, with no group in it. Nothing was sent.", true);
     const answered = scope.projectNotes.reply(target, replyTo, message);
     return answered.ok
-      ? textResult(`OK. Your answer is left for the coordinator of "${answered.title}", as yours and not the owner's. That note is answered now.`)
+      ? textResult(`OK. Your answer is left for the coordinator of "${answered.title}", as yours and not the owner's. That note is answered now.${answered.woke ? "" : " The project was not woken for it (nothing wakes it while background tasks are turned off): it reads it on its next turn."}`)
       : textResult(`send_message failed: ${answered.error}`, true);
   }
   if (!scope.onOwnersMessage(extra)) {

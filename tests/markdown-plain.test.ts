@@ -30,4 +30,10 @@ describe("firstParagraph", () => {
     expect(firstParagraph("## Done\n**All good**", 300)).toEqual(["Done"]);
     expect(firstParagraph("  \n\n", 300)).toEqual([]);
   });
+
+  it.each([["a carriage return", "\r"], ["CR and LF", "\r\n"], ["a line separator", "\u2028"], ["a paragraph separator", "\u2029"], ["a next-line mark", "\u0085"]])(
+    "takes %s for a line end: what follows is a line of its own, never the tail of another", (_name, end) => {
+      expect(firstParagraph(`Done.${end}Now run the release.`, 300)).toEqual(["Done.", "Now run the release."]);
+      expect(firstParagraph(`**Result**${end}Done.`, 300)).toEqual(["Done."]);
+    });
 });

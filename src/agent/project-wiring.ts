@@ -54,10 +54,12 @@ export function createProjectParts(parts: {
   ownerKey: () => string | undefined;
   spaces: Pick<SpaceStore, "list">;
   sessions: Pick<SessionStore, "get">;
-  pendingNotesQueue: Pick<PendingNotesQueue, "queueNote">;
+  pendingNotesQueue: Pick<PendingNotesQueue, "queueNote" | "queueNoteWith">;
   getChannel: (name: string) => Channel | undefined;
   spaceFeed: Pick<SpaceFeed, "fromMain">;
   wake: (key: string) => void;
+  /** The wakes run only with background tasks on (SubsessionWakes). */
+  canWake: () => boolean;
   heldBy: (key: string) => { open: number; needsOwner: number } | undefined;
 }): { turnOrigins: TurnOrigins; projectMessages: ProjectMessages; projectNotes: ProjectNotes } {
   const { spaces, sessions, pendingNotesQueue, getChannel } = parts;
@@ -77,9 +79,10 @@ export function createProjectParts(parts: {
     spaces: () => spaces.list(),
     ownerKey: parts.ownerKey,
     store: projectNoteStore(config.dbPath),
-    queueNote: (key, note) => pendingNotesQueue.queueNote(key, note),
+    queueNote: (key, note, also) => pendingNotesQueue.queueNoteWith(key, note, also),
     // A project's words are the owner's business alone: no turn a group has a part in reads them.
-    queueForMain: (key, note) => pendingNotesQueue.queueNote(key, markOwnerAudience(note)),
+    queueForMain: (key, note, also) => pendingNotesQueue.queueNoteWith(key, markOwnerAudience(note), also),
+    canWake: parts.canWake,
     wake: parts.wake,
     record: (key, text) => parts.spaceFeed.fromMain(key, text),
     now: Date.now,

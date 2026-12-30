@@ -76,6 +76,10 @@ const call = async (key: string, name: string, args: Record<string, unknown>, ex
 const promptsOf = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text);
 const ownerSays = (text: string) => telegram.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text, rawText: text }));
 
+/** A queue that keeps nothing and runs the companion write, as the real one does in its transaction. */
+const kept = (_key: string, _note: string, also: () => void) => { also(); return true; };
+const FAKES = { queueNote: kept, queueForMain: kept, canWake: () => true, wake: () => {}, record: () => {} };
+
 const notify = (text: string, wake?: boolean, key = PROJECT) => call(key, "main_notify", { text, ...(wake === undefined ? {} : { wake }) });
 const notesOf = (key: string) => peekPendingNotes(agent, key);
 const answer1 = (ref: string, over: Record<string, unknown> = {}, extra: unknown = OWN_THREAD_CALL) => call(DM, "send_message", { target: PROJECT, message: "PR 12 is merged.", reply_to: ref, ...over }, extra);
@@ -125,10 +129,10 @@ describe("a note from a project to the main conversation", () => {
     expect((await notify("from the garden", false, OTHER)).isError).toBe(false);
     // The count is kept: a restart does not hand the project a fresh hour.
     const { ProjectNotes, projectNoteStore } = await import("../src/agent/project-notes.js");
-    const restarted = new ProjectNotes({ spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: projectNoteStore(mockConfig.dbPath), queueNote: () => true, queueForMain: () => true, wake: () => {}, record: () => {}, now: Date.now });
+    const restarted = new ProjectNotes({ spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: projectNoteStore(mockConfig.dbPath), ...FAKES, now: Date.now });
     expect(restarted.toMain(PROJECT, "after a restart", false)).toMatchObject({ ok: false });
     // An hour on, it may write again, and wake again.
-    const later = new ProjectNotes({ spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: projectNoteStore(mockConfig.dbPath), queueNote: () => true, queueForMain: () => true, wake: () => {}, record: () => {}, now: () => Date.now() + 61 * 60_000 });
+    const later = new ProjectNotes({ spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: projectNoteStore(mockConfig.dbPath), ...FAKES, now: () => Date.now() + 61 * 60_000 });
     expect(later.toMain(PROJECT, "an hour later", true)).toEqual({ ok: true, ref: "c1#7", woke: true });
   });
 
@@ -237,3 +241,69 @@ describe("a project's recall of its own conversation", () => {
     expect(again.text).toContain("In June the caterer quoted 1,200");
   });
 });
+
+describe("a note or an answer that was left is not lost", () => {
+  const queue = () => agentInternals(agent).pendingNotesQueue;
+  const others = (key: string, n: number) => { for (let i = 0; i < n; i++) queue().queueNote(key, `<tomo-event type="notice" name="n${i}">\nother news ${i}\n</tomo-event>`); };
+
+  it("neither is dropped when the queue passes its limit: the sender was told it is left", async () => {
+    expect((await notify("Merge PR 12.")).isError).toBe(false);
+    others(DM, 40);
+    expect(notesOf(DM).filter((n) => n.includes('type="project-note"'))).toHaveLength(1);
+    expect(notesOf(DM).length).toBeLessThan(40);
+    // The answer likewise (on a key no turn reads from, so it stays to be counted).
+    queue().queueNote("space:c9", '<tomo-event type="project-reply" name="c9#1">\n| Merged.\n</tomo-event>');
+    others("space:c9", 40);
+    expect(notesOf("space:c9").filter((n) => n.includes('type="project-reply"'))).toHaveLength(1);
+  });
+
+  it("the count and the note are one write: when either fails, or Tomo stops between them, neither is kept and the tool says nothing was sent", async () => {
+    const { ProjectNotes, projectNoteStore } = await import("../src/agent/project-notes.js");
+    const real = projectNoteStore(mockConfig.dbPath);
+    const wakes: string[] = [];
+    const withStore = (write: typeof real.write) => new ProjectNotes({
+      spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: { load: real.load, write }, now: Date.now, canWake: () => true,
+      queueNote: (key, note, also) => queue().queueNoteWith(key, note, also), queueForMain: (key, note, also) => queue().queueNoteWith(key, note, also),
+      wake: (key) => wakes.push(key), record: () => {},
+    });
+    // The state cannot be written: no note is queued.
+    const noState = withStore(() => { throw new Error("disk full"); });
+    expect(noState.toMain(PROJECT, "Merge PR 12.", true)).toMatchObject({ ok: false, error: expect.stringContaining("was not sent") });
+    expect(notesOf(DM)).toEqual([]);
+    // The state is written and the write then fails before it commits (a crash there leaves the same): the count goes back.
+    const cut = withStore((id, state) => { real.write(id, state); throw new Error("stopped here"); });
+    expect(cut.toMain(PROJECT, "Merge PR 12.", true)).toMatchObject({ ok: false });
+    expect(real.load("c1")).toBeUndefined();
+    expect(notesOf(DM)).toEqual([]);
+    expect(wakes).toEqual([]);
+    // Whole: both are there, and the first note is number 1, since nothing was spent on the failures.
+    const whole = withStore(real.write);
+    expect(whole.toMain(PROJECT, "Merge PR 12.", false)).toMatchObject({ ok: true, ref: "c1#1" });
+    expect(real.load("c1")).toMatchObject({ seq: 1, open: [1] });
+    // An answer that could not be left is not spent: it can be given again.
+    expect(cut.reply(PROJECT, "c1#1", "Merged.")).toMatchObject({ ok: false, error: expect.stringContaining("was not sent") });
+    expect(notesOf(PROJECT)).toEqual([]);
+    expect(real.load("c1")).toMatchObject({ open: [1] });
+    expect(whole.reply(PROJECT, "c1#1", "Merged.")).toMatchObject({ ok: true });
+    expect(notesOf(PROJECT).filter((n) => n.includes('type="project-reply"'))).toHaveLength(1);
+    expect(real.load("c1")).toMatchObject({ open: [] });
+    expect(whole.reply(PROJECT, "c1#1", "Merged.")).toMatchObject({ ok: false });
+  });
+
+  it("with background tasks turned off nothing is woken, and both tools say so instead of saying it was", async () => {
+    const { ProjectNotes, projectNoteStore } = await import("../src/agent/project-notes.js");
+    const { mainNotifyTool } = await import("../src/mcp/project-tools.js");
+    const wakes: string[] = [];
+    const off = new ProjectNotes({ ...FAKES, spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: projectNoteStore(mockConfig.dbPath), now: Date.now,
+      queueForMain: (key, note, also) => queue().queueNoteWith(key, note, also), canWake: () => false, wake: (key) => wakes.push(key) });
+    const tool = mainNotifyTool(off, PROJECT) as unknown as SdkTool;
+    const said = await tool.handler({ text: "Merge PR 12.", wake: true }, OWN_THREAD_CALL);
+    expect(said.content[0]!.text).toBe("Left. It did not wake the main conversation: nothing wakes it while background tasks are turned off, so it is read on its next turn, when the owner next writes there.");
+    expect(wakes).toEqual([]);
+    // Left all the same, for the main conversation's next turn, and it spent no wake.
+    expect(notesOf(DM).filter((n) => n.includes('type="project-note"'))).toHaveLength(1);
+    expect(off.reply(PROJECT, "c1#1", "Merged.")).toMatchObject({ ok: true, woke: false });
+    expect(wakes).toEqual([]);
+  });
+});
+

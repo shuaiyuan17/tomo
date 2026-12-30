@@ -99,9 +99,10 @@ export function mainNotifyTool(notes: Pick<ProjectNotes, "toMain">, projectKey: 
     async ({ text, wake }) => {
       const left = notes.toMain(projectKey, text, wake === true);
       if (!left.ok) return textResult(`main_notify failed: ${left.error}`, true);
-      return textResult(left.woke ? "Left, and the main conversation is woken to read it."
-        : wake === true ? `Left. It did not wake the main conversation: a note of this project woke it less than ${PROJECT_WAKE_WINDOW_MS / 60_000} minutes ago, so this one is read on its next turn.`
-          : "Left. The main conversation reads it on its next turn.");
+      if (left.woke) return textResult("Left, and the main conversation is woken to read it.");
+      if (left.unwoken === "soon") return textResult(`Left. It did not wake the main conversation: a note of this project woke it less than ${PROJECT_WAKE_WINDOW_MS / 60_000} minutes ago, so this one is read on its next turn.`);
+      if (left.unwoken === "off") return textResult("Left. It did not wake the main conversation: nothing wakes it while background tasks are turned off, so it is read on its next turn, when the owner next writes there.");
+      return textResult("Left. The main conversation reads it on its next turn.");
     },
     { searchHint: "tell main conversation hand back merge release notify" },
   );

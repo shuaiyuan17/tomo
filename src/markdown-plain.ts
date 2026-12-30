@@ -21,6 +21,8 @@ export function plainWords(line: string): string {
   return words.replace(/\uE000(\d+)\uE001/g, (_all, i: string) => code[Number(i)] ?? "").trim();
 }
 
+/** Every way a line can end. Text of someone else's is cut at each, so no part of it starts a line without the data prefix. */
+export const LINE_ENDS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 const HEADING = /^\s{0,3}#{1,6}\s/;
 const RULE = /^\s{0,3}(?:[-*_]\s*){3,}$/;
 /** A line that is only a title in bold ("**Result**", "__Result:__"). */
@@ -35,7 +37,7 @@ const isTitle = (line: string) => HEADING.test(line) || BOLD_TITLE.test(line) ||
  * was cut). A text of titles only gives its first title's words.
  */
 export function firstParagraph(text: string, max: number): string[] {
-  const lines = text.split("\n");
+  const lines = text.split(LINE_ENDS);
   const start = lines.findIndex((line) => line.trim() !== "" && !isTitle(line));
   if (start === -1) {
     const title = lines.map(plainWords).find((words) => words.replace(/^#+\s*/, "") !== "");

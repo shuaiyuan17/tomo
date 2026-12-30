@@ -4,7 +4,7 @@ import type { tasks as en } from "../en/tasks.js";
 export const tasks = {
   heading: "任务", close: "关闭任务", closeTitle: "关闭", view: "任务详情", list: "任务列表",
   watchers: "显示监视任务", watchersCount_other: "显示监视任务（{{count}}）",
-  empty: "后台没有在运行的任务。", groupTag: " · 群",
+  empty: "后台没有在运行的任务。",
   shellTitle: "{{label}}\n\n{{command}}\n\n打开查看完整命令", untitled: "未命名任务",
   backgroundTitle: "Tomo 回复后仍会继续运行", backgroundTag: "后台", working: "运行中", childrenRunning: "它启动的任务还在跑",
   foldedShells_other: "{{count}} 条 shell 命令已完成",
@@ -29,7 +29,7 @@ export const tasks = {
   note: { loading: "打开中…", missing: "这个任务还没有记录。", gone: "这个任务已经离开面板，无法再加载更多。", error: "这个任务暂时无法显示。" },
   command: { heading: "命令", truncated: "\n…（已截断）" },
   subsession: {
-    group: "子会话", asking: "要你处理", asks: "{{state}}：{{ask}}", activeNow: "刚刚", activeNowTitle: "正在活动", lastActive: "上次活动：{{when}}",
+    asking: "要你处理", working: "进行中", done: "已完成", asks: "{{state}}：{{ask}}", activeNow: "刚刚", activeNowTitle: "正在活动", lastActive: "上次活动：{{when}}",
     cloud: "在云端运行（Claude Managed Agents）", agentCli: "在本机的 {{agent}} 里运行", agentQuota: "额度未知（计在你的 {{agent}} 订阅里）", cloudSpend: "已花 {{spent}} / 上限 {{budget}}", cloudSpent: "已花 {{spent}}",
     earlier_other: "更早的 {{n}} 个",
     projectUntitled: "项目", inProject: "在项目「{{project}}」里",

@@ -2,7 +2,7 @@
 export const tasks = {
   heading: "Tasks", close: "Close tasks", closeTitle: "Close", view: "The task view", list: "Task list",
   watchers: "Show watchers", watchersCount_one: "Show watchers ({{count}})", watchersCount_other: "Show watchers ({{count}})",
-  empty: "Nothing running in the background.", groupTag: " · group",
+  empty: "Nothing running in the background.",
   shellTitle: "{{label}}\n\n{{command}}\n\nOpen to see the full command", untitled: "Untitled task",
   backgroundTitle: "Keeps running after Tomo has replied", backgroundTag: "background", working: "Working", childrenRunning: "what it started is still running",
   foldedShells_one: "{{count}} shell command done", foldedShells_other: "{{count}} shell commands done",
@@ -26,7 +26,7 @@ export const tasks = {
   note: { loading: "Opening…", missing: "Nothing recorded for this task yet.", gone: "This task has left the panel, so nothing more can be loaded.", error: "This task can't be shown right now." },
   command: { heading: "Command", truncated: "\n… (truncated)" },
   subsession: {
-    group: "Sub-sessions", asking: "Needs you", asks: "{{state}}: {{ask}}", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
+    asking: "Needs you", working: "Working", done: "Done", asks: "{{state}}: {{ask}}", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
     cloud: "Runs in the cloud (Claude Managed Agents)", agentCli: "Runs in {{agent}} on this machine", agentQuota: "quota unknown (counts against your {{agent}} subscription)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     projectUntitled: "Project", inProject: "In {{project}}",

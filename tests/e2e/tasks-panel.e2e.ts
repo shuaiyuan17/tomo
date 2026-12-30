@@ -142,12 +142,15 @@ it("a row is two lines however long its title and its step: the time ends the ti
   await browserExpect(button.locator("[data-row-time]")).toHaveText(/^\d+s$/);
   // The cut title is whole in the tooltip.
   await browserExpect(button).toHaveAttribute("title", `${long}\n\nExplore`);
-  // A conversation's label is one line however long its name: the name is cut, its "group" tag never.
-  watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "A group's task")] });
-  const label = rail().locator("[data-rail-group]").filter({ hasText: "Test group" });
-  await browserExpect(label).toHaveText("Test group · group");
-  expect(await label.evaluate((el) => { const name = el.firstElementChild as HTMLElement; const style = getComputedStyle(name);
-    return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "none"]);
+  // Another conversation's task has no label over it: its row ends its small line with the conversation's name, whole, and is the height of every row.
+  watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "A group's task", { summary: "Reading every message of the last month, one day at a time, and counting who wrote" })] });
+  const theirs = row(/A group's task/).getByRole("button");
+  await browserExpect(theirs.locator("[data-row-group]")).toHaveText("Test group");
+  await browserExpect(rail().locator("[data-rail-group]")).toHaveText(["Working", "Done"]);
+  // (Polled: the fade is a scroll timeline, which the row has from the frame after it is drawn.)
+  await browserExpect.poll(() => theirs.evaluate(measure)).toEqual({ ...box, titleCut: false, titleFaded: false });
+  expect(await theirs.evaluate((el) => { const place = el.querySelector<HTMLElement>("[data-row-group]")!, p = place.getBoundingClientRect(), meta = el.querySelector("[data-row-meta]")!.getBoundingClientRect();
+    return { whole: place.scrollWidth <= place.clientWidth, end: Math.round(el.getBoundingClientRect().right - p.right), after: meta.right <= p.left + 0.5 }; })).toEqual({ whole: true, end: 10, after: true });
 });
 
 it("an opened task's model badge never takes the title's last word to its line", async () => {

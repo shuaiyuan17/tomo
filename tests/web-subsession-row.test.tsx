@@ -165,13 +165,11 @@ describe("the rail's groups", () => {
     expect(railSubsessionGroups([works, asks, done, waits])).toEqual({ asking: [asks, waits], rest: [works, done] });
     act(() => root.render(<TasksPanel tasks={[own]} sessions={sessions as never} subsessions={{ tasks: [works, asks, done, waits], revision: 1 }} />));
     const groups = [...host.querySelectorAll<HTMLElement>("[data-rail-group]")].map((el) => el.textContent);
-    expect(groups[0]).toBe("Needs you");
-    expect(groups).toContain("Sub-sessions");
+    expect(groups).toEqual(["Needs you", "Working", "Done"]);
     const asking = host.querySelector<HTMLElement>('[data-testid="subsessions-asking"]')!;
     expect([...asking.querySelectorAll<HTMLElement>("[data-subsession-row]")].map((el) => el.dataset.subsessionRow)).toEqual(["s2", "s4"]);
-    // Each is listed once: not again under "Sub-sessions".
-    const rest = host.querySelector<HTMLElement>('[data-testid="subsessions"]')!;
-    expect([...rest.querySelectorAll<HTMLElement>("[data-subsession-row]")].map((el) => el.dataset.subsessionRow)).toEqual(["s1", "s3"]);
+    // Each is listed once: not again under another group.
+    expect(host.querySelectorAll("[data-subsession-row]")).toHaveLength(4);
     // First in the rail: before every other row.
     const first = host.querySelector<HTMLElement>("[data-subsession-row], [data-task-row]")!;
     expect(first.dataset.subsessionRow).toBe("s2");
@@ -184,18 +182,68 @@ describe("the rail's groups", () => {
     expect(host.querySelector('[data-testid="subsessions-asking"]')).toBeNull();
     // A rail of its own (the one above would keep its last row for the moment it takes to close up).
     act(() => root.render(<TasksPanel key="all" tasks={[]} sessions={[]} subsessions={{ tasks: [asks], revision: 1 }} />));
-    expect(host.querySelector('[data-testid="subsessions"]')).toBeNull();
+    expect(host.querySelector('[data-testid="subsessions-working"]')).toBeNull();
     expect([...host.querySelectorAll<HTMLElement>("[data-rail-group]")].map((el) => el.textContent)).toEqual(["Needs you"]);
   });
 
   it("a task that starts to ask, or is answered, is one row at once: nothing of it is left where it was", () => {
     const rows = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-subsession-row="${id}"]`)].map((el) => el.closest("[data-testid]")!.getAttribute("data-testid"));
     act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [works, done], revision: 1 }} />));
-    expect(rows("s1")).toEqual(["subsessions"]);
+    expect(rows("s1")).toEqual(["subsessions-working"]);
     act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [{ ...works, status: "waiting", waitingOn: "owner", working: false }, done], revision: 2 }} />));
     expect(rows("s1")).toEqual(["subsessions-asking"]);
     act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [works, done], revision: 3 }} />));
-    expect(rows("s1")).toEqual(["subsessions"]);
+    expect(rows("s1")).toEqual(["subsessions-working"]);
+    // Ended: under "Done" at once, the latest first, and not also closing up under "Working".
+    act(() => root.render(<TasksPanel tasks={[]} sessions={[]} subsessions={{ tasks: [{ ...works, status: "finished", working: false, endedAt: Date.now() }, done], revision: 4 }} />));
+    expect(rows("s1")).toEqual(["subsessions-done"]);
+    expect(host.querySelector('[data-testid="subsessions-working"]')).toBeNull();
+  });
+
+  it("has three groups, by state, and no other: a conversation's own subagents and commands are under them too, after the tasks, a group's ending with its name", () => {
+    const theirs: WebTask = { ...own, sessionId: "g1", taskId: "b1", description: "Count the stems", startedAt: own.startedAt + 1_000 };
+    const ended: WebTask = { ...own, taskId: "a2", description: "Read the log", state: "failed", endedAt: Date.now() - 1_000 };
+    const all = [...sessions, { id: "g1", kind: "group" as const, title: "Book club", channel: "telegram", readOnly: true, live: true }];
+    const failed = task({ id: "s5", title: "Broke", status: "failed", working: false, endedAt: Date.now() - 2_000 });
+    const cancelled = task({ id: "s6", title: "Dropped", status: "cancelled", working: false, endedAt: Date.now() - 3_000 });
+    const queued = task({ id: "s8", title: "In line", status: "queued", working: false, createdAt: 9 });
+    act(() => root.render(<TasksPanel tasks={[own, theirs, ended]} sessions={all as never} subsessions={{ tasks: [works, asks, done, failed, cancelled, queued], revision: 1 }} />));
+    const rowsOf = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="subsessions-${id}"] [data-rail-row]`)].map((el) => el.dataset.railRow!.split("/").at(-1));
+    expect([...host.querySelectorAll<HTMLElement>("[data-rail-group]")].map((el) => el.textContent)).toEqual(["Needs you", "Working", "Done"]);
+    expect(rowsOf("asking")).toEqual(["s2"]);
+    expect(rowsOf("working")).toEqual(["s1", "s8", "a1", "b1"]);
+    expect(rowsOf("done")).toEqual(["s5", "s6", "s3", "a2"]);
+    // Each group is one a screen reader can name, by its label.
+    for (const group of host.querySelectorAll<HTMLElement>("[role=group]")) expect(document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent).toBe(group.querySelector("[data-rail-group]")!.textContent);
+    // Whose a subagent is: nothing for the owner's own, the group's name for a group's.
+    expect(host.querySelector('[data-task-row="a1"] [data-row-group]')).toBeNull();
+    expect(host.querySelector('[data-task-row="b1"] [data-row-group]')!.textContent).toBe("Book club");
+    // Under "Done" a row still says how it ended, in its word, and a failure in its colour.
+    const word = (selector: string) => host.querySelector<HTMLElement>(`${selector} [data-row-state]`)!;
+    expect(word('[data-subsession-row="s3"]').textContent).toBe("Done");
+    expect(word('[data-subsession-row="s5"]').textContent).toBe("Failed");
+    expect(word('[data-subsession-row="s5"]').className).toContain("text-failed");
+    expect(word('[data-subsession-row="s6"]').textContent).toBe("Cancelled");
+    expect(word('[data-task-row="a2"]').textContent).toBe("Failed");
+    expect(word('[data-task-row="a2"]').className).toContain("text-failed");
+    expect(word('[data-subsession-row="s8"]').textContent).toBe("Queued");
+  });
+
+  it("a subagent that ends goes under Done at once, with the keyboard that was on it, and is not also left closing up under Working", () => {
+    const ended: WebTask = { ...own, state: "completed", endedAt: Date.now() };
+    act(() => root.render(<TasksPanel tasks={[own]} sessions={sessions as never} subsessions={{ tasks: [works], revision: 1 }} />));
+    const groupsOf = () => [...host.querySelectorAll<HTMLElement>('[data-task-row="a1"]')].map((el) => el.closest("[data-testid]")!.getAttribute("data-testid"));
+    expect(groupsOf()).toEqual(["subsessions-working"]);
+    host.querySelector<HTMLElement>('[data-task-row="a1"]')!.focus();
+    act(() => root.render(<TasksPanel tasks={[ended]} sessions={sessions as never} subsessions={{ tasks: [works], revision: 1 }} />));
+    expect(groupsOf()).toEqual(["subsessions-done"]);
+    expect(document.activeElement).toBe(host.querySelector('[data-task-row="a1"]'));
+    // A task that ends keeps the keyboard too.
+    host.querySelector<HTMLElement>('[data-subsession-row="s1"] > button')!.focus();
+    act(() => root.render(<TasksPanel tasks={[ended]} sessions={sessions as never} subsessions={{ tasks: [{ ...works, status: "finished", working: false, endedAt: Date.now() }], revision: 2 }} />));
+    expect(host.querySelector('[data-testid="subsessions-working"]')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('[data-subsession-row="s1"] > button'));
+    expect(document.activeElement!.closest("[data-testid]")!.getAttribute("data-testid")).toBe("subsessions-done");
   });
 
   it("the Tasks button counts those that ask first, else what is running", () => {

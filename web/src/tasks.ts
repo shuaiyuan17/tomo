@@ -119,14 +119,32 @@ export function subsessionWork(tasks: readonly WebTask[], subsessionId: string):
   return { rows: tree(own), running: running.length, ...(latest ? { latest } : {}) };
 }
 
+/** A top-level row with all that is nested under it, and the conversation it belongs to (`place`: named for any but the owner's own). */
+export interface TaskTree { key: string; rows: TaskRow[]; place?: string }
 /**
- * The rail top to bottom: the owner conversation's own tasks, then the
- * owner's sub-sessions (when there are any), then the tasks of every other
- * conversation, in the order buildTaskView gave them.
+ * Every conversation's subagents and commands by state, for the rail's groups: a top-level row and what
+ * is nested under it stay together, under `working` while any of it runs (oldest first), else under `done`
+ * (the latest to end first).
  */
-export function railSections(groups: readonly TaskGroup[], subsessions: boolean): (TaskGroup | "subsessions")[] {
-  return [...groups.filter((group) => group.kind === "dm"), ...(subsessions ? ["subsessions" as const] : []), ...groups.filter((group) => group.kind !== "dm")];
+export function railTaskTrees(groups: readonly TaskGroup[]): { working: TaskTree[]; done: TaskTree[] } {
+  const trees = groups.flatMap((group) => {
+    const out: TaskTree[] = [];
+    for (const row of group.rows) {
+      if (row.depth === 0) out.push({ key: `${group.sessionId}/${rowKey(row)}`, rows: [], ...(group.kind !== "dm" ? { place: group.title } : {}) });
+      out.at(-1)?.rows.push(row);
+    }
+    return out;
+  });
+  const runs = (tree: TaskTree) => tree.rows.some((row) => !row.folded && (row.task.state === "running" || row.childrenRunning));
+  const started = (tree: TaskTree) => tree.rows[0]!.task.startedAt;
+  const ended = (tree: TaskTree) => Math.max(...tree.rows.flatMap((row) => [...(row.folded ?? [row.task]).map((task) => task.endedAt ?? task.startedAt), row.settledAt ?? 0]));
+  return {
+    working: trees.filter(runs).sort((a, b) => started(a) - started(b) || a.key.localeCompare(b.key)),
+    done: trees.filter((tree) => !runs(tree)).sort((a, b) => ended(b) - ended(a) || a.key.localeCompare(b.key)),
+  };
 }
+/** A row's key in its conversation's list: a task's id, or its fold's. */
+export const rowKey = (row: TaskRow): string => (row.folded ? `folded:${row.foldKey}` : row.task.taskId);
 
 function tree(list: WebTask[]): TaskRow[] {
   const ids = new Set(list.map((task) => task.taskId));

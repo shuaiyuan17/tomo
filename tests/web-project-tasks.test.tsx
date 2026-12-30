@@ -38,14 +38,15 @@ const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent
 describe("the rail's split", () => {
   it("is one list whoever's the task: the main conversation's, a project's, a group's", () => {
     const split = railSubsessionSplit(tasks, Date.now());
-    expect(ids(split.rest)).toEqual(["s1", "s2", "s3", "s5"]);
+    expect(ids(split.working)).toEqual(["s1", "s2", "s3", "s5"]);
     expect(ids(split.asking)).toEqual(["s4"]);
+    expect(split.done).toEqual([]);
     expect(split.earlier).toEqual([]);
     // The topbar's count is the list's: a project's and a group's too.
     expect(activeSubsessions(tasks)).toBe(4);
   });
 
-  it("is by state: open ones first, the oldest first, then those ended today, the latest first, whoever's they are", () => {
+  it("is by state: open ones, the oldest first, and those ended today, the latest first, whoever's they are", () => {
     const now = Date.now();
     const split = railSubsessionSplit([
       task({ id: "s1", status: "finished", working: false, endedAt: now - 2_000 }),
@@ -54,7 +55,8 @@ describe("the rail's split", () => {
       task({ id: "s4", parent: LAUNCH, createdAt: 3 }),
       task({ id: "s5", group: { sessionId: "g" }, createdAt: 4 }),
     ], now);
-    expect(ids(split.rest)).toEqual(["s4", "s5", "s2", "s3", "s1"]);
+    expect(ids(split.working)).toEqual(["s4", "s5", "s2"]);
+    expect(ids(split.done)).toEqual(["s3", "s1"]);
   });
 
   it("names where a task belongs: its project, its group, or nothing for the main conversation's", () => {
@@ -96,8 +98,8 @@ describe("the Tasks rail", () => {
   it("is one list, the same whichever conversation is open; a row ends with its project's or its group's name, the main conversation's with nothing, and none says its id", () => {
     act(() => root.render(<TasksPanel tasks={[]} sessions={space("Launch")} subsessions={{ tasks, revision: 1 }} />));
     expect(rowsIn("subsessions-asking")).toEqual(["s4"]);
-    expect(rowsIn("subsessions")).toEqual(["s1", "s2", "s3", "s5"]);
-    expect([...host.querySelectorAll("[data-rail-group]")].map((el) => el.textContent)).toEqual(["Needs you", "Sub-sessions"]);
+    expect(rowsIn("subsessions-working")).toEqual(["s1", "s2", "s3", "s5"]);
+    expect([...host.querySelectorAll("[data-rail-group]")].map((el) => el.textContent)).toEqual(["Needs you", "Working"]);
     // Nothing folds by whose it is.
     expect(host.querySelectorAll("[aria-expanded]")).toHaveLength(0);
     expect(place("s1")).toBeUndefined();

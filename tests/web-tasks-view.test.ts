@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTaskView, subsessionWork, modelLabel, runningCount, elapsed, rowElapsed, formatElapsed, lastStep, MAX_TASK_DEPTH, railSections, replaceSessionTasks, taskKind, treeGuides } from "../web/src/tasks.js";
+import { buildTaskView, subsessionWork, modelLabel, runningCount, elapsed, rowElapsed, formatElapsed, lastStep, MAX_TASK_DEPTH, railTaskTrees, replaceSessionTasks, taskKind, treeGuides } from "../web/src/tasks.js";
 import type { WebSession, WebTask } from "../src/web/protocol.js";
 
 const session = (id: string, title: string, kind: "dm" | "group"): WebSession =>
@@ -16,15 +16,23 @@ describe("task panel view", () => {
     expect(buildTaskView([task("q", { sessionId: "unknown" })], sessions, false).groups[0].title).toBe("Conversation");
   });
 
-  it("lays the rail out with the owner conversation's tasks first, then the sub-sessions, then other conversations", () => {
-    const view = buildTaskView([task("x", { sessionId: "g2" }), task("y", { sessionId: "g1" }), task("z")], sessions, false);
-    const titles = (subsessions: boolean, groups = view.groups) => railSections(groups, subsessions).map((s) => s === "subsessions" ? s : s.title);
-    expect(titles(true)).toEqual(["Owner conversation", "subsessions", "Alpha group", "Zebra group"]);
-    expect(titles(false)).toEqual(["Owner conversation", "Alpha group", "Zebra group"]);
-    // Nothing running in the owner conversation: the sub-sessions lead, still above the groups.
-    expect(titles(true, view.groups.filter((g) => g.kind !== "dm"))).toEqual(["subsessions", "Alpha group", "Zebra group"]);
-    expect(titles(true, [])).toEqual(["subsessions"]);
-    expect(titles(false, [])).toEqual([]);
+  it("sorts every conversation's trees by state for the rail: one with anything still running under working, the oldest first; the others under done, the latest to end first; a conversation not the owner's is named", () => {
+    const view = buildTaskView([
+      task("late", { startedAt: 30 }), task("early", { sessionId: "g1", startedAt: 10 }),
+      // Ended itself, a command it started still runs: the whole tree is at work.
+      task("parent", { startedAt: 20, state: "completed", endedAt: 25 }), task("child", { parentTaskId: "parent", startedAt: 22 }),
+      task("old", { startedAt: 1, state: "completed", endedAt: 40 }), task("failed", { sessionId: "g2", startedAt: 2, state: "failed", endedAt: 50 }),
+      // Settled when the last of what it started ended.
+      task("root", { startedAt: 3, state: "completed", endedAt: 5 }), task("leaf", { parentTaskId: "root", startedAt: 4, state: "stopped", endedAt: 60 }),
+    ], sessions, false);
+    const { working, done } = railTaskTrees(view.groups);
+    const drawn = (trees: typeof working) => trees.map((tree) => `${tree.rows.map((r) => `${r.task.taskId}@${r.depth}`).join(" ")}${tree.place ? ` (${tree.place})` : ""}`);
+    expect(drawn(working)).toEqual(["early@0 (Alpha group)", "parent@0 child@1", "late@0"]);
+    expect(drawn(done)).toEqual(["root@0 leaf@1", "failed@0 (Zebra group)", "old@0"]);
+    // The same id in two conversations is two rows.
+    const twice = railTaskTrees(buildTaskView([task("a"), task("a", { sessionId: "g1" })], sessions, false).groups);
+    expect(new Set(twice.working.map((tree) => tree.key)).size).toBe(2);
+    expect(railTaskTrees([])).toEqual({ working: [], done: [] });
   });
 
   it("nests by parentTaskId; a missing parent makes a top-level row", () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2, Wrench } from "lucide-react";
+import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
 import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
 import { formatNumber } from "./i18n/format.js";
@@ -100,7 +100,6 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
               <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
                 {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-selected" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
-                {space.project && <span data-project-mark aria-hidden className={cn(selectionContent, "shrink-0 text-muted-foreground")} title={t("spaces.projectMark")}><Wrench strokeWidth={1.75} className="size-3" /></span>}
               </Button>
             </ContextMenuTrigger>
             <DropdownMenu modal={false} onOpenChange={onMenu}>

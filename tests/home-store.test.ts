@@ -185,19 +185,24 @@ describe("home scene store", () => {
     writeFileSync(tmp, JSON.stringify({ ...mine("Atomic"), objects: [{ picture: "art.png", at: [0, 1, -2.4], size: [1, 1, 0.02] }] }));
     renameSync(tmp, join(home, "scene.json"));
     settle();
-    expect(s.view().scene.name).toBe("Starter room");
-    expect(s.view().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    // A picture that is not there costs only its panel: the scene is served, with a warning, and lists no picture.
+    expect(s.view().scene.name).toBe("Atomic");
+    expect(s.view().problems).toBeUndefined();
+    expect(s.view().warnings?.[0]).toContain('picture "art.png" is not in home/assets/');
+    expect(s.view().pictures).toEqual({});
     writeFileSync(join(home, "assets", "art.png"), PNG);
     settle();
-    expect(s.view()).toMatchObject({ scene: { name: "Atomic" } });
+    expect(s.view()).toMatchObject({ scene: { name: "Atomic" }, pictures: { "art.png": expect.stringMatching(/^[a-f0-9]{16}$/) } });
     expect(s.view().problems).toBeUndefined();
+    expect(s.view().warnings).toBeUndefined();
     const before = s.view().revision;
     writeFileSync(join(home, "assets", "art.png"), Buffer.concat([PNG, Buffer.from([0])]));
     settle();
     expect(s.view().revision).not.toBe(before);
     rmSync(join(home, "assets", "art.png"));
     settle();
-    expect(s.view().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    expect(s.view().warnings?.[0]).toContain('picture "art.png" is not in home/assets/');
+    expect(s.view().problems).toBeUndefined();
     expect(s.view().scene.name).toBe("Atomic");
   });
 
@@ -340,12 +345,16 @@ describe("home scene store", () => {
     const s = store();
     s.start();
     write({ ...mine(), objects: [{ picture: "art.png", at: [0, 1, -2.4], size: [1, 1, 0.02] }] });
-    expect(s.refresh().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    expect(s.refresh().warnings?.[0]).toContain('picture "art.png" is not in home/assets/');
     writeFileSync(join(home, "assets", "art.png"), "not a png at all");
-    expect(s.refresh().problems?.[0]).toContain("cannot be used: its content is not the kind of image");
+    const refused = s.refresh();
+    expect(refused.warnings?.[0]).toContain("cannot be used: its content is not the kind of image");
+    expect([refused.problems, refused.pictures, refused.scene.name]).toEqual([undefined, {}, "Mine"]);
     writeFileSync(join(home, "assets", "art.png"), PNG);
     const first = s.refresh();
     expect(first.problems).toBeUndefined();
+    expect(first.warnings).toBeUndefined();
+    expect(Object.keys(first.pictures!)).toEqual(["art.png"]);
     writeFileSync(join(home, "assets", "other.png"), PNG);
     expect(s.refresh().revision).not.toBe(first.revision);
   });

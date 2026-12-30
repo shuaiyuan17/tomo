@@ -2,11 +2,16 @@ import type { RuntimeId } from "../runtime/ids.js";
 
 export interface SaidBlock { start: number; at: number }
 
+/** What the owner picked of a question put to them (`id`: its row in `owner_questions`, tomo.db): the options' indexes, and their labels as stored with it. */
+export interface PickedAnswer { id: number; question: string; options: number[]; labels: string[] }
+
 export interface SessionMessage {
   /** Web ingress correlation; absent in older/provider transcript records. */
   requestId?: string;
   /** A user entry's durable-inbox row (`DurableInbox.idFor`): a replay finds it and does not write the entry again. */
   inboxId?: string;
+  /** The owner answered a question by picking an option: `content` is the harness's line about it. Of the pick, only the label counts as said by them (owner-said.ts). */
+  picked?: PickedAnswer;
   /** Canonical reply shared by web messages that joined the same SDK turn. */
   turnId?: string;
   /** A non-web reply's attachments, filed for the web view under this id (Channel.mirrorMedia). */

@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { isSpaceIcon } from "../spaces/limits.js";
 
+/**
+ * What a message in one conversation may carry (`WebSession.attachments`).
+ * `none`: nothing. `images`: pictures the server knows by their bytes, `capabilities.maxImageBytes` at most, in a
+ * message's `images`; one with anything else in it is refused whole. `all`: pictures and any other file.
+ */
+export type WebAttachmentKinds = "none" | "images" | "all";
+
 const browserSessionId = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** `POST /stop`: the owner's turn, or the space's this names. Not strict: older clients may send other fields. */
 export const stopSchema = z.object({ sessionId: browserSessionId.optional() });

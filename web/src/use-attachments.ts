@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WebBootstrap } from "./api.js";
 import { ApiError, discardUpload, readStagedUpload, uploadImage } from "./api.js";
 import type { WebFiledFile } from "../../src/web/protocol.js";
@@ -20,42 +20,45 @@ const failure = (error: unknown) => {
 
 const NONE: readonly Attachment[] = [];
 const NO_NOTE: Message[] = [];
+const CLEAR = { home: undefined, messages: NO_NOTE };
+const inTray = (items: readonly Attachment[], home: string) => items.filter((item) => item.home === home);
+/** Where this tab keeps a conversation's finished uploads across a reload (see KeptUpload). */
+const storageKey = (home: string) => `tomo-tray:${home}`;
 
 /**
  * The composer's attachment tray: each file uploads as soon as it is added;
  * failed ones can be retried. `allow`: which kinds the daemon keeps (bootstrap capabilities).
- * `targetId`: the conversation on screen when the tray is its own (trayOwner).
- * On any other the tray is kept but not shown, so nothing attached in one
- * conversation is sent from another.
+ * `targetId`: the conversation on screen when it can hold attachments (trayOwner).
+ * Each has a tray of its own: another's is kept but not shown, so nothing
+ * attached in one conversation is sent from another.
  */
 export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () => Promise<WebBootstrap>, targetId: string | undefined,
   allow: { images: boolean; files: boolean } = { images: true, files: false }) {
   const [items, setItems] = useState<Attachment[]>([]);
   /** Why some files were not added, worded when shown (see noteText). */
-  const [note, setNote] = useState<Message[]>([]);
+  const [note, setNote] = useState<{ home: string | undefined; messages: Message[] }>({ home: undefined, messages: NO_NOTE });
   /**
-   * The one source of truth for the tray. Every change goes through `commit`,
+   * The one source of truth for every conversation's tray. Every change goes through `commit`,
    * which updates it synchronously and only then schedules the render, so two
    * changes in one tick (remove then add, a send's take then a paste) each
    * see the other. React state is only its rendered copy.
    */
   const list = useRef<Attachment[]>([]);
-  /** Where this tab keeps its finished uploads across a reload (see KeptUpload). */
-  const storageKey = targetId ? `tomo-tray:${targetId}` : undefined;
-  const kept = useRef(storageKey);
-  // A conversation with no tray of its own on screen: this one's uploads are still kept for where they belong.
-  if (storageKey) kept.current = storageKey;
   /** Whether the last write of the kept uploads went through. */
   const stored = useRef(true);
   const commit = useCallback((change: (current: readonly Attachment[]) => Attachment[], persist = true) => {
+    const homes = new Set(list.current.map((item) => item.home));
     list.current = change(list.current);
     setItems(list.current);
-    if (persist && kept.current) {
-      const keep = keptUploads(list.current);
-      try { if (keep.length) sessionStorage.setItem(kept.current, JSON.stringify(keep)); else sessionStorage.removeItem(kept.current); }
-      catch { stored.current = false; return; /* Storage can be unavailable: the tray just does not survive a reload. */ }
+    if (!persist) return;
+    for (const item of list.current) homes.add(item.home);
+    try {
+      for (const home of homes) {
+        const keep = keptUploads(inTray(list.current, home));
+        if (keep.length) sessionStorage.setItem(storageKey(home), JSON.stringify(keep)); else sessionStorage.removeItem(storageKey(home));
+      }
       stored.current = true;
-    }
+    } catch { stored.current = false; /* Storage can be unavailable: the tray just does not survive a reload. */ }
   }, []);
   const aborts = useRef(new Map<string, AbortController>());
   const counter = useRef(0);
@@ -88,12 +91,12 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   }, [bootstrap]);
 
   const upload = useCallback((item: Attachment) => {
-    if (!bootstrap || !targetId) { commit((old) => updateAttachment(old, item.key, { status: "failed", error: deferred.t("chat:attach.error.offline") })); return; }
+    if (!bootstrap) { commit((old) => updateAttachment(old, item.key, { status: "failed", error: deferred.t("chat:attach.error.offline") })); return; }
     const controller = new AbortController();
     aborts.current.set(item.key, controller);
     commit((old) => updateAttachment(old, item.key, { status: "uploading", progress: 0, error: undefined }));
     let lastPercent = -1;
-    uploadImage(item.file, targetId, bootstrap, refresh, (progress) => {
+    uploadImage(item.file, item.home, bootstrap, refresh, (progress) => {
       const percent = Math.round(progress * 100);
       if (percent === lastPercent) return;
       lastPercent = percent;
@@ -110,20 +113,20 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
         commit((old) => updateAttachment(old, item.key, { status: "failed", error: failure(error) }));
       })
       .finally(() => aborts.current.delete(item.key));
-  }, [bootstrap, refresh, targetId, commit]);
+  }, [bootstrap, refresh, commit]);
 
   /** Returns the keys of the attachments added. */
   const add = useCallback((files: File[]): string[] => {
-    if (!files.length) return [];
-    const { next, added, note: message } = addFiles(list.current, files, (file, image) => {
-      return { key: `a${++counter.current}`, file, preview: image ? URL.createObjectURL(file) : "", kind: image ? "image" : "file", status: "uploading", progress: 0 };
+    if (!files.length || !targetId) return [];
+    const { added, note: messages } = addFiles(inTray(list.current, targetId), files, (file, image) => {
+      return { key: `a${++counter.current}`, home: targetId, file, preview: image ? URL.createObjectURL(file) : "", kind: image ? "image" : "file", status: "uploading", progress: 0 };
     }, allow, uploadLimits(bootstrap?.capabilities));
-    commit(() => next);
-    setNote(message);
+    commit((old) => [...old, ...added]);
+    setNote({ home: targetId, messages });
     for (const item of added) upload(item);
     return added.map((item) => item.key);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `allow` is a fresh object from the caller every render; its two flags are what count
-  }, [upload, commit, bootstrap, allow.images, allow.files]);
+  }, [upload, commit, bootstrap, targetId, allow.images, allow.files]);
 
   /**
    * Resend, atomically: the items in `dropKeys` (the previous resend's) leave
@@ -132,20 +135,20 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
    * new items' keys.
    */
   const replaceAll = useCallback((dropKeys: readonly string[], filed: readonly WebFiledFile[]): string[] => {
-    const added = filed.map((file) => filedAttachment(`a${++counter.current}`, file));
+    const added = targetId ? filed.map((file) => filedAttachment(`a${++counter.current}`, targetId, file)) : [];
     const { next, dropped } = replaceItems(list.current, dropKeys, added);
     for (const item of dropped) release(item);
     commit(() => next);
-    if (dropped.length) setNote([]);
+    if (dropped.length) setNote(CLEAR);
     return added.map((item) => item.key);
-  }, [commit, release]);
+  }, [commit, release, targetId]);
 
   const remove = useCallback((key: string) => {
     const item = list.current.find((entry) => entry.key === key);
     if (!item) return;
     release(item);
     commit((old) => old.filter((entry) => entry.key !== key));
-    setNote([]);
+    setNote(CLEAR);
   }, [commit, release]);
 
   const retry = useCallback((key: string) => {
@@ -164,7 +167,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   const take = useCallback((keys: readonly string[]): Attachment[] => {
     const { taken, kept } = takeSent(list.current, keys);
     commit(() => kept);
-    if (!kept.length) setNote([]);
+    if (!kept.length) setNote(CLEAR);
     return taken;
   }, [commit]);
 
@@ -178,16 +181,16 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
    */
   const restored = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!storageKey || restored.current === storageKey) return;
-    restored.current = storageKey;
+    if (!targetId || restored.current === targetId) return;
+    restored.current = targetId;
     let wanted: KeptUpload[];
-    try { wanted = parseKeptUploads(sessionStorage.getItem(storageKey)); } catch { return; }
+    try { wanted = parseKeptUploads(sessionStorage.getItem(storageKey(targetId))); } catch { return; }
     const fresh = wanted.filter((item) => !list.current.some((entry) => entry.uploadId === item.uploadId))
-      .slice(0, Math.max(0, MAX_ATTACHMENTS - list.current.length)).map((item) => restoringAttachment(`a${++counter.current}`, item));
+      .slice(0, Math.max(0, MAX_ATTACHMENTS - inTray(list.current, targetId).length)).map((item) => restoringAttachment(`a${++counter.current}`, targetId, item));
     if (!fresh.length) return;
     commit((old) => [...fresh, ...old]);
     for (const item of fresh) void readBack(item.key, item.restore!);
-  }, [storageKey, commit, readBack]);
+  }, [targetId, commit, readBack]);
 
   useEffect(() => () => {
     for (const controller of aborts.current.values()) controller.abort();
@@ -195,6 +198,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
     for (const item of list.current) if (item.preview) URL.revokeObjectURL(item.preview);
   }, []);
   /** Whether a reload now would bring the whole tray back. */
-  const survivesReload = useCallback(() => !list.current.length || (stored.current && !!kept.current && keptUploads(list.current).length === list.current.length), []);
-  return { items: targetId ? items : NONE, survivesReload, note: targetId ? note : NO_NOTE, add, replaceAll, remove, retry, take };
+  const survivesReload = useCallback(() => !list.current.length || (stored.current && keptUploads(list.current).length === list.current.length), []);
+  const shown = useMemo(() => targetId ? inTray(items, targetId) : NONE, [items, targetId]);
+  return { items: shown, survivesReload, note: targetId && note.home === targetId ? note.messages : NO_NOTE, add, replaceAll, remove, retry, take };
 }

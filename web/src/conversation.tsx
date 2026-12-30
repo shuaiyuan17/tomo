@@ -22,7 +22,7 @@ import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, ty
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote } from "./tool-calls.js";
-import { dragHasFiles, imageFiles, trayOwner } from "./uploads.js";
+import { attachmentKinds, dragHasFiles, imageFiles, picturesAtMost, trayOwner } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useQuietWhileHidden } from "./video-player.js";
 import { useSessionTools } from "./use-session-tools.js";
@@ -85,8 +85,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const writable = !!session?.writable;
   const live = connection === "live";
   const locked = connection === "locked";
-  const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
-  const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
+  const { images: uploadsOn, files: filesOn } = attachmentKinds(session, bootstrap?.capabilities);
+  // A space that is no project gets the whole drop, so a file left out is said and not lost in silence.
+  const wholeDrop = filesOn || picturesAtMost(session);
   const canAttach = !!trayOwner(session) && live && (uploadsOn || filesOn);
 
   // Gated on `panel.open`, not mount, so closing never refocuses the composer.
@@ -160,9 +161,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       if (!dragHasFiles(e.dataTransfer.types)) return;
       setDragging(false);
       const images = imageFiles(e.dataTransfer.items);
-      composer.current?.attach(filesOn ? Array.from(e.dataTransfer.files) : images.length ? images : Array.from(e.dataTransfer.files));
+      composer.current?.attach(wholeDrop ? Array.from(e.dataTransfer.files) : images.length ? images : Array.from(e.dataTransfer.files));
     },
-  }), [canAttach, filesOn]);
+  }), [canAttach, wholeDrop]);
 
   const durable = useMemo(() => recordedReplyIds(history, gone), [history, gone]);
   useEffect(() => { store.discardRecordedBlocks(durable); }, [durable, store]);

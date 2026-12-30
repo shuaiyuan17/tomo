@@ -21,7 +21,9 @@ import { HOME_SUBSESSION_TYPE, type HomeStatus, type HomeSubagent, type HomeTool
  * - Trouble: rate_limit (account-wide), then error, then retry, each with its
  *   own clearing event and time cap.
  * - Compacting: the SDK's signal or a shell running `tomo lcm compact`, until
- *   its end, a boundary, the turn's end or COMPACT_STALE_MS.
+ *   its end, a boundary, the turn's end or COMPACT_STALE_MS. Only the owner's
+ *   conversation counts (or an event that names none): the clients say "Tomo is
+ *   compacting" over it, and a sub-session, space or group doing so is not that.
  */
 
 export const TURN_STALE_MS = 2 * 60 * 60_000;
@@ -227,7 +229,7 @@ export class HomeStatusReducer {
       tasks,
       ...(this.cronAt !== undefined ? { cronAt: this.cronAt } : {}),
       ...(this.nextJobAt !== undefined ? { nextJobAt: this.nextJobAt } : {}),
-      compacting: this.compacting.size > 0,
+      compacting: [...this.compacting.keys()].some((key) => key === "" || isDmSessionKey(key)),
       ...(fill !== undefined ? { fill } : {}),
       ...(trouble ? { trouble } : {}),
       ...(!working ? { idleSince: this.idleSince } : {}),

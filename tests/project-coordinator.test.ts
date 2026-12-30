@@ -19,7 +19,7 @@ import { watchBus } from "../src/watch/bus.js";
 import { WebData } from "../src/web/data.js";
 import { webSessionId } from "../src/web/owner.js";
 import { stageUpload } from "../src/web/uploads.js";
-import { WebError, type WebEvent } from "../src/web/protocol.js";
+import { type WebEvent } from "../src/web/protocol.js";
 
 // A project end to end: a space made with a coordinator runs as the owner's
 // own conversation does (tools, settings, the owner's servers), on a prompt
@@ -72,7 +72,6 @@ const say = async (targetId: string | undefined, text: string, more: Record<stri
   await web.receive({ requestId, text, ...(targetId ? { targetId } : {}), ...more }); await drainQueue(agent);
   return requestId;
 };
-const refusal = async (work: Promise<unknown>) => work.then(() => "ok", (err: unknown) => err instanceof WebError ? `${err.status} ${err.code}` : String(err));
 const store = () => new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
 const data = () => new WebData({ ...mockConfig, owner: mockConfig.owner });
 const blocks = () => events.flatMap((e) => e.type === "block" ? [e] : []);
@@ -173,7 +172,7 @@ describe("a project", () => {
 });
 
 describe("a file sent to a project", () => {
-  it("is taken, filed under the project, and shown in its history alone; a plain space still takes none", async () => {
+  it("is taken, filed under the project, and shown in its history alone", async () => {
     mockSdk.responseFn = () => ["ok"];
     const image = stageUpload(uploads, PNG).uploadId;
     const file = stageUpload(uploads, Buffer.from("# Notes\n"), Date.now(), true).uploadId;
@@ -195,9 +194,6 @@ describe("a file sent to a project", () => {
     await pages.history(web.ownerId!); await pages.history(sandboxId);
     await expect(pages.mediaFile(web.ownerId!, picture)).rejects.toMatchObject({ code: "media_not_found" });
     await expect(pages.mediaFile(sandboxId, picture)).rejects.toMatchObject({ code: "media_not_found" });
-
-    const again = stageUpload(uploads, PNG).uploadId;
-    expect(await refusal(web.receive({ requestId: randomUUID(), text: "look", targetId: sandboxId, images: [again] }))).toBe("400 space_attachments");
   });
 });
 

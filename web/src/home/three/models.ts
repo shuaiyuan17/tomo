@@ -1,5 +1,6 @@
 import { BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, type Object3D } from "three";
-import { drawnTextures, imageOver, imagePixelSize } from "../../../../src/home/model-image.js";
+import { imagePixelSize } from "../../../../src/home/image-size.js";
+import { drawnTextures, imageOver } from "../../../../src/home/model-image.js";
 import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { LoadedModel } from "./resources.js";
 
@@ -148,7 +149,7 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
   const textureOf = (slot: unknown): number => isObject(slot) ? index(slot.index) : -1;
   const canvases = new Map<number, Promise<HTMLCanvasElement>>();
   let pixels = 0;
-  const textures = new Map<number, CanvasTexture>();
+  const textures = new Map<number, CanvasTexture>(), shared = new Map<string, CanvasTexture>();
   // The images the server counted and sized, and no others (drawnTextures is its list too): each decoded once.
   for (const { texture: at, image: source } of drawnTextures(json)) {
     const texture = textureDefs[at];
@@ -162,13 +163,20 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
       pixels += size.width * size.height;
       canvas = decode(bytes, image.mimeType); canvases.set(source, canvas);
     }
-    const made = new CanvasTexture(await canvas);
-    owned.push(made);
     const sampler = samplerDefs[index(texture.sampler)];
-    // glTF's picture coordinates start at the top, a canvas texture's at the bottom unless told.
-    made.flipY = false; made.colorSpace = SRGBColorSpace; made.anisotropy = 4;
-    made.wrapS = WRAP[isObject(sampler) ? index(sampler.wrapS) : 10497] ?? 1000;
-    made.wrapT = WRAP[isObject(sampler) ? index(sampler.wrapT) : 10497] ?? 1000;
+    const wrapS = WRAP[isObject(sampler) ? index(sampler.wrapS) : 10497] ?? 1000, wrapT = WRAP[isObject(sampler) ? index(sampler.wrapT) : 10497] ?? 1000;
+    // One texture for an image shown the same way, however many glTF textures and materials name it: each
+    // texture object is sent to the graphics card on its own, so two of one image would be the image twice.
+    const look = `${source}:${wrapS}:${wrapT}`;
+    let made = shared.get(look);
+    if (!made) {
+      made = new CanvasTexture(await canvas);
+      owned.push(made);
+      // glTF's picture coordinates start at the top, a canvas texture's at the bottom unless told.
+      made.flipY = false; made.colorSpace = SRGBColorSpace; made.anisotropy = 4;
+      made.wrapS = wrapS; made.wrapT = wrapT;
+      shared.set(look, made);
+    }
     textures.set(at, made);
   }
 

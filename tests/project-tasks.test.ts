@@ -121,7 +121,7 @@ describe("a project's coordinator", () => {
     expect([spawn(PROJECT).ok, spawn(PROJECT).ok]).toEqual([true, true]);
     expect(spawn(OTHER).ok).toBe(true);
     // Three of five are the projects': neither takes a fourth, whatever its own count.
-    expect(spawn(OTHER)).toMatchObject({ ok: false, error: expect.stringContaining("at most 3: 2 of the 5 are kept for the owner's main conversation") });
+    expect(spawn(OTHER)).toMatchObject({ ok: false, error: expect.stringContaining("at most 3: 2 of all 5 (subsessions.maxOpen) are kept for the owner's main conversation") });
     expect(spawn(PROJECT)).toMatchObject({ ok: false, error: expect.stringContaining("between them") });
     expect([spawn(DM).ok, spawn(DM).ok]).toEqual([true, true]);
     expect(spawn(DM)).toMatchObject({ ok: false, error: expect.stringContaining("limit 5") });
@@ -130,8 +130,26 @@ describe("a project's coordinator", () => {
   it("holds one project to three of its own, when the limit leaves room for more", () => {
     mockConfig.subsessions.maxOpen = 8;
     expect([spawn(PROJECT).ok, spawn(PROJECT).ok, spawn(PROJECT).ok]).toEqual([true, true, true]);
-    expect(spawn(PROJECT)).toMatchObject({ ok: false, error: expect.stringContaining("at most 3 for a project") });
+    const full = spawn(PROJECT);
+    expect(full).toMatchObject({ ok: false, error: expect.stringContaining("already has 3 open sub-sessions, and one project holds at most 3 (subsessions.maxOpenPerProject)") });
+    // The number is the owner's to change: the coordinator is told where, not to change it.
+    expect(full).toMatchObject({ error: expect.stringContaining("The owner can change this limit in the web UI (Study, Settings).") });
     expect(spawn(OTHER).ok).toBe(true);
+    // Read each time: a limit raised while running lets the next one start.
+    mockConfig.subsessions.maxOpenPerProject = 4;
+    expect(spawn(PROJECT).ok).toBe(true);
+    expect(spawn(PROJECT).ok).toBe(false);
+  });
+
+  it("a limit on working at once that is raised while running starts the task it kept queued", async () => {
+    mockConfig.subsessions.maxRunning = 4;
+    mockConfig.subsessions.maxRunningPerProject = 1;
+    expect([spawn(PROJECT).ok, spawn(PROJECT).ok]).toEqual([true, true]);
+    await waitFor(() => expect(agent.subsessions!.get("s1")!.status).toBe("active"));
+    expect(agent.subsessions!.get("s2")!.status).toBe("queued");
+    mockConfig.subsessions.maxRunningPerProject = 2;
+    agent.subsessionLimitsChanged();
+    expect(agent.subsessions!.get("s2")!.status).toBe("active");
   });
 
   it("starts nothing once it is deleted, though its last turn may still be running, and nothing for a space that is no project", () => {
@@ -172,7 +190,7 @@ describe("a project's coordinator", () => {
     expect((await call("task:s1", "task_finish", { report: "Done." })).isError).toBe(false);
     expect(spawn(PROJECT).ok).toBe(true);
     const again = await call("task:s1", "task_reopen", {});
-    expect(again).toMatchObject({ isError: true, text: expect.stringContaining("at most 3 for a project") });
+    expect(again).toMatchObject({ isError: true, text: expect.stringContaining("one project holds at most 3") });
     expect(again.text).toContain("This task stays finished");
     expect(agent.subsessions!.get("s1")!.status).toBe("finished");
     await agent.subsessions!.cancel("s4", "x");

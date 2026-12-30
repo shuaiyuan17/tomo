@@ -58,17 +58,20 @@ export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): 
 }
 type ListedTask = ShownTask & Pick<WebSubsession, "id" | "createdAt" | "lastActivityAt" | "endedAt">;
 /**
- * The rail's one list, the same whichever conversation is open: every task the owner can see (their main
- * conversation's, their projects', the groups'), by state. What asks the owner something (`asking`); then
- * the rest (`rest`): those still open, oldest first, then those that ended today, the latest first; ended
- * ones from an earlier day are `earlier`, folded.
+ * The rail's tasks by state, the same whichever conversation is open: every task the owner can see (their
+ * main conversation's, their projects', the groups'). What asks the owner something (`asking`); those still
+ * open that do not (`working`: at work, waiting, queued), oldest first; those that ended today (`done`:
+ * failed and cancelled ones too), the latest first; ended ones from an earlier day are `earlier`, folded.
  */
-export function railSubsessionSplit<T extends ListedTask>(tasks: readonly T[], today: number): { asking: T[]; rest: T[]; earlier: T[] } {
+export function railSubsessionSplit<T extends ListedTask>(tasks: readonly T[], today: number): { asking: T[]; working: T[]; done: T[]; earlier: T[] } {
   const { shown, earlier } = todaysSubsessions(tasks, today);
   const { asking, rest } = railSubsessionGroups(shown);
-  const open = rest.filter(isOpenSubsession).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  const ended = rest.filter((task) => !isOpenSubsession(task)).sort((a, b) => lastActive(b) - lastActive(a));
-  return { asking, rest: [...open, ...ended], earlier: [...earlier].sort((a, b) => lastActive(b) - lastActive(a)) };
+  return {
+    asking,
+    working: rest.filter(isOpenSubsession).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+    done: rest.filter((task) => !isOpenSubsession(task)).sort((a, b) => lastActive(b) - lastActive(a)),
+    earlier: [...earlier].sort((a, b) => lastActive(b) - lastActive(a)),
+  };
 }
 /**
  * Whose a task is, as its row says it: its project's name or its group's, nothing for the main
@@ -118,8 +121,9 @@ export function subsessionStateLabel(task: ShownTask): string {
   return stateLabel(subsessionState(task));
 }
 export type SubsessionShownState = ReturnType<typeof subsessionState>;
+/** A state this page does not know is said as the daemon named it. */
 export function stateLabel(state: SubsessionShownState): string {
-  return i18n.t(STATE_LABELS[state]);
+  return Object.hasOwn(STATE_LABELS, state) ? i18n.t(STATE_LABELS[state]) : state;
 }
 
 /** The list is newer than the last detail read. `background` and `ownerAction` are left out (not emptied) once they stop holding, so they come from the list alone. */
@@ -156,9 +160,10 @@ function whenVisible(fn: () => void): () => void {
   return () => document.removeEventListener("visibilitychange", look);
 }
 
-/** A finished task that still needs the owner counts as open. */
+const ENDED: ReadonlySet<string> = new Set(["finished", "cancelled", "failed"]);
+/** Not ended, or finished and still needing the owner. A status this page does not know (a newer daemon's) is open: its task stays in sight, among those still going. */
 export function isOpenSubsession(task: Pick<WebSubsession, "status" | "ownerAction">): boolean {
-  return task.status === "queued" || task.status === "active" || task.status === "waiting" || (task.status === "finished" && !!task.ownerAction);
+  return !ENDED.has(task.status) || (task.status === "finished" && !!task.ownerAction);
 }
 
 function lastActive(task: Pick<WebSubsession, "lastActivityAt" | "endedAt">): number {

@@ -216,6 +216,10 @@ describe.runIf(runs)("the tools that use one", { timeout: 60_000 }, () => {
   it("the shell: $TMPDIR, mktemp, here-documents, process substitution", () => {
     ok('echo x > "$TMPDIR/a" && cat "$TMPDIR/a"', "x\n");
     ok('f=$(mktemp) && echo x > "$f" && cat "$f" && d=$(mktemp -d -t probe) && touch "$d/y" && ls "$d"', "x\ny\n");
+    // In the group's own folder, also for what asks macOS for the directory
+    // rather than reading TMPDIR: Apple's own tools ignore the suffix on 27.3.1.
+    const inOwn = (path: string) => `[ "$(realpath "$(dirname "${path}")")" = "$(realpath "$TMPDIR")" ] && echo in`;
+    ok(`f=$(mktemp) && ${inOwn("$f")}; d=$(/usr/bin/mktemp -d -t probe) && ${inOwn("$d")}; ${inOwn("$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)x")}`, "in\nin\nin\n");
     ok("cat <<X\nhere\nX\nbash -c 'cat <<Y\nthere\nY'\nsh -c 'cat <<Z\nsh\nZ'\ncat <<< str", "here\nthere\nsh\nstr\n");
     ok("cat =(echo a); diff <(echo a) <(echo a) && echo same; bash -c 'diff <(echo a) <(echo a) && echo same'", "a\nsame\nsame\n");
   });
@@ -242,6 +246,12 @@ describe.runIf(runs)("the tools that use one", { timeout: 60_000 }, () => {
 two
 M
 echo 3 > f && git stash -q && git stash pop -q && git diff > ../p && git checkout -q f && git apply ../p && cat f && git log --oneline | wc -l && git clone -q . ../g2 2>/dev/null; ls ../g2`, /^0 3\n\s+2\nf\n$/);
+    // Apple's git asks xcrun where the real one is; xcrun keeps what it found in the group's folder.
+    ok('/usr/bin/git --version > /dev/null && ls "$TMPDIR"', /^0 (.*\n)*xcrun_db\n/);
+  });
+
+  it("the automounter's folder is closed: an Apple tool starting LaunchServices reads it, and would wait", () => {
+    ok("ls /System/Volumes/Data/home > /dev/null 2>&1 || echo closed", "closed\n");
   });
 
   it.runIf(has("node"))("node and npm", () => {

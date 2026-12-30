@@ -218,7 +218,7 @@
   },
   "tests/e2e/message-menu.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 11
+      "count": 10
     }
   },
   "tests/e2e/motion.e2e.ts": {

@@ -1,3 +1,4 @@
+import { OWN_THREAD_CALL } from "../../src/runtime/types.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -70,8 +71,10 @@ export const COLUMN_TURNS: Record<Audience, ColumnTurn | null> = {
 };
 
 /** Run `fn` while the column's turns are registered live on its key. */
-export async function asTurn<T>(agent: AgentInstance, column: ColumnTurn, fn: () => Promise<T>): Promise<T> {
+/** `ownerWrote`: a message of the owner's came with each of the column's turns (a turn nobody sent has none to come with). */
+export async function asTurn<T>(agent: AgentInstance, column: ColumnTurn, fn: () => Promise<T>, ownerWrote = false): Promise<T> {
   const ids = column.turns.map((audiences) => registry(agent).begin(column.key, audiences, column.origin ? [column.origin] : undefined));
+  if (ownerWrote) for (const id of ids) registry(agent).noteOwnerMessage(id, true);
   try {
     return await fn();
   } finally {
@@ -85,11 +88,11 @@ export function toolsFor(agent: AgentInstance, key: string): SdkTool[] {
   return (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools;
 }
 
-/** One call of Tomo's tool `name` on the column's turn; undefined when the session does not list it. */
-export async function callTool(agent: AgentInstance, column: ColumnTurn, name: string, args: Record<string, unknown>): Promise<ToolResult | undefined> {
+/** One call of Tomo's tool `name` on the column's turn; undefined when the session does not list it. `onOwnersWord`: called as the session's own thread calls it, on turns a message of the owner's came with. */
+export async function callTool(agent: AgentInstance, column: ColumnTurn, name: string, args: Record<string, unknown>, onOwnersWord = false): Promise<ToolResult | undefined> {
   const found = toolsFor(agent, column.key).find((t) => t.name === name);
   if (!found) return undefined;
-  return asTurn(agent, column, () => found.handler(args, {}));
+  return asTurn(agent, column, () => found.handler(args, onOwnersWord ? OWN_THREAD_CALL : {}), onOwnersWord);
 }
 
 export const resultText = (r: ToolResult | undefined): string => (r ? r.content.map((c) => c.text).join("\n") : "(not listed)");

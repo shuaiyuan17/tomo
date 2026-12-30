@@ -1,4 +1,3 @@
-import { isRecord } from "../is-record.js";
 import { config } from "../config.js";
 import { buildCronTools } from "./cron-tools.js";
 import { buildPetTools } from "./pet-tools.js";
@@ -28,7 +27,8 @@ import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { readTaskTranscript } from "../agent/subsessions/task-transcript.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools, postTool } from "./message-tools.js";
-import { callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
+import { callIdOf, callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
+import { buildProjectTools } from "./project-tools.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
@@ -64,13 +64,6 @@ export function createTomoInternalMcpServer(ports: TomoToolPorts, callerSessionK
   })));
 }
 
-/** The CLI's id of the call, which it puts into an MCP request's `_meta`. */
-function callIdOf(extra: unknown): string | undefined {
-  const meta = isRecord(extra) ? extra._meta : undefined;
-  const id = isRecord(meta) ? meta["claudecode/toolUseId"] : undefined;
-  return typeof id === "string" ? id : undefined;
-}
-
 /**
  * Runtime-neutral, in the order the model sees them, bound to the session's
  * key (the runtime passes no caller). Anything scoped resolves the turn's
@@ -94,6 +87,7 @@ export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: s
     ...sessionMemoryTools(scope),
     ...memoryCheckTools(scope),
     ...taskOwnerTools(scope),
+    ...buildProjectTools(scope),
     ...buildPetTools(),
     ...buildLcmTools({
       sdkSessionIdFor: () => ports.sessions.getSdkSessionId(callerSessionKey),

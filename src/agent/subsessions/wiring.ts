@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { ownerSaidLately } from "../../sessions/owner-said.js";
 import { join } from "node:path";
 import type { AllDeps } from "../../all-deps.js";
 import type { Channel } from "../../channels/types.js";
@@ -58,6 +59,8 @@ export interface SubsessionWiringDeps {
   taskScopeIsGroup: (key: string) => boolean;
   /** A task's parent key, read where `taskScopeIsGroup` reads it (this wiring's `service`), so the two never disagree. */
   parentKeyOf: (taskKey: string) => string | undefined;
+  /** TurnOrigins.of. */
+  turnOrigin: (key: string) => string | undefined;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;
   /** Say `text` in a space's feed (SpaceFeed.post): recorded, then pushed. */
@@ -306,7 +309,8 @@ export class SubsessionWiring {
       acpPlace: (agent, cwd, readOnly) => acpPlaceNow(agent, cwd, readOnly),
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       projectOf: (parentKey) => projectOf(parentKey),
-      ownerSaid: (key) => this.deps.sessions.get(key).messages.filter((m) => m.role === "user").map((m) => m.content),
+      turnOrigin: (key) => this.deps.turnOrigin(key),
+      ownerSaid: (key) => ownerSaidLately(this.deps.sessions.get(key).messages).map((m) => m.text),
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {

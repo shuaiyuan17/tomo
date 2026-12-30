@@ -138,6 +138,9 @@ const TOOL_ROWS: MatrixRow[] = [
   tool("memory_str_replace", MEMORY_WRITE_SPACE),
   ...["memory_move", "memory_delete"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["memory_check_list", "memory_check_resolve"].map((name) => tool(name, OWNER_TURN_ONLY)),
+  ...["project_list", "project_read"].map((name) => tool(name, OWNER_TURN_ONLY)),
+  // Only on the owner's own message: a turn nobody sent makes no project.
+  tool("project_create", CREDENTIAL_REQUEST),
   ...["task_spawn", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),
   tool("task_status", TASK_STATUS),
   ...["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"].map((name) => tool(name, TASK_SELF)),
@@ -467,6 +470,13 @@ const OWNER_MARKED: Cells = {
   ...ownerOnlyEvent("unused"), ownerDm: A, summoned: D, mixed: D, unknown: D, bgOwner: A,
 };
 
+/** Left for a project's coordinator by the owner's main conversation. No column here is a project (docs/audience-matrix.md, "What is not covered"), so it is produced for none of them. */
+const PROJECT_EVENT: Cells = {
+  ...ownerOnlyEvent("unused"),
+  ownerDm: NOT_HERE("queued for a project only"), summoned: NOT_HERE("queued for a project only"), mixed: NOT_HERE("queued for a project only"), unknown: NOT_HERE("queued for a project only"),
+  bgOwner: NOT_HERE("queued for a project only"), space: NOT_HERE("a space that is no project takes no message (ProjectMessages.send)"),
+};
+
 const EVENT_ROWS: MatrixRow[] = [
   event("heartbeat", { ...ownerOnlyEvent("the continuity tick runs on the owner's DM only"), summoned: NOT_HERE("a heartbeat is a turn of its own, nobody sends it"), mixed: NOT_HERE("a turn of its own"), unknown: NOT_HERE("a turn of its own") }),
   event("restart", chatSessionEvent("the restart notice names the recorded reason; a group's restart notice runs on the shared prompt")),
@@ -524,6 +534,8 @@ const EVENT_ROWS: MatrixRow[] = [
   event("subsession-message", TASK_TO_PARENT),
   event("subsession-activity", TASK_TO_PARENT),
   event("subsession-handback", TASK_TO_PARENT),
+  event("project-message", PROJECT_EVENT),
+  event("project-task-ended", OWNER_MARKED),
   event("owner-actions", OWNER_MARKED),
   event("note", chatSessionEvent("appendToTomoEventBody's fallback around the line it adds")),
 ];

@@ -21,8 +21,8 @@ afterEach(async () => { act(() => root.unmount()); host.remove(); await i18n.cha
 
 const task = (over: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s7", title: "Retry offline pack downloads", status: "active", working: true,
   model: "claude-opus-5-5", createdAt: 1, lastActivityAt: Date.now() - 5_000, activeMs: 0, revision: 1, writable: true, ...over });
-const row = (over: Partial<WebSubsession> = {}) => {
-  act(() => root.render(<ul><SubsessionCard task={task(over)} onOpen={() => {}} /></ul>));
+const row = (over: Partial<WebSubsession> = {}, place?: string) => {
+  act(() => root.render(<ul><SubsessionCard task={task(over)} place={place} onOpen={() => {}} /></ul>));
   const item = host.querySelector<HTMLElement>("[data-subsession-row]")!;
   const one = (selector: string) => item.querySelector<HTMLElement>(selector);
   return { item, one, button: one("button")! };
@@ -33,19 +33,20 @@ const drawn = (el: HTMLElement) => { const copy = el.cloneNode(true) as HTMLElem
 const heard = (el: HTMLElement) => { const copy = el.cloneNode(true) as HTMLElement; for (const hidden of copy.querySelectorAll("[aria-hidden=true]")) hidden.remove(); return (copy.textContent ?? "").replace(/\s+/g, " ").trim(); };
 
 describe("a sub-session's row", () => {
-  it("is two lines: its title with the time at its end, then a small line that starts with its state and ends with its id", () => {
+  it("is two lines: its title with the time at its end, then a small line that starts with its state; its id is not said", () => {
     const { one, button } = row({ step: "Run the whole suite, wait for CI" });
     const title = one("[data-row-title]")!;
     const time = one("[data-row-last-active]")!;
     const meta = one("[data-row-meta]")!;
-    const id = one("[data-subsession-id]")!;
     expect(title.textContent).toBe("Retry offline pack downloads");
-    // The time ends the title's line, the id the small one: both whole, whatever is cut beside them.
+    // The time ends the title's line, whole, whatever is cut beside it.
     expect(title.nextElementSibling).toBe(time);
-    expect(meta.parentElement!.lastElementChild).toBe(id);
-    expect(id.textContent).toBe("s7");
     expect(time.className).toContain("shrink-0");
-    expect(id.className).toContain("shrink-0");
+    // The main conversation's task: its words have the small line to themselves, and nothing says its id, to the eye or to a screen reader.
+    expect(meta.parentElement!.children).toHaveLength(1);
+    expect(button.textContent).not.toContain("s7");
+    expect(button.getAttribute("aria-label")).toBeNull();
+    expect(button.getAttribute("title")).toBeNull();
     expect(drawn(meta)).toBe("Working · Run the whole suite, wait for CI");
     expect(heard(meta)).toBe("Working Run the whole suite, wait for CI");
     // Each of the two is one line, and what does not fit fades out: no row is taller than another.
@@ -111,17 +112,22 @@ describe("a sub-session's row", () => {
     // One line like any row's; where nothing can hover for the rest, the stylesheet gives it a second (`data-lines`).
     expect(meta.className).toContain("fade-end");
     expect(meta.dataset.lines).toBe("2");
-    expect(one("[data-subsession-id]")!.textContent).toBe("s7");
+    expect(drawn(item)).not.toContain("s7");
     // No button of its own in the row: only the row itself, which opens it.
     expect(item.querySelectorAll("button")).toHaveLength(1);
   });
 
-  it("a group's task names its group first, asking or not", () => {
-    const group = { sessionId: "g1", title: "Trail crew" };
-    expect(drawn(row({ group, step: "Ask who can drive" }).one("[data-row-meta]")!)).toBe("Working · Trail crew · Ask who can drive");
-    const asking = row({ group, status: "finished", working: false, ownerAction: "Pick a day", reportSeq: 1 }).one("[data-row-meta]")!;
-    expect(drawn(asking)).toBe("Trail crew · Pick a day");
-    expect(heard(asking)).toBe("Trail crew Needs you: Pick a day");
+  it("whose it is ends the small line, asking or not: cut when long, whole beside what is cut", () => {
+    const working = row({ step: "Ask who can drive" }, "Trail crew");
+    const meta = working.one("[data-row-meta]")!, place = working.one("[data-row-group]")!;
+    expect(drawn(meta)).toBe("Working · Ask who can drive");
+    expect(place.textContent).toBe("Trail crew");
+    expect(meta.parentElement!.lastElementChild).toBe(place);
+    expect(place.className).toContain("shrink-0");
+    expect(place.className).toContain("truncate");
+    const asking = row({ status: "finished", working: false, ownerAction: "Pick a day", reportSeq: 1 }, "Trail crew");
+    expect(drawn(asking.one("[data-row-meta]")!)).toBe("Pick a day");
+    expect(heard(asking.button)).toContain("Needs you: Pick a day Trail crew");
   });
 
   it("a waiting task's row says its state; only a report's ask is shown as text", () => {

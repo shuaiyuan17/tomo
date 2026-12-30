@@ -252,6 +252,15 @@ describe("home status reducer", () => {
     expect(r.status(ts + COMPACT_STALE_MS, all).compacting).toBe(false);
   });
 
+  it.each(["task:s12", "space:c1", GROUP])("compacting: not when it is another session (%s), whose end does not end the owner's", (other) => {
+    const r = new HomeStatusReducer(0);
+    r.apply(at({ type: "sdk", sessionKey: other, signal: { kind: "compacting", active: true } }));
+    expect(r.status(ts, all).compacting).toBe(false);
+    r.apply(at({ type: "sdk", sessionKey: OWNER, signal: { kind: "compacting", active: true } }));
+    r.apply(at({ type: "compact", sessionKey: other }));
+    expect(r.status(ts, all).compacting).toBe(true);
+  });
+
   it("trouble: retry until progress or the turn ends, error until the next turn, rate limit until allowed or reset", () => {
     const r = new HomeStatusReducer(0);
     r.apply(at({ type: "turn.start", sessionKey: OWNER, source: "user" }));

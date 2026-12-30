@@ -165,7 +165,7 @@ describe("Cost charts", () => {
 
   it("marks an estimate with a chip that is a fill, with no edge", () => {
     const classes = /class="([^"]*)"/.exec(renderToStaticMarkup(createElement(Est)))![1].split(" ");
-    expect(classes).toContain("bg-foreground/[0.07]");
+    expect(classes).toContain("bg-fill");
     expect(classes.filter((name) => /^(?:border|ring|shadow)/.test(name))).toEqual([]);
   });
 });

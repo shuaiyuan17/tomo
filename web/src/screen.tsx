@@ -153,38 +153,37 @@ export function ScreenWindow({ bootstrap, refresh, live, compact, shown = true, 
   const errorText = error === "unavailable" ? i18n.t("screen:unavailable") : error === "reconnecting" ? i18n.t("common:connection.reconnecting") : "";
   const status = !live ? i18n.t("screen:status.disconnected") : paused ? i18n.t("screen:status.paused") : !visible ? i18n.t("screen:status.hidden")
     : error === "unavailable" ? i18n.t("screen:status.unavailable") : errorText || (frame?.status === "live" ? updatedAgo(frame.capturedAt, now) : frame ? i18n.t("screen:status.notLive") : i18n.t("common:connection.connecting"));
-  const iconButton = "size-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4";
   return <m.div ref={root} id="screen-window" role="dialog" aria-label={i18n.t("screen:label")} tabIndex={-1}
     data-state={shown && appear.shown ? "open" : "closed"}
     onKeyDown={(event) => { if (event.key === "Escape" && !document.fullscreenElement) { event.stopPropagation(); onClose(); } }}
     style={compact ? undefined : { left: geometry.x, width: geometry.width, ...keptAboveKeyboard(geometry.y, windowHeight(geometry.width)), x: offsetX, y: offsetY }}
     className={cn("fixed z-40 flex flex-col overflow-hidden border bg-card shadow-2xl outline-none data-[state=closed]:pointer-events-none",
       compact
-        ? "inset-x-0 bottom-0 max-h-[calc(var(--app-height,100dvh)*0.7)] rounded-t-2xl border-b-0 pb-[env(safe-area-inset-bottom)] transition-transform duration-[180ms] data-[state=closed]:translate-y-full"
-        : "rounded-2xl transition-[opacity,scale] duration-[180ms] data-[state=closed]:scale-95 data-[state=closed]:opacity-0")}>
+        ? "inset-x-0 bottom-0 max-h-[calc(var(--app-height,100dvh)*0.7)] rounded-t-2xl border-b-0 pb-[env(safe-area-inset-bottom)] transition-transform duration-(--motion-enter) data-[state=closed]:translate-y-full"
+        : "rounded-2xl transition-[opacity,scale] duration-(--motion-enter) data-[state=closed]:scale-95 data-[state=closed]:opacity-0")}>
     <div onPointerDown={track("move")} style={compact ? undefined : { height: TITLE_BAR }}
       className={cn("flex shrink-0 items-center gap-2 border-b px-3 select-none", compact ? "h-12" : "cursor-grab active:cursor-grabbing")}>
       <i className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", streaming && frame?.status === "live" && "border-primary bg-primary")} />
-      <span className="text-[13px] font-medium">{i18n.t("common:header.screen")}</span>
-      <span className="min-w-0 flex-1 truncate text-[11px] tracking-[0.02em] text-muted-foreground" role="status" aria-live="polite">{status}</span>
+      <span className="text-ui font-medium">{i18n.t("common:header.screen")}</span>
+      <span className="min-w-0 flex-1 truncate text-micro text-muted-foreground" role="status" aria-live="polite">{status}</span>
       <ToggleGroup type="single" aria-label={i18n.t("screen:rate")} value={String(rate)} onValueChange={(value) => { if (value) setRate(Number(value) as ScreenRate); }}
-        className="isolate rounded-lg bg-foreground/[0.05] p-0.5">
+        className="isolate rounded-lg bg-fill p-0.5">
         {SCREEN_RATES.map((value) => <ToggleGroupItem key={value} value={String(value)} aria-label={i18n.t("screen:rateLabel", { count: value })} title={i18n.t("screen:fps", { value })}
-          className="relative h-6 rounded-md! focus:z-auto focus-visible:z-auto px-1.5 text-[11px] tracking-[0.02em] tabular-nums text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground">
+          className="relative h-6 rounded-md! focus:z-auto focus-visible:z-auto px-1.5 text-micro tabular-nums text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground">
           {rate === value && <SelectionPill layoutId={ratePill} selected={value} radius={10} className={thumb} />}<span className={selectionContent}>{value}</span></ToggleGroupItem>)}
       </ToggleGroup>
-      <Button variant="ghost" size="icon" className={iconButton} onClick={() => setPaused((value) => !value)} aria-pressed={paused}
+      <Button variant="quiet" size="icon-xs" onClick={() => setPaused((value) => !value)} aria-pressed={paused}
         aria-label={paused ? i18n.t("cron:resume") : i18n.t("cron:pause")} title={paused ? i18n.t("cron:resume") : i18n.t("cron:pause")}>{paused ? <Play strokeWidth={1.75} /> : <Pause strokeWidth={1.75} />}</Button>
-      <Button variant="ghost" size="icon" className={iconButton} onClick={fullscreen} aria-label={i18n.t("screen:fullscreen")} title={i18n.t("screen:fullscreen")} disabled={!image}><Maximize2 strokeWidth={1.75} /></Button>
-      <Button variant="ghost" size="icon" className={iconButton} onClick={onClose} aria-label={i18n.t("screen:close")} title={i18n.t("tasks:closeTitle")}><X strokeWidth={1.75} /></Button>
+      <Button variant="quiet" size="icon-xs" onClick={fullscreen} aria-label={i18n.t("screen:fullscreen")} title={i18n.t("screen:fullscreen")} disabled={!image}><Maximize2 strokeWidth={1.75} /></Button>
+      <Button variant="quiet" size="icon-xs" onClick={onClose} aria-label={i18n.t("screen:close")} title={i18n.t("tasks:closeTitle")}><X strokeWidth={1.75} /></Button>
     </div>
     <div ref={picture} onDoubleClick={fullscreen}
       className="relative flex min-h-0 flex-1 items-center justify-center bg-black/[0.04] dark:bg-black/30 [&:fullscreen]:bg-black">
       {image ? <img src={image.src} alt={i18n.t("screen:alt")} draggable={false}
         title={i18n.t("screen:permissionHint")}
         className={cn("block max-h-full max-w-full object-contain", compact && "max-h-[calc(var(--app-height,100dvh)*0.7-48px)]", (stale || paused) && "opacity-50 grayscale")} />
-        : <p className="m-0 px-6 py-10 text-center text-[13px] text-muted-foreground">{frame && frame.status !== "live" ? i18n.t(NOTICE[frame.status]) : paused ? i18n.t("screen:pausedNote") : errorText || i18n.t("screen:waiting")}</p>}
-      {image && (stale || paused) && <span className="absolute top-2 left-2 max-w-[calc(100%-1rem)] rounded-lg bg-card/90 px-2 py-1 text-[11px] text-foreground shadow-sm">
+        : <p className="m-0 px-6 py-10 text-center text-ui text-muted-foreground">{frame && frame.status !== "live" ? i18n.t(NOTICE[frame.status]) : paused ? i18n.t("screen:pausedNote") : errorText || i18n.t("screen:waiting")}</p>}
+      {image && (stale || paused) && <span className="absolute top-2 left-2 max-w-[calc(100%-1rem)] rounded-lg bg-card/90 px-2 py-1 text-micro text-foreground shadow-sm">
         {i18n.t("screen:lastPicture", { state: stale ? i18n.t(NOTICE[frame!.status as Exclude<WebScreenFrame["status"], "live">]) : i18n.t("screen:status.paused"), age: pictureAge(image.capturedAt, now) })}</span>}
       {!compact && <span onPointerDown={track("resize")} aria-hidden="true" title={i18n.t("screen:resize")}
         className="absolute right-0.5 bottom-0.5 size-4 cursor-nwse-resize bg-[linear-gradient(135deg,transparent_42%,var(--muted-foreground)_42%,var(--muted-foreground)_50%,transparent_50%,transparent_67%,var(--muted-foreground)_67%,var(--muted-foreground)_75%,transparent_75%)] fade-50 transition-[--fade] hover:fade-90" />}

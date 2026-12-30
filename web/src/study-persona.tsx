@@ -31,7 +31,7 @@ export const rowButton = cn(row, rowHover, "flex min-w-0 flex-1 items-start gap-
 /** A list of such rows: two columns where the page is wide enough for both to read well. */
 export const rowList = "m-0 grid list-none grid-cols-1 gap-x-3 gap-y-px p-0 @min-[640px]/study:grid-cols-2";
 /** A compact row of the list beside an open file; the open one is `aria-current`. */
-export const sideRow = "block w-full rounded-[10px] px-3 py-2 text-left outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:bg-foreground/[0.07]";
+export const sideRow = "block w-full rounded-[10px] px-3 py-2 text-left outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:bg-selected";
 /** An open file and, where the page is wide enough for both, the list it came from beside it. */
 export const besideGrid = "grid grid-cols-1 items-start gap-x-6 @min-[800px]/study:grid-cols-[208px_minmax(0,1fr)]";
 export const besideList = "sticky top-0 hidden max-h-[calc(100dvh-170px)] overflow-y-auto [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] @min-[800px]/study:block";
@@ -39,17 +39,17 @@ export const besideList = "sticky top-0 hidden max-h-[calc(100dvh-170px)] overfl
 export const reader = cn(gutter, "min-w-0 max-w-[600px]");
 export const readerText = "markdown reading";
 /** A small label without an edge: one step of tint says what kind. */
-export const chip = "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] leading-5 whitespace-nowrap";
-export const chipTint = { plain: "bg-foreground/[0.07] text-muted-foreground", changed: "bg-changed/[0.14] text-changed", check: "bg-warn/[0.13] text-warn" } as const;
+export const chip = "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 text-meta leading-5 whitespace-nowrap";
+export const chipTint = { plain: "bg-fill text-muted-foreground", changed: "bg-changed/[0.14] text-changed", check: "bg-warn/[0.13] text-warn" } as const;
 /** A text link in a heading or a caption; on a touch screen its target is larger than its words. */
-export const textLink = "relative inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded text-[12px] leading-[18px] text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5";
+export const textLink = "relative inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded text-meta text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5";
 
 /**
  * What a row starts with: an icon on a tinted square. `plain`: the icon alone, in the same room, for a list
  * whose rows all have the same one (a tint on each would say nothing and weigh a lot).
  */
 export function Face({ icon: Icon, className, plain }: { icon: LucideIcon; className?: string; plain?: boolean }) {
-  return <span aria-hidden="true" className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", className ?? (plain ? "text-muted-foreground" : "bg-foreground/[0.06] text-muted-foreground"))}>
+  return <span aria-hidden="true" className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", className ?? (plain ? "text-muted-foreground" : "bg-fill text-muted-foreground"))}>
     <Icon className="size-[18px]" strokeWidth={1.75} /></span>;
 }
 
@@ -90,7 +90,7 @@ export function CoreSelf({ list, onOpen, when }: { list: WebPersonaList; onOpen:
         <button type="button" data-press="row" data-memory-self-file={file.name} onClick={() => onOpen(file.name)} className={rowButton}>
           <Face icon={ICON[file.name]} className={file.content !== undefined ? "bg-primary/[0.12] text-primary" : undefined} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[14px] leading-5 font-medium">{role(file.name)}</span>
+            <span className="block truncate text-body font-medium">{role(file.name)}</span>
             {/* A state is a sentence: a line of its own under the file's name, not a fragment after a dot. */}
             {state ? <><span className={cn(meta, "mt-0.5 block truncate font-mono")}>{file.name}</span><span className={cn(meta, "block")}>{state}</span></>
               : <MetaLine className="mt-0.5">
@@ -110,8 +110,8 @@ export function CoreSelfSide({ list, current, onOpen }: { list: WebPersonaList; 
   const role = useRole();
   return <ul className="m-0 list-none space-y-px p-0">
     {list.files.filter((f) => isPersonaFile(f.name)).map((file) => <li key={file.name}><button type="button" data-press="row" onClick={() => onOpen(file.name)} aria-current={current === file.name ? "true" : undefined} className={sideRow}>
-      <span className="block truncate text-[13px] leading-5 font-medium">{role(file.name)}</span>
-      <span className="block truncate font-mono text-[11.5px] leading-[17px] text-muted-foreground">{file.name}</span>
+      <span className="block truncate text-ui font-medium">{role(file.name)}</span>
+      <span className="block truncate font-mono text-meta text-muted-foreground">{file.name}</span>
     </button></li>)}
   </ul>;
 }
@@ -160,36 +160,36 @@ export function PersonaFileView({ name, persona, refetch, mutator }: { name: Web
   return <Status resource={file ? { state: "ready", value: file } : persona}>
     {file && <article className={reader} aria-label={name} data-memory-self-view={name}>
       <header className="mb-4 flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <h2 className="m-0 font-mono text-[13px] leading-5 font-medium">{name}</h2>
-        <span className="text-[13px] leading-5 text-muted-foreground">{role(name)}</span>
+        <h2 className="m-0 font-mono text-ui font-medium">{name}</h2>
+        <span className="text-ui text-muted-foreground">{role(name)}</span>
         <span className="ml-auto flex items-center gap-2.5">
           {file.modifiedAt !== undefined && !edit && <span className={meta}>{t("memory.updated", { when: formatWhen(file.modifiedAt) })}</span>}
           {done && !edit && <span className={cn(meta, "text-primary")} role="status">{t("memory.self.saved")}</span>}
-          {!edit && editable && <Button variant="ghost" size="sm" disabled={!writable} onClick={start} data-memory-self-edit
-            className="h-7 gap-1.5 rounded-lg bg-foreground/[0.06] px-2.5 text-[12.5px] hover:bg-foreground/[0.1] dark:hover:bg-foreground/[0.1] pointer-coarse:h-9 pointer-coarse:px-3">
+          {!edit && editable && <Button variant="soft" size="xs" disabled={!writable} onClick={start} data-memory-self-edit
+            className="gap-1.5 pointer-coarse:h-9 pointer-coarse:px-3">
             <Pencil className="size-3" aria-hidden="true" />{t("memory.self.edit")}</Button>}
         </span>
       </header>
       {edit ? <div>
         <Textarea ref={box} value={edit.draft} onChange={(e) => setEdit({ ...edit, draft: e.target.value })} onKeyDown={keys} spellCheck={false}
           aria-label={t("memory.self.editing", { name })} disabled={busy}
-          className="max-h-[70dvh] min-h-[40dvh] resize-y overflow-y-auto rounded-lg bg-card px-3.5 py-3 font-mono text-[13px] leading-[1.6] shadow-none md:text-[13px]" />
+          className="max-h-[70dvh] min-h-[40dvh] resize-y overflow-y-auto rounded-lg bg-card px-3.5 py-3 font-mono text-ui shadow-none md:text-ui" />
         <p role="note" className={cn(meta, "mt-2 mb-0 flex gap-1.5")} data-memory-self-note>
           <Info className="mt-[2px] size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span>{reloads ? t("memory.self.reloadNote") : t("memory.self.continuityNote")}</span></p>
-        {error && <p role="alert" className="mt-2 mb-0 flex flex-wrap items-center gap-x-2 text-[13px] leading-5 text-destructive" data-memory-self-error={error}>
+        {error && <p role="alert" className="mt-2 mb-0 flex flex-wrap items-center gap-x-2 text-ui text-destructive" data-memory-self-error={error}>
           {t(`memory.self.error.${error}`)}
-          {error === "persona_changed" && <button type="button" onClick={loadLatest} className={cn(textLink, "text-[13px]")}>{t("memory.self.loadLatest")}</button>}</p>}
+          {error === "persona_changed" && <button type="button" onClick={loadLatest} className={cn(textLink, "text-ui")}>{t("memory.self.loadLatest")}</button>}</p>}
         <div className="mt-3.5 flex items-center gap-1.5">
-          <Button size="sm" className="h-8 rounded-lg px-3.5 text-[13px] pointer-coarse:h-9" disabled={busy || !writable} onClick={() => void save()} data-memory-self-save>
+          <Button size="sm" className="px-3.5 pointer-coarse:h-9" disabled={busy || !writable} onClick={() => void save()} data-memory-self-save>
             {busy ? t("memory.self.saving") : t("memory.self.save")}</Button>
-          <Button variant="ghost" size="sm" className="h-8 rounded-lg px-3 text-[13px] text-muted-foreground hover:text-foreground pointer-coarse:h-9" disabled={busy} onClick={() => { setEdit(null); setError(null); }}>{t("common:action.cancel")}</Button>
+          <Button variant="quiet" size="sm" className="pointer-coarse:h-9" disabled={busy} onClick={() => { setEdit(null); setError(null); }}>{t("common:action.cancel")}</Button>
           <span className={cn(meta, "ml-auto max-phone:hidden")}>{t("memory.self.keys")}</span>
         </div>
       </div>
         : file.content !== undefined
-          ? file.content.trim() ? <div className={readerText}><Text>{file.content}</Text></div> : <p className="m-0 text-[13px] leading-5 text-muted-foreground">{t("memory.self.empty")}</p>
-          : <p className="m-0 text-[13px] leading-5 text-muted-foreground">{stateLine(file)}</p>}
+          ? file.content.trim() ? <div className={readerText}><Text>{file.content}</Text></div> : <p className="m-0 text-ui text-muted-foreground">{t("memory.self.empty")}</p>
+          : <p className="m-0 text-ui text-muted-foreground">{stateLine(file)}</p>}
     </article>}
   </Status>;
 }

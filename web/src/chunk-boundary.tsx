@@ -19,7 +19,7 @@ export function WaitNote({ label }: { label: string }) {
 function Waiting({ className }: { className?: string }) {
   const [shown, setShown] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setShown(true), WAIT_SHOWN_MS); return () => clearTimeout(timer); }, []);
-  return shown ? <div role="status" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground", className)}>
+  return shown ? <div role="status" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground", className)}>
     <Mark className="size-10 animate-pulse stroke-[1.5] opacity-40" />
     <WaitNote label={i18n.t("common:state.loading")} /></div> : null;
 }
@@ -52,9 +52,9 @@ export class ChunkBoundary extends Component<{ what: string; className?: string;
   override render() {
     if (!this.state.failed) return <Suspense fallback={<Waiting className={this.props.className} />}>{this.props.children}</Suspense>;
     if (this.state.failed === "reloading") return <div ref={this.place} className={this.props.className} aria-hidden="true"><i className="block size-px" /></div>;
-    return <div ref={this.place} role="note" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground", this.props.className)}>
+    return <div ref={this.place} role="note" className={cn("flex flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground", this.props.className)}>
       <p className="m-0 max-w-80">{i18n.t("common:chunk.failed", { what: this.props.what })}</p>
-      <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={reloadNow}>{i18n.t("common:action.reload")}</Button>
+      <Button variant="outline" size="sm" className="text-meta" onClick={reloadNow}>{i18n.t("common:action.reload")}</Button>
     </div>;
   }
 }

@@ -12,7 +12,7 @@ import { useModelSwitch } from "./use-model-switch.js";
 import type { WebStore } from "./use-web.js";
 import { useWebSelector } from "./use-web.js";
 
-const formButton = "h-8 rounded-lg text-[12px] max-phone:h-9";
+const formButton = "text-meta max-phone:h-9";
 
 /** A space's model, from its menu: pick one, confirm as on the Study's Model page, and the next message runs on it. */
 export function SpaceModel({ store, space, resource, refetch, onDone }: { store: WebStore; space: WebSession; resource: Resource<WebModelView>; refetch: () => void; onDone: () => void }) {
@@ -29,13 +29,13 @@ export function SpaceModel({ store, space, resource, refetch, onDone }: { store:
   const commit = async (next: ModelTarget) => { if (await save(next)) onDone(); };
   // Only whether it follows the default changes: nothing to weigh, so nothing to confirm.
   const choose = (next: ModelTarget) => { clearError(); if (next.id === view.model.id) void commit(next); else setTarget(next); };
-  const failed = error !== null && <p role="alert" className="m-0 text-[12px] leading-relaxed text-destructive">{modelErrorText(error, agent)}</p>;
+  const failed = error !== null && <p role="alert" className="m-0 text-meta leading-relaxed text-destructive">{modelErrorText(error, agent)}</p>;
 
   if (target) {
     const copy = switchCopy(view.model, target);
     return <div role="group" aria-labelledby="space-model-confirm" className="flex flex-col gap-2.5 p-2">
       <p id="space-model-confirm" className="m-0 font-medium">{copy.title}</p>
-      <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{copy.body}</p>
+      <p className="m-0 text-meta leading-relaxed text-muted-foreground">{copy.body}</p>
       {failed}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" className={formButton} disabled={busy} onClick={() => { clearError(); setTarget(null); }}>{t("common:action.cancel")}</Button>
@@ -48,13 +48,13 @@ export function SpaceModel({ store, space, resource, refetch, onDone }: { store:
     <ul aria-labelledby="space-model-title" className="m-0 flex list-none flex-col p-0">
       {spaceChoices(view).map((choice) => <li key={choice.follow ? "default" : choice.id}>
         <button type="button" data-press="row" disabled={choice.active || busy || !view.writable || !bootstrap} aria-current={choice.active ? "true" : undefined} onClick={() => choose(choice)}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-hidden enabled:hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default max-phone:py-2.5 max-phone:text-[14px]">
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-hidden enabled:hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default max-phone:py-2.5 max-phone:text-body">
           <span className="min-w-0 flex-1 truncate">{choice.follow ? t("follow") : choice.label}</span>
-          {choice.follow && <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground">{modelLabel(choice.id)}</span>}
+          {choice.follow && <span className="min-w-0 shrink truncate text-meta text-muted-foreground">{modelLabel(choice.id)}</span>}
           <Check aria-hidden="true" strokeWidth={2} className={cn("size-4 shrink-0 text-primary", !choice.active && "invisible")} />
         </button></li>)}
     </ul>
-    {view.busy && <p className="m-0 px-2 pb-1 text-[12px] leading-relaxed text-muted-foreground">{t("busy", { agent })}</p>}
+    {view.busy && <p className="m-0 px-2 pb-1 text-meta leading-relaxed text-muted-foreground">{t("busy", { agent })}</p>}
     {failed && <div className="px-2 pb-1">{failed}</div>}
   </div>;
 }

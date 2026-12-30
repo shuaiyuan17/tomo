@@ -25,11 +25,11 @@ const SOLID: Record<FillTone, string> = { calm: "bg-primary", warn: "bg-warn", c
 const TINT: Record<FillTone, string> = { calm: "bg-primary/45", warn: "bg-warn/45", critical: "bg-destructive/45" };
 const WORDS: Record<FillTone, string> = { calm: "text-primary", warn: "text-warn", critical: "text-destructive" };
 const HATCH = "bg-[repeating-linear-gradient(135deg,var(--muted-foreground)_0_1.5px,transparent_1.5px_5px)] opacity-60";
-const TRACK = "bg-foreground/[0.09]";
+const TRACK = "bg-track";
 const SEGMENT_NAMES = { conversation: "segment.conversation", fixed: "segment.fixed", used: "segment.used", reserved: "segment.reserved" } as const satisfies Record<WindowSegment["kind"], string>;
 const segmentClass = (kind: WindowSegment["kind"], tone: FillTone) => kind === "reserved" ? HATCH : kind === "fixed" ? TINT[tone] : SOLID[tone];
 /** What a section says when it has nothing to list. */
-const quiet = cn(gutter, "m-0 text-[13px] leading-5 text-muted-foreground");
+const quiet = cn(gutter, "m-0 text-ui text-muted-foreground");
 
 /** The window as one bar: used pieces from the left with 2px gaps, the rest free. */
 export function WindowMeter({ used, max, segments, tone }: { used: number; max: number; segments: WindowSegment[]; tone: FillTone }) {
@@ -39,7 +39,7 @@ export function WindowMeter({ used, max, segments, tone }: { used: number; max: 
     className={cn("flex h-2 w-full gap-[2px] overflow-hidden rounded-full", TRACK)}>
     {segments.map((segment) => <Tip key={segment.kind} label={t("segmentTitle", { name: t(SEGMENT_NAMES[segment.kind]), tokens: formatNumber(segment.tokens) })}>
       <span data-segment={segment.kind}
-        className={cn("h-full min-w-[3px] shrink-0 transition-[width] duration-300 first:rounded-l-full", segmentClass(segment.kind, tone))} style={{ width: `${segment.percent}%` }} />
+        className={cn("h-full min-w-[3px] shrink-0 transition-[width] duration-(--motion-grow) first:rounded-l-full", segmentClass(segment.kind, tone))} style={{ width: `${segment.percent}%` }} />
     </Tip>)}
   </div>;
 }
@@ -58,10 +58,10 @@ function Key({ swatch, name, tokens, share }: { swatch: string; name: string; to
 function Window({ value, title, parts }: { value: WebContext; title: string; parts: WindowComposition }) {
   const { t } = useTranslation(["context", "common"]);
   const recorded = value.recordedAt ? t("window.recorded", { when: formatWhen(value.recordedAt) }) : t("window.notRecorded");
-  const about = <p className="m-0 truncate text-[13px] leading-5 text-muted-foreground">{title}</p>;
+  const about = <p className="m-0 truncate text-ui text-muted-foreground">{title}</p>;
   if (!value.max || value.used === null) return <section className={gutter} aria-label={t("window.heading", { title })}>
     {about}
-    <p className="mt-2 mb-0 text-sm text-muted-foreground">{t("window.unavailable")}</p>
+    <p className="mt-2 mb-0 text-body text-muted-foreground">{t("window.unavailable")}</p>
     <p className={cn(meta, "mt-1 mb-0")}>{recorded}</p>
   </section>;
   const percent = fillPercent(value.used, value.max);
@@ -71,8 +71,8 @@ function Window({ value, title, parts }: { value: WebContext; title: string; par
   return <section className={gutter} aria-label={t("window.heading", { title })}>
     {about}
     <div className="mt-2 flex flex-wrap items-end gap-x-4 gap-y-2">
-      <p className="m-0 font-serif text-[56px] leading-[0.86] tracking-[-1.5px] tabular-nums max-phone:text-[48px]">{formatPercent(percent)}</p>
-      <div className="min-w-0 text-[13px] leading-5">
+      <p className="m-0 font-serif text-figure leading-[0.86] tabular-nums max-phone:text-figure">{formatPercent(percent)}</p>
+      <div className="min-w-0 text-ui">
         <p className={cn("m-0 flex items-center gap-1.5 font-medium", WORDS[tone])} data-tone={tone}>
           <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", SOLID[tone])} />{fillLabel(tone)}</p>
         <p className="m-0 text-muted-foreground">
@@ -81,13 +81,13 @@ function Window({ value, title, parts }: { value: WebContext; title: string; par
       </div>
     </div>
     <div className="mt-4"><WindowMeter used={value.used} max={value.max} segments={parts.segments} tone={tone} /></div>
-    <ul className="m-0 mt-2.5 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-[12px] leading-[18px]">
+    <ul className="m-0 mt-2.5 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-meta">
       {split ? <>
         <Key swatch={SOLID[tone]} name={t("segment.conversation")} tokens={parts.conversation} share={share(parts.conversation)} />
         <Key swatch={TINT[tone]} name={t("segment.fixed")} tokens={parts.fixed} share={share(parts.fixed)} />
       </> : <Key swatch={SOLID[tone]} name={t("segment.used")} tokens={value.used} share={share(value.used)} />}
       {parts.reserved > 0 && <Key swatch={HATCH} name={t("segment.reserved")} tokens={parts.reserved} />}
-      <Key swatch="bg-foreground/[0.16]" name={t("segment.free")} tokens={parts.free} share={share(parts.free)} />
+      <Key swatch="bg-track" name={t("segment.free")} tokens={parts.free} share={share(parts.free)} />
     </ul>
     <MetaLine className="mt-2.5">
       <span>{value.estimated ? t("window.estimated") : t("window.reported")}</span>
@@ -111,10 +111,10 @@ function Bar({ share, className }: { share: number; className?: string }) {
 function Rows({ rows, total, label }: { rows: Array<{ name: string; tokens: number }>; total: number; label: string }) {
   const top = Math.max(1, ...rows.map((entry) => entry.tokens));
   return <ul aria-label={label} className="m-0 list-none p-0">{rows.map((entry) =>
-    <li key={entry.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-3 py-[7px] text-[13px] leading-5 @min-[460px]/study:grid-cols-[minmax(0,5fr)_minmax(0,7fr)_6.25rem]">
+    <li key={entry.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-3 py-[7px] text-ui @min-[460px]/study:grid-cols-[minmax(0,5fr)_minmax(0,7fr)_6.25rem]">
       <span className="truncate">{entry.name}</span>
       <Bar share={entry.tokens / top} className="col-span-2 row-start-2 mt-1.5 @min-[460px]/study:col-span-1 @min-[460px]/study:col-start-2 @min-[460px]/study:row-start-1 @min-[460px]/study:mt-0" />
-      <span className="text-right tabular-nums">{formatTokens(entry.tokens)}<span className="ml-2 inline-block w-9 text-[12px] text-muted-foreground">{formatPercent(fillPercent(entry.tokens, total))}</span></span>
+      <span className="text-right tabular-nums">{formatTokens(entry.tokens)}<span className="ml-2 inline-block w-9 text-meta text-muted-foreground">{formatPercent(fillPercent(entry.tokens, total))}</span></span>
     </li>)}</ul>;
 }
 
@@ -155,8 +155,8 @@ function Stretches({ value }: { value: WebContext }) {
       : <ul className="m-0 list-none p-0">{sections.map((section) => {
         const name = section.type === "conversation" ? t("segment.conversation") : section.type === "tool_ops" ? t("stretches.tools", { tools: toolList(section.toolsUsed, 4) }) : t("stretches.mixed", { tools: toolList(section.toolsUsed, 3) });
         return <li key={section.id} className="px-3 py-2">
-          <div className="flex items-baseline gap-3 text-[13px] leading-5">
-            <span className="min-w-0 flex-1 truncate" title={name}><span className="mr-2 text-[12px] text-muted-foreground tabular-nums">#{section.id}</span>{name}</span>
+          <div className="flex items-baseline gap-3 text-ui">
+            <span className="min-w-0 flex-1 truncate" title={name}><span className="mr-2 text-meta text-muted-foreground tabular-nums">#{section.id}</span>{name}</span>
             <span className="shrink-0 tabular-nums">{formatTokens(section.tokens)}</span>
           </div>
           <Bar share={section.tokens / top} className="mt-1.5" />
@@ -197,11 +197,11 @@ function Rollups({ value }: { value: WebContext }) {
           <button type="button" data-press="row" data-rollup={block.tag} aria-haspopup="dialog" onClick={() => setOpen(block)}
             className={cn(row, rowHover, "relative flex min-w-0 flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset")}>
             {/* The timeline: a dot on each block, and a rail from one to the next that stops short of the dots. */}
-            {i > 0 && <span aria-hidden="true" className="absolute top-0 left-[15.5px] h-[12px] w-px bg-foreground/[0.16]" />}
-            {i < last && <span aria-hidden="true" className="absolute top-[28px] bottom-0 left-[15.5px] w-px bg-foreground/[0.16]" />}
+            {i > 0 && <span aria-hidden="true" className="absolute top-0 left-[15.5px] h-[12px] w-px bg-track" />}
+            {i < last && <span aria-hidden="true" className="absolute top-[28px] bottom-0 left-[15.5px] w-px bg-track" />}
             <span aria-hidden="true" className={cn("mt-[6px] size-2 shrink-0 rounded-full border-[1.5px] border-primary/80", block.level === "legacy" && "border-muted-foreground/60")} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] leading-5 font-medium" title={block.tag}>{rollupTitle(block.tag)}</span>
+              <span className="block truncate text-ui font-medium" title={block.tag}>{rollupTitle(block.tag)}</span>
               <BlockMeta block={block} className="mt-0.5" />
             </span>
           </button>
@@ -211,7 +211,7 @@ function Rollups({ value }: { value: WebContext }) {
       title={shown && rollupTitle(shown.tag)}>
       {shown && <div data-rollup-dialog={shown.tag}>
         <BlockMeta block={shown} className="mb-3" />
-        <div className="markdown text-[14px]"><Text>{shown.content}</Text></div>
+        <div className="markdown text-body"><Text>{shown.content}</Text></div>
         {shown.truncated && <p className={cn(meta, "mt-3 mb-0")}>{t("rollups.shortened")}</p>}
       </div>}
     </Dialog>
@@ -226,10 +226,10 @@ function Compactions({ value }: { value: WebContext }) {
   return <section aria-label={t("compactions.heading")} className="min-w-0">
     <SectionHeading className="flex-wrap gap-y-0" note={<span className="tabular-nums">{t("compactions.seen", { count: list.length })}</span>}>{t("compactions.heading")}</SectionHeading>
     <ul className="m-0 list-none p-0">{list.map((c, i) => { const freed = compactionFreed(c.preTokens, c.postTokens);
-      return <li key={i} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-2 text-[13px] leading-5">
+      return <li key={i} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 px-3 py-2 text-ui">
         <span>{formatWhen(c.timestamp)}</span>
         <span className="text-right tabular-nums">{c.preTokens !== undefined ? formatTokens(c.preTokens) : "?"} <span className="text-muted-foreground">→</span> {c.postTokens !== undefined ? formatTokens(c.postTokens) : "?"}
-          {freed !== null && <span className="ml-2 text-[12px] text-muted-foreground">−{formatPercent(freed)}</span>}</span>
+          {freed !== null && <span className="ml-2 text-meta text-muted-foreground">−{formatPercent(freed)}</span>}</span>
         {/* Before as the tinted length, after as the solid one, on one scale across the list. */}
         {c.preTokens !== undefined && <span aria-hidden="true" className={cn("relative col-span-2 mt-1.5 h-[3px] rounded-full", TRACK)}>
           <span className="absolute inset-y-0 left-0 rounded-full bg-primary/30" style={{ width: `${c.preTokens / top * 100}%` }} />

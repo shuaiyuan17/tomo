@@ -335,7 +335,7 @@ export function useWaitShown(waiting: boolean, wait: number = MOTION_MS.wait, ho
  * Items that just left `items` stay for `ms` (flagged `exiting`) so they can
  * fade and collapse instead of vanishing and making the list jump.
  */
-export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms = 200): Array<{ item: T; exiting: boolean }> {
+export function useExiting<T>(items: readonly T[], key: (item: T) => string, ms: number = MOTION_MS.move): Array<{ item: T; exiting: boolean }> {
   const [leaving, setLeaving] = useState<Map<string, { item: T; index: number }>>(new Map());
   const previous = useRef<readonly T[]>(items);
   // One removal timer per leaving item, kept across renders. A parent that re-renders with a fresh
@@ -397,7 +397,7 @@ export function listMotion(exiting: boolean, appeared: boolean): string | undefi
  * @starting-style (which a slow first render cannot skip) is gated on it, so
  * what the page loads with open still just shows.
  */
-export function useMountedFor(open: boolean, ms = 220, { enter = false }: { enter?: boolean } = {}): { mounted: boolean; shown: boolean; toggled: boolean } {
+export function useMountedFor(open: boolean, ms: number = MOTION_MS.move, { enter = false }: { enter?: boolean } = {}): { mounted: boolean; shown: boolean; toggled: boolean } {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open && !enter);
   const [first] = useState(open);

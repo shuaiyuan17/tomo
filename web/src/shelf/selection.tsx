@@ -68,17 +68,17 @@ export function ShelfSelectionBar({ count, selecting, allPinned, onDownload, onP
   count: number; selecting: boolean; allPinned: boolean; onDownload: () => void; onPin?: () => void; onDelete?: () => void; onDone: () => void;
 }) {
   const { t } = useTranslation("shelf");
-  const icon = "size-8 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground max-phone:size-9 pointer-coarse:size-9";
+  const icon = "max-phone:size-9 pointer-coarse:size-9";
   const action = (label: string, onClick: () => void, children: React.ReactNode, extra?: Record<string, string>) =>
-    <Tip label={label} side="bottom"><Button variant="ghost" size="icon" aria-label={label} onClick={onClick} className={icon} {...extra}>{children}</Button></Tip>;
+    <Tip label={label} side="bottom"><Button variant="quiet" size="icon-sm" aria-label={label} onClick={onClick} className={icon} {...extra}>{children}</Button></Tip>;
   return <div role="toolbar" aria-label={t("select.bar")} data-shelf-selection="" className="motion-fade sticky top-0 z-10 -mx-2 mb-3 flex items-center gap-1 rounded-xl bg-muted/80 px-3 py-1.5 backdrop-blur">
-    <span role="status" aria-live="polite" className="min-w-0 flex-1 truncate text-[13px] font-medium" data-shelf-selection-count="">{t("select.count", { count })}</span>
+    <span role="status" aria-live="polite" className="min-w-0 flex-1 truncate text-ui font-medium" data-shelf-selection-count="">{t("select.count", { count })}</span>
     {count > 0 && <>
       {action(t("select.download"), onDownload, <Download strokeWidth={1.75} />, { "data-shelf-selection-download": "" })}
       {onPin && action(allPinned ? t("select.unpin") : t("select.pin"), onPin, allPinned ? <PinOff strokeWidth={1.75} /> : <Pin strokeWidth={1.75} />, { "data-shelf-selection-pin": allPinned ? "off" : "on" })}
       {onDelete && action(t("select.delete"), onDelete, <Trash2 strokeWidth={1.75} />, { "data-shelf-selection-delete": "" })}
     </>}
-    {selecting ? <Button variant="ghost" size="sm" onClick={onDone} data-shelf-selection-done="" className="h-8 rounded-lg px-2.5 text-[13px] font-semibold max-phone:h-9">{t("select.done")}</Button>
+    {selecting ? <Button variant="ghost" size="sm" onClick={onDone} data-shelf-selection-done="" className="px-2.5 font-semibold max-phone:h-9">{t("select.done")}</Button>
       : action(t("select.clear"), onDone, <X strokeWidth={1.75} />, { "data-shelf-selection-clear": "" })}
   </div>;
 }

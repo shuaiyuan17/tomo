@@ -73,7 +73,7 @@ function StatusBody({ id, task, detail, plan, asks, running, button, reports, sh
     {!plan && shown ? <section aria-label={t("subsession.split.reports")} data-testid="subsession-report" data-round={shown.round} data-report={reportKey(shown)}>
       {reports.length > 1 ? <div className="mb-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("subsession.split.reports")}>
         {reports.map((each) => <button key={reportKey(each)} type="button" data-report-pill={each.round ?? ""} aria-pressed={each === shown} onClick={() => onShow(each)}
-          className={cn("flex h-6 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-[11.5px] tabular-nums transition-colors", each === shown ? "bg-foreground/[0.08] font-medium text-foreground" : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground")}>
+          className={cn("flex h-6 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-meta tabular-nums transition-colors", each === shown ? "bg-selected font-medium text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground")}>
           {numbered(each)}{fresh === reportKey(each) && each !== shown ? <><span aria-hidden="true" className="size-1.5 rounded-full bg-warn" /><span className="sr-only">{t("subsession.newReport")}</span></> : null}</button>)}
       </div> : null}
       <ReportCard id={id} report={shown} title={numbered(shown)} /></section> : null}
@@ -86,7 +86,7 @@ function StatusBody({ id, task, detail, plan, asks, running, button, reports, sh
   </div>;
 }
 
-const NOW_LINE = "flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] leading-[19.5px] transition-colors focus-visible:outline-offset-[-2px]";
+const NOW_LINE = "flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-meta transition-colors focus-visible:outline-offset-[-2px]";
 
 /**
  * The task in one line, over the page's parts: the question it waits on its owner for (over either part,
@@ -114,13 +114,13 @@ function NowLine({ task, now, plan, running, onGo }: { task: WebSubsession; now:
   }, [shown]);
   return <div ref={box} className="relative mb-2 px-2.5" data-testid="subsession-now" data-now={now.kind}>
     <button type="button" data-press="row" {...(opens ? { "aria-expanded": shown } : {})} onClick={() => { if (opens) setOpen((v) => !v); else onGo(now); }}
-      className={cn(NOW_LINE, asks ? "bg-warn/[0.1] hover:bg-warn/[0.14]" : "bg-card/70 hover:bg-foreground/[0.05]")}>
+      className={cn(NOW_LINE, asks ? "bg-warn/[0.1] hover:bg-warn/[0.14]" : "bg-card/70 hover:bg-hover")}>
       <StatusMark status={subsessionMark(state)} {...(task.progress && isWorkingState(state) ? { progress: task.progress } : {})} />
       <span className="min-w-0 flex-1 truncate">
         {now.kind === "step" ? <span className="mr-1.5 tabular-nums text-muted-foreground">{t("subsession.split.stepOf", { at: now.at, total: now.total })}</span>
           : now.kind === "report" ? <span className="mr-1.5 text-muted-foreground">{numbered(now.report)}</span> : null}
         <span className="text-foreground/90">{now.text}</span></span>
-      {opens ? <ChevronDown aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0 text-muted-foreground transition-transform duration-200", !shown && "-rotate-90")} />
+      {opens ? <ChevronDown aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--motion-move)", !shown && "-rotate-90")} />
         : <ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
     </button>
     {shown && plan ? <div data-testid="subsession-now-plan" className={cn("motion-fade absolute inset-x-2.5 top-full z-10 mt-1 max-h-[min(22rem,50vh)] overflow-y-auto rounded-xl bg-popover p-1 shadow-(--shadow-float)", RAIL_SCROLL)}>
@@ -138,7 +138,7 @@ function MarkerLine({ marker, onOpen }: { marker: Marker; onOpen: (marker: Marke
   const Icon = marker.kind === "report" ? FileText : marker.kind === "plan" ? ListChecks : RotateCcw;
   const at = marker.kind === "report" ? marker.report.at : marker.at;
   return <button type="button" data-marker={marker.kind} {...(marker.kind === "report" && marker.report.round !== undefined ? { "data-round": marker.report.round } : {})} onClick={() => onOpen(marker)}
-    className="mx-auto flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] leading-[19.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground">
+    className="mx-auto flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-meta text-muted-foreground transition-colors hover:bg-hover hover:text-foreground">
     <Icon aria-hidden="true" className="size-3 shrink-0" strokeWidth={1.9} />
     <span className="shrink-0 font-medium">{marker.kind === "report" ? numbered(marker.report) : marker.kind === "plan" ? t("subsession.split.planChanged") : t("subsession.updates.milestone.reopened")}</span>
     {marker.kind === "plan" && marker.reason ? <span className="fade-end min-w-0">{marker.reason}</span> : null}
@@ -148,7 +148,7 @@ function MarkerLine({ marker, onOpen }: { marker: Marker; onOpen: (marker: Marke
 /** What came while a report was being read (a newer report, or a plan as the task went back to work), offered over what is read. */
 function Offer({ label, onTake }: { label: string | undefined; onTake: () => void }) {
   if (label === undefined) return null;
-  return <Button size="sm" data-testid="subsession-offer" onClick={onTake} className="motion-fade absolute bottom-2 left-1/2 h-8 -translate-x-1/2 gap-1 rounded-full px-3 text-[12.5px] shadow-(--shadow-float)">
+  return <Button size="sm" data-testid="subsession-offer" onClick={onTake} className="motion-fade absolute bottom-2 left-1/2 -translate-x-1/2 gap-1 rounded-full text-meta shadow-(--shadow-float)">
     <ArrowUp className="size-3.5" aria-hidden="true" />{label}</Button>;
 }
 
@@ -344,7 +344,7 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
           <div {...panelProps(uid, "talk", wide, t("subsession.split.talk"))} data-testid="subsession-talk" className={cn("min-h-0 min-w-0 flex-1 flex-col", wide || tab === "talk" ? "flex" : "hidden")}>
             <div ref={talkRef} className={SCROLL} data-testid="subsession-scroll" tabIndex={0} aria-label={t("subsession.conversation", { id })}>
               <ol className="m-0 flex list-none flex-col gap-3 p-0">
-                {detail && lines.length === 0 && sending.length === 0 ? <li className="py-6 text-center text-[12.5px] text-muted-foreground">{t("subsession.split.empty")}</li> : null}
+                {detail && lines.length === 0 && sending.length === 0 ? <li className="py-6 text-center text-meta text-muted-foreground">{t("subsession.split.empty")}</li> : null}
                 {lines.map((line) => <li key={line.key} data-story-item={line.key} className="flex min-w-0 flex-col">{line.kind === "entry" ? <Entry id={id} entry={line.entry} /> : <MarkerLine marker={line.marker} onOpen={openMarker} />}</li>)}
                 {tail}
               </ol>

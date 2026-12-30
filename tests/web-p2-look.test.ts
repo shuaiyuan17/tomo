@@ -44,9 +44,10 @@ describe("dark surfaces", () => {
 });
 
 describe("small type", () => {
-  it("labels in the conversation, the Study and the panels are set at 10.5px or more (chart ticks, key caps and the header's count dot keep their size)", () => {
-    const kept = ["app-header.tsx", "cost-charts.tsx"].map((file) => resolve(web, file));
-    const tiny = allTsx(web).filter((file) => !kept.includes(file) && /text-\[(?:9|9\.5|10)px\]/.test(readFileSync(file, "utf8")));
+  it("nothing is set under 11px, chart ticks and key caps included: the smallest size of the scale, and no size beside it", () => {
+    const sizes = [...css.matchAll(/--text-[a-z]+: ([\d.]+)rem;/g)].map(([, rem]) => Number(rem) * 16);
+    expect(Math.min(...sizes)).toBe(11);
+    const tiny = allTsx(web).filter((file) => /text-\[(?:\d|10)(?:\.\d+)?px\]/.test(readFileSync(file, "utf8")));
     expect(tiny).toEqual([]);
   });
 });
@@ -62,7 +63,7 @@ describe("edges: space, then one step of fill; a shadow only on what floats, a l
     expect(rule(".markdown td, .markdown th")).toEqual(expect.arrayContaining(["border-0", "border-b"]));
     expect(rule(".markdown td, .markdown th")).not.toContain("border-r");
     expect(rule(".markdown tbody tr:last-child > td")).toEqual(["border-b-0"]);
-    expect(rule(".markdown :not(pre) > code")).toContain("bg-foreground/[0.07]");
+    expect(rule(".markdown :not(pre) > code")).toContain("bg-fill");
     expect(framed(rule(".markdown :not(pre) > code"))).toEqual([]);
   });
 

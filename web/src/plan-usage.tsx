@@ -126,10 +126,10 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }:
   const limited = usage?.profiles || !live || live.status === "allowed" ? undefined : windowForLimit(live.limit, main);
   const liveNotice = usage?.profiles ? undefined : rateLimitNotice(live, now, !!limited);
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
-  const refresh = <Button variant="ghost" size="icon" aria-label={t("usage.refreshLabel")} title={usage ? t("usage.refreshTitle", { updated: updatedLabel(usage.updatedAt, now) }) : t("usage.refresh")} disabled={loading || !ready} onClick={() => void load(true)}
-    className="-my-1.5 size-7 shrink-0 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
+  const refresh = <Button variant="quiet" size="icon-xs" aria-label={t("usage.refreshLabel")} title={usage ? t("usage.refreshTitle", { updated: updatedLabel(usage.updatedAt, now) }) : t("usage.refresh")} disabled={loading || !ready} onClick={() => void load(true)}
+    className="-my-1.5 max-phone:-my-2 max-phone:size-9 [&_svg:not([class*='size-'])]:size-3.5">
     <RefreshCw className={cn(spinning && "animate-spin")} onAnimationIteration={() => { if (!loading) setSpinning(false); }} strokeWidth={1.75} /></Button>;
-  const status = <p className="m-0 min-w-0 text-[12px] leading-relaxed text-muted-foreground" role="status">{notice && (usage?.stale ? t("usage.stale", { notice }) : notice)}</p>;
+  const status = <p className="m-0 min-w-0 text-meta leading-relaxed text-muted-foreground" role="status">{notice && (usage?.stale ? t("usage.stale", { notice }) : notice)}</p>;
   /** The last row opens the rest above it: when it runs out, per model, the plan, when it was read, read again. */
   const last = main.at(-1);
   const row = (window: Window, name: ReactNode, compact = false) => <UsageRow key={window.id} title={rowTitle(window)} name={name} window={window} now={now} warned={window === limited} compact={compact} />;
@@ -138,10 +138,10 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }:
   const runsOut = week && usage && !usage.stale && !failed ? runsOutIn(week, usage.updatedAt ?? now, now) : undefined;
   return <section className="shrink-0 px-0.5 pt-2" aria-labelledby="usage-heading">
     <h2 className="sr-only" id="usage-heading">{t("usage.heading")}</h2>
-    {liveNotice && <p className={cn("m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn", limited && live?.status !== "rejected" && "sr-only")} role="status">{liveNotice}</p>}
-    {!usage && !failed && <p className="m-0 min-h-[31px] text-[13px] text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
+    {liveNotice && <p className={cn("m-0 mb-3 text-meta leading-relaxed font-medium text-warn", limited && live?.status !== "rejected" && "sr-only")} role="status">{liveNotice}</p>}
+    {!usage && !failed && <p className="m-0 min-h-[31px] text-ui text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
     {usage?.profiles && <div className="max-h-[35dvh] overflow-y-auto short:max-h-none">{usage.profiles.map((p) => <div key={p.name} className="mb-4 space-y-3">
-      <p className="m-0 break-words text-[13px] font-medium">{p.selected ? t("usage.profiles.selected", { name: p.name })
+      <p className="m-0 break-words text-ui font-medium">{p.selected ? t("usage.profiles.selected", { name: p.name })
         : p.state === "exhausted" ? t("usage.profiles.exhausted", { name: p.name })
         : p.state === "available" ? t("usage.profiles.available", { name: p.name }) : t("usage.profiles.unknown", { name: p.name })}</p>
       {p.windows.map((w) => row(w, rowTitle(w)))}
@@ -150,13 +150,13 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }:
       <PopoverAnchor asChild><div className="space-y-3.5">
         {main.map((window) => window !== last ? row(window, rowTitle(window)) : <div key={window.id} className="relative">{row(window, <PopoverTrigger
           className="group/more inline-flex items-center gap-1 rounded-md transition-colors after:absolute after:-inset-x-0.5 after:-inset-y-1 hover:text-foreground max-phone:after:-inset-y-2 pointer-coarse:after:-inset-y-2">
-          {rowTitle(window)}<ChevronUp aria-hidden="true" className="size-3 text-muted-foreground fade-0 transition-[--fade] max-[800px]:hidden max-phone:block group-hover/more:fade-100 group-focus-visible/more:fade-100 group-aria-expanded/more:fade-100 pointer-coarse:fade-100 [@media(hover:none)]:fade-100" /></PopoverTrigger>)}</div>)}
+          {rowTitle(window)}<ChevronUp aria-hidden="true" className="size-3 text-muted-foreground fade-0 transition-[--fade] max-compact:hidden max-phone:block group-hover/more:fade-100 group-focus-visible/more:fade-100 group-aria-expanded/more:fade-100 pointer-coarse:fade-100 [@media(hover:none)]:fade-100" /></PopoverTrigger>)}</div>)}
       </div></PopoverAnchor>
       <PopoverContent side="top" align="start" sideOffset={14} alignOffset={-12} collisionPadding={8} aria-label={t("usage.heading")}
-        className="flex max-h-(--radix-popover-content-available-height) w-[calc(var(--radix-popover-trigger-width)+24px)] max-w-[calc(100vw-1rem)] flex-col gap-3.5 overflow-y-auto rounded-xl p-3 text-[13px]">
-        {runsOut !== undefined && <p className="m-0 text-[12px] leading-snug break-keep text-warn">{t("usage.runsOut", { span: paceLabel(runsOut) })}</p>}
+        className="flex max-h-(--radix-popover-content-available-height) w-[calc(var(--radix-popover-trigger-width)+24px)] max-w-[calc(100vw-1rem)] flex-col gap-3.5 overflow-y-auto rounded-xl p-3 text-ui">
+        {runsOut !== undefined && <p className="m-0 text-meta leading-snug break-keep text-warn">{t("usage.runsOut", { span: paceLabel(runsOut) })}</p>}
         {scoped.map((window) => row(window, rowTitle(window), true))}
-        <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
           <span className="min-w-0 truncate">{[usage?.plan && planName(usage.plan), usage && updatedLabel(usage.updatedAt, now)].filter(Boolean).join(t("format.separator"))}</span>{refresh}</div>
       </PopoverContent>
     </Popover>}

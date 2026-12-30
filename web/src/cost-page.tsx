@@ -154,7 +154,7 @@ const Glance = memo(function Glance({ cost, onSelect }: { cost: WebCost; onSelec
     {/* One under the other beside the calendar, two by two, or in a row (each as wide as it reads) where the four fit. */}
     <dl className={cn(gutter, "m-0 grid grid-cols-1 gap-x-4 gap-y-3 pt-1 @min-[300px]/glance:grid-cols-2 @min-[440px]/glance:flex @min-[440px]/glance:gap-x-8")}>{figures.map((figure) => <div key={figure.label} className="min-w-0">
       <dt className={meta}>{figure.label}</dt>
-      <dd className="m-0 mt-0.5 text-[16px] leading-[22px] font-medium tabular-nums">{figure.value}</dd>
+      <dd className="m-0 mt-0.5 text-title leading-[22px] font-medium tabular-nums">{figure.value}</dd>
       <dd className={cn(meta, "m-0")}>{figure.note}</dd>
     </div>)}</dl>
   </Section>;
@@ -196,9 +196,9 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
   const comparison = value && versusTypical(value.totals.costUsd, typical);
   return <section aria-label={longDay(date)} className="contents">
     <div className={cn(gutter, "min-w-0 [grid-area:hero]")}>
-      <div className="flex flex-wrap items-baseline gap-x-1.5 text-[13px] leading-5 text-muted-foreground">
+      <div className="flex flex-wrap items-baseline gap-x-1.5 text-ui text-muted-foreground">
         <span>{dayEyebrow(date, today)}</span><span aria-hidden="true">·</span>
-        <h2 className="m-0 text-[13px] leading-5 font-medium text-foreground">{longDay(date)}</h2>
+        <h2 className="m-0 text-ui font-medium text-foreground">{longDay(date)}</h2>
       </div>
       {failed ? <Failed resource={resource} className="mt-3" />
         : !value ? <div className="motion-wait min-h-[88px] overflow-hidden pt-1.5 max-phone:min-h-20" role="status" style={{ height: totalHeld || undefined }}>
@@ -206,8 +206,8 @@ function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCo
           <Skeleton className="h-[52px] w-40 max-phone:h-11" /><Skeleton className="mt-3.5 h-3 w-64 max-w-full" />
         </div>
         : <div ref={total} key={date} className="motion-fade pt-1.5">
-          <p className="m-0 font-serif text-[52px] leading-none tracking-[-1.5px] tabular-nums max-phone:text-[44px]" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
-          <p className="m-0 mt-2.5 max-w-[60ch] text-[13px] leading-5 text-muted-foreground">
+          <p className="m-0 font-serif text-figure leading-none tabular-nums max-phone:text-figure" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
+          <p className="m-0 mt-2.5 max-w-[60ch] text-ui text-muted-foreground">
             {said ?? <>{comparison && <span className="font-medium text-foreground">{comparison} · </span>}
               {peak !== undefined ? t("dayPanel.turnsPeak", { count: turns, hour: hourLabel(peak) }) : t("dayPanel.turns", { count: turns })}</>}</p>
         </div>}
@@ -239,11 +239,11 @@ function DayBody({ value, open }: { value: WebCost; open: OpenModels }) {
           const category = categoryOf(turn.category);
           const title = turnTitle(turn);
           return <li key={`${turn.ts}:${turn.session.label}`} className="flex items-baseline gap-3 border-b py-2 last:border-b-0">
-            <span className="w-[58px] shrink-0 text-[12px] tabular-nums text-muted-foreground">{clock(turn.ts, value.timeZone)}</span>
+            <span className="w-[58px] shrink-0 text-meta tabular-nums text-muted-foreground">{clock(turn.ts, value.timeZone)}</span>
             <span className="mt-1.5 size-2 shrink-0 self-start rounded-[2px]" style={{ background: category.color }} title={category.label} />
-            <span className="min-w-0 flex-1"><span className="line-clamp-2 text-[13px] leading-5 [overflow-wrap:anywhere]" title={title}>{title}</span>
+            <span className="min-w-0 flex-1"><span className="line-clamp-2 text-ui [overflow-wrap:anywhere]" title={title}>{title}</span>
               <span className={cn(meta, "block")}>{turnMeta(turn)}</span></span>
-            <span className="shrink-0 text-[13px] leading-5 tabular-nums">{usd(turn.costUsd, true)}</span></li>;
+            <span className="shrink-0 text-ui tabular-nums">{usd(turn.costUsd, true)}</span></li>;
         })}</ol>
         <p className={cn(note, "pt-2")}>{top.length === turns ? t("dayPanel.all", { count: turns }) : t("dayPanel.largest", { count: turns, top: top.length, share: share(top.reduce((s, t) => s + t.costUsd, 0), value.totals.costUsd) })}{t("dayPanel.subagents")}</p>
       </div>}
@@ -258,8 +258,8 @@ const PeriodSections = memo(function PeriodSections({ resource, range, onRange }
   const value = resource.state === "ready" ? resource.value : undefined;
   // The selected range's thumb glides between the two (one shared element).
   const pill = useId();
-  const toggle = <ToggleGroup type="single" value={range} onValueChange={(next) => next && onRange(next as Range)} aria-label={t("period.label")} className="isolate -my-[5px] rounded-[9px] bg-foreground/[0.06] p-0.5 pointer-coarse:my-0">
-    {RANGES.map((value) => <ToggleGroupItem key={value} value={value} className="relative h-6 rounded-[7px]! px-2 text-[12px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground pointer-coarse:h-9 pointer-coarse:px-3">
+  const toggle = <ToggleGroup type="single" value={range} onValueChange={(next) => next && onRange(next as Range)} aria-label={t("period.label")} className="isolate -my-[5px] rounded-[9px] bg-fill p-0.5 pointer-coarse:my-0">
+    {RANGES.map((value) => <ToggleGroupItem key={value} value={value} className="relative h-6 rounded-[7px]! px-2 text-meta font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground pointer-coarse:h-9 pointer-coarse:px-3">
       {range === value && <SelectionPill layoutId={pill} selected={value} radius={7} className={thumb} />}
       <span className={selectionContent}>{t("period.days", { count: Number(value) })}</span></ToggleGroupItem>)}
   </ToggleGroup>;
@@ -271,8 +271,8 @@ const PeriodSections = memo(function PeriodSections({ resource, range, onRange }
     <div className={stack}>
       <Section title={t("period.who")} action={toggle}>
         {resource.state === "error" ? <Failed resource={resource} className="mx-3 mt-2 w-auto" />
-          : !value ? <p className={cn(gutter, "m-0 py-[7px] text-[13px] leading-5 text-muted-foreground")} role="status">{t("common:state.loading")}</p>
-          : !value.totals.turns ? <p className={cn(gutter, "m-0 py-[7px] text-[13px] leading-5 text-muted-foreground")}>{t("period.noTurns", { count: Number(range) })}</p>
+          : !value ? <p className={cn(gutter, "m-0 py-[7px] text-ui text-muted-foreground")} role="status">{t("common:state.loading")}</p>
+          : !value.totals.turns ? <p className={cn(gutter, "m-0 py-[7px] text-ui text-muted-foreground")}>{t("period.noTurns", { count: Number(range) })}</p>
           : <><Ranked label={t("period.whoLabel")} rows={CATEGORIES.map((c) => ({ name: c.label, value: value.totals.byCategory[c.key], note: formatNumber(share(value.totals.byCategory[c.key], total) / 100, { style: "percent" }), swatch: c.color, hint: c.hint }))} />
             <p className={cn(note, "pt-1.5")}>{t("period.note", { count: value.totals.turns, turns: formatNumber(value.totals.turns) })}{overcounted ? t("period.overcounted") : ""}</p></>}
       </Section>

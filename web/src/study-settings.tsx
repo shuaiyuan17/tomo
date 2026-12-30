@@ -144,7 +144,7 @@ function Picker({ setting, value, labelId, hintId, disabled, onChange }: { setti
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="max-h-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto rounded-xl p-1">
       <DropdownMenuRadioGroup value={value === null ? NULL : String(value)} onValueChange={(next) => onChange(next === NULL ? null : next)}>
-        {options.map((option) => <DropdownMenuRadioItem key={String(option)} value={option === null ? NULL : String(option)} className="rounded-lg py-2 text-[13px]">{label(setting, option)}</DropdownMenuRadioItem>)}
+        {options.map((option) => <DropdownMenuRadioItem key={String(option)} value={option === null ? NULL : String(option)} className="rounded-lg py-2 text-ui">{label(setting, option)}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu>;

@@ -100,11 +100,11 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
     if (event.key === "Escape" && !busy) { event.preventDefault(); event.stopPropagation(); onCancel(); }
     else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
   };
-  const field = "h-9 rounded-lg text-[13px] md:text-[13px] max-phone:h-10";
+  const field = "h-9 rounded-lg text-ui md:text-ui max-phone:h-10";
   const label = cn(meta, "block pb-1.5");
   const note = noteOf(problem, error, t);
-  const segmented = "isolate rounded-xl bg-foreground/[0.05] p-0.5";
-  const segment = "relative h-8 flex-1 rounded-[10px]! px-3 text-[13px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground max-phone:h-9";
+  const segmented = "isolate rounded-xl bg-fill p-0.5";
+  const segment = "relative h-8 flex-1 rounded-[10px]! px-3 text-ui font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground max-phone:h-9";
 
   return <form data-testid="cron-editor" aria-label={job ? t("form.editTitle", { name: job.name }) : t("form.addTitle")} onSubmit={(event) => void submit(event)} onKeyDown={onKeyDown} noValidate
     className="grid gap-4">
@@ -137,7 +137,7 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
             <ToggleGroup type="multiple" value={draft.days.map(String)} onValueChange={(values) => set({ days: values.map(Number) })} aria-labelledby={`${id}-days`}
               className="flex flex-wrap gap-1">
               {WEEK.map((day) => <ToggleGroupItem key={day} value={String(day)} aria-label={formatDate(new Date(2026, 0, 4 + day), { weekday: "long" })}
-                className="size-9 min-w-9 rounded-full! bg-foreground/[0.06] px-0 text-[12px] font-normal text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground data-[state=on]:bg-foreground data-[state=on]:text-background max-phone:size-10">
+                className="size-9 min-w-9 rounded-full! bg-fill px-0 text-meta font-normal text-muted-foreground hover:bg-pressed hover:text-foreground data-[state=on]:bg-foreground data-[state=on]:text-background max-phone:size-10">
                 {formatDate(new Date(2026, 0, 4 + day), { weekday: "narrow" })}</ToggleGroupItem>)}
             </ToggleGroup>
           </div>
@@ -162,19 +162,19 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
         </div>}
       </div>
       {/* What the fields come to, in the words the list uses. */}
-      <p data-testid="cron-preview" className="m-0 mt-2.5 min-h-5 text-[13px] text-muted-foreground" aria-live="polite">{preview}</p>
+      <p data-testid="cron-preview" className="m-0 mt-2.5 min-h-5 text-ui text-muted-foreground" aria-live="polite">{preview}</p>
     </fieldset>
     <div>
       <label htmlFor={`${id}-message`} className={label}>{t("form.message")}</label>
       <Textarea id={`${id}-message`} value={message} maxLength={4000} rows={3} placeholder={t("form.messagePlaceholder")}
         aria-invalid={problem === "message" || undefined} onChange={(event) => { setMessage(event.target.value); setProblem(null); setError(null); }}
-        className="max-h-72 min-h-20 rounded-lg text-[13px] md:text-[13px]" />
+        className="max-h-72 min-h-20 rounded-lg text-ui md:text-ui" />
     </div>
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="submit" size="sm" className="h-8 rounded-lg px-4 text-[13px] max-phone:h-10" disabled={busy || !writable}>
+      <Button type="submit" size="sm" className="px-4 max-phone:h-10" disabled={busy || !writable}>
         {job ? (busy ? t("form.saving") : t("form.save")) : busy ? t("form.creating") : t("form.create")}</Button>
-      <Button type="button" variant="ghost" size="sm" className="h-8 rounded-lg px-3 text-[13px] font-normal max-phone:h-10" disabled={busy} onClick={onCancel}>{t("common:action.cancel")}</Button>
-      {note && <p role="alert" className="m-0 flex min-w-0 items-start gap-1.5 text-[13px] text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <Button type="button" variant="ghost" size="sm" className="font-normal max-phone:h-10" disabled={busy} onClick={onCancel}>{t("common:action.cancel")}</Button>
+      {note && <p role="alert" className="m-0 flex min-w-0 items-start gap-1.5 text-ui text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         <span className="[overflow-wrap:anywhere]">{note}</span></p>}
     </div>
   </form>;

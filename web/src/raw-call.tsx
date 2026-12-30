@@ -20,7 +20,7 @@ function RawCall({ row }: { row: ToolRow }) {
   );
   const took = callDuration(row);
   return <div className="space-y-2.5">
-    <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+    <div className="flex items-center gap-2 font-mono text-micro text-muted-foreground">
       <span className="min-w-0 truncate">{row.name}</span><span aria-hidden="true">·</span>
       <span title={row.toolUseId} className="min-w-0 max-w-[14ch] truncate select-all">{row.toolUseId}</span>
       {took && <span className="shrink-0">· {took}</span>}
@@ -28,7 +28,7 @@ function RawCall({ row }: { row: ToolRow }) {
       <span className="ml-auto flex shrink-0 items-center"><CopyButton value={json} fallback={() => setManual(true)} label={t("card.copyJson")} text={t("card.copyJson")} /></span>
     </div>
     {manual && <textarea readOnly value={json} rows={6} aria-label={t("card.copyJson")} ref={manualBox}
-      className="block w-full resize-y rounded-md border bg-background p-2 font-mono text-[11px] text-foreground" />}
+      className="block w-full resize-y rounded-md border bg-background p-2 font-mono text-micro text-foreground" />}
     {row.input && <ToolSection label={t("chat:trace.input")} text={row.input} truncated={row.inputTruncated} />}
     {row.result && <ToolSection label={row.result.isError ? t("chat:trace.error") : t("chat:trace.output")} text={row.result.output} truncated={row.result.truncated} error={row.result.isError} />}
   </div>;
@@ -36,8 +36,8 @@ function RawCall({ row }: { row: ToolRow }) {
 
 export function RawPanel({ rows, framed = false }: { rows: readonly ToolRow[]; /** Inside a request's card. */ framed?: boolean }) {
   const { t } = useTranslation("activity");
-  return <div data-slot="activity-raw" className={cn("space-y-3", framed ? "border-t bg-foreground/[0.02] px-3.5 py-3" : "pt-2.5")}>
+  return <div data-slot="activity-raw" className={cn("space-y-3", framed ? "border-t bg-well px-3.5 py-3" : "pt-2.5")}>
     {rows.map((row) => <RawCall key={row.id} row={row} />)}
-    <p className="m-0 font-mono text-[10.5px] text-muted-foreground">{t("card.rawNote")}</p>
+    <p className="m-0 font-mono text-micro text-muted-foreground">{t("card.rawNote")}</p>
   </div>;
 }

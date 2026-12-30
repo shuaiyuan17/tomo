@@ -61,7 +61,7 @@ function setFor(job: WebCronJob): string | null {
 }
 
 /** A chip beside a job's name: what is not the default (paused, stops after its next run). */
-const chip = "shrink-0 rounded-md bg-foreground/[0.07] px-1.5 text-[11.5px] leading-5 whitespace-nowrap text-muted-foreground";
+const chip = "shrink-0 rounded-md bg-fill px-1.5 text-meta leading-5 whitespace-nowrap text-muted-foreground";
 const LAST_TONE = { ok: undefined, warn: "text-warn", error: "text-destructive" } as const;
 
 /** What the job asks: its first line, and the whole of it on demand (only when the line cut it). */
@@ -85,9 +85,9 @@ function Message({ text, muted }: { text: string; muted: boolean }) {
   }, [text, open]);
   useToggleHeight(ref, open, { clamp: true });
   return <div className="mt-0.5 flex min-w-0 items-start gap-1">
-    <p ref={ref} data-cron-message className={cn("m-0 min-w-0 text-[13px] leading-[19px] whitespace-pre-wrap [overflow-wrap:anywhere]", muted ? "text-muted-foreground" : "text-foreground/85", !open && "line-clamp-1")}>{text}</p>
+    <p ref={ref} data-cron-message className={cn("m-0 min-w-0 text-ui whitespace-pre-wrap [overflow-wrap:anywhere]", muted ? "text-muted-foreground" : "text-foreground/85", !open && "line-clamp-1")}>{text}</p>
     {long && <button type="button" data-press="icon" data-cron-more aria-expanded={open} aria-label={open ? t("messageLess") : t("messageMore")} onClick={() => setOpen((v) => !v)}
-      className="relative -my-px grid size-[21px] shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2">
+      className="relative -my-px grid size-[21px] shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2">
       <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} strokeWidth={1.75} aria-hidden="true" /></button>}
   </div>;
 }
@@ -110,10 +110,10 @@ export function CronJobRow({ job, actions, highlighted, sessions, motion, editor
   return <li id={cronRowId(job.id)} tabIndex={-1} aria-current={highlighted ? "true" : undefined} ref={exiting ? measureExit : undefined} inert={exiting || undefined}
     className={cn("scroll-mt-4 rounded-[10px] outline-none", motion)}>
     {/* The linked job's highlight is a tint of the row that fades: a fill inside the scrolling panel, which would clip anything drawn around it. */}
-    <div className={cn(row, "grid grid-cols-[14px_minmax(0,1fr)_auto_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-foreground/[0.04] @max-[640px]/study:grid-cols-[14px_minmax(0,1fr)_auto]", highlighted && "flash-row")}>
+    <div className={cn(row, "grid grid-cols-[14px_minmax(0,1fr)_auto_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-hover @max-[640px]/study:grid-cols-[14px_minmax(0,1fr)_auto]", highlighted && "flash-row")}>
       <StatusMark status={jobMark(job, last)} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 className={cn("m-0 min-w-0 text-sm leading-5 font-medium [overflow-wrap:anywhere]", !job.enabled && "text-muted-foreground")}>{job.name}</h2>
+        <h2 className={cn("m-0 min-w-0 text-body font-medium [overflow-wrap:anywhere]", !job.enabled && "text-muted-foreground")}>{job.name}</h2>
         {/* Running on schedule is the default: only a paused job (or a recurring one that stops after its next run) says so. */}
         {!job.enabled && <span className={chip}>{t("paused")}</span>}
         {job.deleteAfterRun && job.schedule.kind !== "at" && <span className={chip}>{t("oneShot")}</span>}
@@ -175,7 +175,7 @@ export function CronList({ jobs, actions, focus = null, sessions, editor }: { jo
   const paused = jobs.filter((job) => !job.enabled).length;
   return <>
     {focus && !present && <p className={cn(meta, gutter, "mt-0 mb-2")} role="status">{t("gone")}</p>}
-    <p data-cron-summary className={cn(gutter, "mt-0 mb-2.5 flex flex-wrap items-baseline gap-x-1.5 text-[13px] leading-5 text-muted-foreground tabular-nums")}>
+    <p data-cron-summary className={cn(gutter, "mt-0 mb-2.5 flex flex-wrap items-baseline gap-x-1.5 text-ui text-muted-foreground tabular-nums")}>
       <span className="text-foreground">{t("summary.scheduled", { count: jobs.length - paused })}</span>
       {paused > 0 && <><span aria-hidden="true">·</span><span>{t("summary.paused", { count: paused })}</span></>}
     </p>
@@ -255,9 +255,9 @@ export function CronActions({ job, mutator, onDone, onEdit, editing }: { job: We
           <AlertDialogTitle>{copy[shown].title}</AlertDialogTitle>
           <AlertDialogDescription>{copy[shown].body}</AlertDialogDescription>
         </AlertDialogHeader>
-        <dl className={cn(panel, "m-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 px-4 py-3 text-[13px]")}>
-          <dt className={meta}>{t("schedule")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.scheduleLabel}</dd>
-          <dt className={meta}>{t("session")}</dt><dd className="m-0 font-mono text-xs [overflow-wrap:anywhere]">{job.sessionKey}</dd>
+        <dl className={cn(panel, "m-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 px-4 py-3 text-ui")}>
+          <dt className={meta}>{t("schedule")}</dt><dd className="m-0 font-mono text-meta [overflow-wrap:anywhere]">{job.scheduleLabel}</dd>
+          <dt className={meta}>{t("session")}</dt><dd className="m-0 font-mono text-meta [overflow-wrap:anywhere]">{job.sessionKey}</dd>
           <dt className={meta}>{t("message")}</dt><dd className="m-0 line-clamp-3 [overflow-wrap:anywhere]">{job.message}</dd>
         </dl>
         {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{t((CRON_ERRORS[error] ?? "cron:error.other") as "cron:error.other")}</AlertDescription></Alert>}
@@ -283,13 +283,13 @@ export function Cron({ reload, mutator, focus }: { reload: number; mutator: Muta
   return <>
     {/* In the Study's header, beside Refresh: it opens the new job's form at the top of the list. Off while that is open: only the form's own Cancel drops what is typed. */}
     {resource.state === "ready" && <HeaderActions>
-      <Button ref={addButton} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable || editing === "new"}
+      <Button ref={addButton} variant="soft" size="sm" className="px-2.5 max-phone:h-9 pointer-coarse:h-9" disabled={!writable || editing === "new"}
         aria-expanded={editing === "new"} onClick={() => setEditing("new")}><Plus className="size-3.5" strokeWidth={2} />{t("add")}</Button>
     </HeaderActions>}
     <Status resource={resource}>{resource.state === "ready" && <>
       {!mutator.live && <p className={cn(meta, gutter, "mt-0 mb-3")}>{t("offline")}</p>}
       <Reveal open={editing === "new"} className="pb-4"><section className={cn(panel, "px-3 pt-3 pb-3.5")} aria-label={t("form.addTitle")}>
-        <h2 className="m-0 mb-3.5 text-sm leading-5 font-medium">{t("form.addTitle")}</h2>
+        <h2 className="m-0 mb-3.5 text-body font-medium">{t("form.addTitle")}</h2>
         <CronEditor mutator={mutator} onSaved={done} onCancel={() => setEditing(null)} />
       </section></Reveal>
       <CronList jobs={resource.value.jobs} focus={focus} sessions={mutator.bootstrap?.sessions}

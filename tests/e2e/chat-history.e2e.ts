@@ -358,7 +358,7 @@ const topOf = (row: ReturnType<Page["locator"]>) => row.evaluate((el) => {
 });
 const tall = (i: number) => `Reply ${i}.\n\n${"A paragraph of the reply, long enough to give the conversation some height on any screen.\n\n".repeat(16)}`;
 
-it("opens at the last turn; a sent message (a tall picture too) is just fully shown, no screen of blank under it, and the reply is followed while the reader stays at the end", async () => {
+it("opens at the last message, however much came since the reader's own; a sent message (a tall picture too) is just fully shown, no screen of blank under it, and the reply is followed while the reader stays at the end", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   const t = Date.now() - 600_000;
   for (let i = 0; i < 30; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: i % 2 ? tall(i) : `Question ${i}?`, timestamp: t + i * 1_000 });
@@ -369,16 +369,10 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   });
   await page.reload();
   const history = page.getByLabel("Conversation history");
-  const last = page.locator("article.message.user").filter({ hasText: "Question 28?" });
-  await browserExpect(last).toBeVisible();
-  // Not the absolute end: the last question, with its (taller than the screen) answer below it.
-  await browserExpect.poll(() => topOf(last)).toBeGreaterThan(40);
-  expect(await topOf(last)).toBeLessThan(100);
-  expect(await history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(100);
-  // The previous row peeks in above it.
-  expect(await page.locator("article.message.assistant").filter({ hasText: "Reply 27." }).evaluate((el) =>
-    el.getBoundingClientRect().bottom > el.closest("[aria-label='Conversation history']")!.getBoundingClientRect().top)).toBe(true);
-  // Dragging the scrollbar (a pointer on the viewport itself, then a scroll) lets go of the turn too:
+  await browserExpect(history).toContainText("Reply 29.");
+  // The absolute end, though the last answer is taller than the screen and the last question far above.
+  await browserExpect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+  // Dragging the scrollbar (a pointer on the viewport itself, then a scroll) lets go of the end:
   // a row growing afterwards does not snap the reader back to it.
   await history.evaluate((el) => { el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); el.scrollTop -= 300; });
   const dragged = await settledScroll(history);

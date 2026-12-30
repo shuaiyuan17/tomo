@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryMessage, SessionTools, SubagentItem, ToolActivity, WebRequest } from "../src/web/protocol.js";
 import { asSaid, blockKey, interleave, jumpLabel, jumpVisible, keepSame, mergeTools, messageKey, NO_TOOLS, pendingKey, unseenKeys } from "../web/src/inline-tools.js";
-import { chatRows, openingAnchors, rowId, runningStep } from "../web/src/chat-rows.js";
+import { chatRows, rowId, runningStep } from "../web/src/chat-rows.js";
 
 const msg = (id: string, role: "user" | "assistant", timestamp: number, extra: Partial<HistoryMessage> = {}): HistoryMessage =>
   ({ id, role, content: id, channel: "web", timestamp, ...extra });
@@ -325,31 +325,24 @@ describe("new-message counter", () => {
 
 describe("chatRows: the Message Scroller's rows", () => {
   const request = (requestId: string, extra: Partial<WebRequest> = {}): WebRequest => ({ requestId, sessionId: "s", state: "running", text: requestId, ...extra } as WebRequest);
-  const shapeOf = (rows: ReturnType<typeof chatRows>) => rows.map((row) => `${row.id}${row.anchor ? "*" : ""}${row.kind === "message" && row.before.length ? `[${row.before.map((t) => t.key).join(",")}]` : ""}`);
+  const shapeOf = (rows: ReturnType<typeof chatRows>) => rows.map((row) => `${row.id}${row.kind === "message" && row.before.length ? `[${row.before.map((t) => t.key).join(",")}]` : ""}`);
   it("tool calls ride in the row of the message they precede: loading them grows a row, never inserts one", () => {
     const messages = [msg("u1", "user", 100), msg("a1", "assistant", 500), msg("u2", "user", 600), msg("a2", "assistant", 900)];
     const before = chatRows(interleave(messages, []).entries, [], false);
     const after = chatRows(interleave(messages, [...call("r1", "Read", 200), ...call("b1", "Bash", 300), ...call("g1", "Grep", 700)]).entries, [], false);
     expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
-    expect(shapeOf(after)).toEqual(["u1", "a1[calls:r1]", "u2*", "a2[call:g1]"]);
+    expect(shapeOf(after)).toEqual(["u1", "a1[calls:r1]", "u2", "a2[call:g1]"]);
   });
-  it("only the latest user message anchors (pending or recorded); a web message keeps one id from bubble to record", () => {
+  it("a web message keeps one id from bubble to record", () => {
     const history = [msg("u1", "user", 100), msg("a1", "assistant", 200)];
     const sent = chatRows(interleave(history, []).entries, [request("q2")], true);
-    expect(shapeOf(sent)).toEqual(["u1", "a1", "sent:q2*"]);
+    expect(shapeOf(sent)).toEqual(["u1", "a1", "sent:q2"]);
     const recorded = chatRows(interleave([...history, msg("x9", "user", 300, { requestId: "q2" })], []).entries, [], true);
-    expect(shapeOf(recorded)).toEqual(["u1", "a1", "sent:q2*"]);
+    expect(shapeOf(recorded)).toEqual(["u1", "a1", "sent:q2"]);
     expect(rowId(msg("x9", "user", 300, { requestId: "q2" }))).toBe("sent:q2");
     expect(rowId(msg("a9", "assistant", 300, { requestId: "q2" }))).toBe("a9");
     const queued = chatRows(interleave(history, []).entries, [request("q2"), request("q3", { state: "queued" })], false);
-    expect(shapeOf(queued)).toEqual(["u1", "a1", "sent:q2", "sent:q3*"]);
-  });
-  it("only the rows a conversation opened with may anchor; what this tab sends never does", () => {
-    const opened = openingAnchors(["u1", "a1", "u2"], new Set());
-    expect([...opened]).toEqual(["u1", "a1", "u2"]);
-    expect(opened.has("sent:q9")).toBe(false);
-    // A first message into an empty conversation, claimed by this tab before its row shows.
-    expect([...openingAnchors(["sent:q1"], new Set(["sent:q1"]))]).toEqual([]);
+    expect(shapeOf(queued)).toEqual(["u1", "a1", "sent:q2", "sent:q3"]);
   });
   it("history paged in above only prepends; live content with no row to ride in gets one", () => {
     const newer = chatRows(interleave([msg("u2", "user", 600), msg("a2", "assistant", 700)], []).entries, [], false).map((row) => row.id);

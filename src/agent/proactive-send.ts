@@ -30,7 +30,7 @@ import { noteDirectSend } from "./send-attempts.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { isOwnerHandle, ownerSessionKey } from "../owner.js";
 
-export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
+export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage; /** A direct send's text, where the provider named it. */ messageIds?: string[] } | { ok: false; error: string };
 
 /**
  * The message a reaction went on, as its transcript recorded it: session,
@@ -82,6 +82,16 @@ const GROUP_SEND_REFUSAL = {
  */
 function unknownTarget(reach: ChatReach, error: string): { ok: false; error: string } {
   return reach === "any" ? { ok: false, error } : reachRefusal(reach);
+}
+
+export interface DirectSendOptions {
+  replyTo?: string;
+  effect?: string;
+  reach?: ChatReach;
+  /** Sent literally, without Markdown. */
+  plainText?: true;
+  /** Told the channel and chat just before the text goes out there; a throw stops the send. */
+  onTarget?: (channelName: string, chatId: string) => void;
 }
 
 export interface SessionCatalog {
@@ -217,7 +227,7 @@ export class ProactiveSendService {
    * owner or an allowlisted group (`groupMayMessage`), and `replyTo` only
    * within `reach` (its own chat), with one refusal for either.
    */
-  async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string; reach?: ChatReach }): Promise<SendResult> {
+  async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: DirectSendOptions): Promise<SendResult> {
     // The outlet rules a reply block gets (block-render.ts): the scaffold cut,
     // then silence. What is cut never went out, so nothing below (the send,
     // the record, the note) sees it.
@@ -324,6 +334,7 @@ export class ProactiveSendService {
       routedNote = `Note: this went to the owner's conversation in the app and web UI (${why}), not to their ${replyTarget.channelName} chat${told}. Pictures and files still went to that chat.`;
     }
 
+    let messageIds: string[] | undefined;
     /** Per-piece outcome in model order, set only when something failed. */
     let segments: DeliverySegment[] | undefined;
     // Private attachments follow the asking turn's audience (the outlet half of
@@ -464,8 +475,10 @@ export class ProactiveSendService {
     } else {
       // No attachments: verbatim text (direct-mode contract), behind the
       // advisory only when the guard fired.
-      await channel.send({ chatId: replyTarget.chatId, text: guard(text), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}) })
+      options?.onTarget?.(channel.name, replyTarget.chatId);
+      const sent = await channel.send({ chatId: replyTarget.chatId, text: guard(text), ...(replyToId ? { replyTo: replyToId } : {}), ...(effect ? { effect } : {}), ...(options?.plainText ? { plainText: true } : {}) })
         .catch(logDirectSendFailure);
+      messageIds = sent?.messageIds;
     }
 
     // What the transcript records and the pending note describes: the model's
@@ -519,7 +532,7 @@ export class ProactiveSendService {
     log.info({ sessionKey, channel: replyTarget.channelName, chars: text.length, effect, fabricatedMarkers: fabricated.length || undefined }, "Message sent (direct)");
     noteDirectSend(callerSessionKey, sessionKey);
     const note = [cutNote, fabricatedNote, effectNote, attachmentNote, routedNote].filter((n): n is string => n !== undefined).join(" ");
-    return { ok: true, ...(note ? { note } : {}) };
+    return { ok: true, ...(note ? { note } : {}), ...(messageIds ? { messageIds } : {}) };
   }
 
   /**

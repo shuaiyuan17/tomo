@@ -35,6 +35,7 @@ import { TaskMirror } from "./task-mirror.js";
 import { TaskCompaction } from "./task-compaction.js";
 import { TaskRuntimes } from "./task-runtime.js";
 import { errorMessage } from "../../error-text.js";
+import type { Choices } from "../../owner-questions/options.js";
 
 const STOP_TIMEOUT_MS = 30_000;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -478,7 +479,7 @@ export class SubsessionService {
   async reply(key: string, text: string): Promise<SpeakResult> { return this.speech.reply(key, text); }
 
   /** task_ask: a question for the owning session, which answers it or asks the owner (TaskSpeech.ask). */
-  async ask(key: string, question: string): Promise<SpeakResult> { return this.speech.ask(key, question); }
+  async ask(key: string, question: string, choices?: Choices): Promise<SpeakResult> { return this.speech.ask(key, question, choices); }
 
   /** Does the wake on `parentKey` read only ends its tasks' origin was told of (OriginReport.quietFor)? */
   wakeIsQuiet(parentKey: string): boolean {
@@ -1436,6 +1437,12 @@ export class SubsessionService {
     return outcome;
   }
 
+  /** The options kept with a question the task no longer waits on after `event` (agent/owner-questions.ts). */
+  private settleOptions(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, event: SubsessionEvent): void {
+    if (ask.at === record.askViaMain?.at) return;
+    this.deps.questions?.taskWentOn(record.id, ask.at, event === "owner_message" ? "typed" : event === "note" ? "tomo_answered" : record.askViaMain ? "replaced" : "ended");
+  }
+
   /** transition(), with its follow-up handed back as `after`, for a caller to run once its own transaction commits. */
   private transitionThen(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): { outcome: TransitionOutcome; after: () => void } {
     // A question handed to the main session, which this transition may end.
@@ -1450,6 +1457,7 @@ export class SubsessionService {
       if (outcome.ok && outcome.changed) this.safely(() => this.origins.ended(outcome.record), "tell a task's origin it ended");
       // Out of its usage pause: the timer that would have let it go on goes too.
       if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.gate.clearQuotaResume(id);
+      if (outcome.ok && ask) this.settleOptions(outcome.record, ask, event);
       // Ended by anything but the note that answers it, or replaced by a new
       // question: it no longer stands.
       if (outcome.ok && ask && event === "note" && !outcome.record.askViaMain) {

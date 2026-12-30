@@ -247,6 +247,7 @@ export class TableUpkeep {
       }
     }
     this.host.safely(() => this.host.speech.reissueQuestions(), "hand earlier questions to the owning session");
+    this.host.deps().questions?.withdrawEnded();
     // An unread message or report note's wake lived in memory: owed again. A
     // question's note left by a failed withdrawal is taken back now.
     const standing = new Set(this.store.list().map((t) => t.askViaMain?.note).filter((n): n is string => !!n));

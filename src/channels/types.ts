@@ -1,3 +1,4 @@
+import type { PickedAnswer } from "../sessions/types.js";
 import { describeError, shortErrorMessage } from "../error-text.js";
 
 export interface ImageAttachment {
@@ -63,6 +64,8 @@ export interface IncomingMessage {
    * without `match` still reaches the last real one).
    */
   isReaction?: boolean;
+  /** Set by the front door, never by a channel: the message picked an option of a question, and `text` is the harness's line about it. */
+  picked?: PickedAnswer;
 }
 
 export interface OutgoingMessage {

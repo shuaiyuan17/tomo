@@ -68,6 +68,7 @@ export interface SubsessionWiringDeps {
   notifyOwner: (text: OwnerText) => Promise<boolean>;
   queuePendingNote: (key: string, note: string) => boolean;
   runRelayTurn: (body: string, parentKey: string, turnKind: OwnerText, taskId?: string) => Promise<void>;
+  questions: NonNullable<SubsessionServiceDeps["questions"]>;
   hasBackgroundWork: (key: string) => boolean;
   isStopping: () => boolean;
   /** Files a report attachment (SubsessionServiceDeps.fileAttachment). */
@@ -310,7 +311,7 @@ export class SubsessionWiring {
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       projectOf: (parentKey) => projectOf(parentKey),
       turnOrigin: (key) => this.deps.turnOrigin(key),
-      ownerSaid: (key) => ownerSaidLately(this.deps.sessions.get(key).messages).map((m) => m.text),
+      ownerSaid: (key) => ownerSaidLately(this.deps.sessions.get(key).messages),
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {
@@ -329,6 +330,7 @@ export class SubsessionWiring {
       queuePendingNote: (key, note) => this.deps.queuePendingNote(key, isDmSessionKey(key) ? markOwnerAudience(note) : note),
       queuePendingNoteWith: (key, note, also) => this.deps.pendingNotesQueue.queueNoteWith(key, isDmSessionKey(key) ? markOwnerAudience(note) : note, also),
       withdrawPendingNote: (key, match) => this.deps.pendingNotesQueue.withdrawNote(key, match),
+      questions: this.deps.questions,
       hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
       persistPendingNotes: (key) => this.deps.pendingNotesQueue.persistNow(key),
       wakeScope: (parentKey, prompt, taskId) => {

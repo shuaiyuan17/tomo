@@ -3,7 +3,7 @@
  * one (cloud and acp from the owner's conversation only), secrets in a brief
  * leaving this machine, open-task limits, and an id no registry session holds.
  */
-import { unsaidQuote } from "../../sessions/owner-said.js";
+import { unsaidQuote, withPicksMarked, type OwnerWords } from "../../sessions/owner-said.js";
 import { log } from "../../logger.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey } from "../../sessions/keys.js";
 import { isProviderModelId } from "../../runtime/model-ref.js";
@@ -70,7 +70,7 @@ export class SpawnAdmission {
     }
     // A project's coordinator writes `quote` itself, perhaps from notes or pasted text: it counts as the owner's words only when they wrote it there.
     if (input.quote?.length && isSpaceSessionKey(parentKey)) {
-      const missing = this.unsaidQuote(parentKey, input.quote);
+      const missing = unsaidQuote(this.ownerSaid(parentKey), input.quote);
       if (missing !== undefined) return { ok: false, error: `A quote is the owner's own words, verbatim, from one of their last few messages in this project's conversation, and "${missing.length > 80 ? `${missing.slice(0, 80)}…` : missing}" is in none of them. Put what was asked into the brief instead, and keep \`quote\` for their exact words.` };
     }
     if ((input.agent !== undefined || input.cwd !== undefined || input.readOnly !== undefined) && input.backend !== "acp") return { ok: false, error: "agent, cwd and read_only are only for an agent CLI task (backend \"acp\")." };
@@ -123,7 +123,7 @@ export class SpawnAdmission {
       ok: true,
       create: {
         parentKey, title: input.title, brief: input.brief,
-        ...(input.quote ? { quote: input.quote } : {}),
+        ...(input.quote ? { quote: isGroupSessionKey(parentKey) ? input.quote : withPicksMarked(this.ownerSaid(parentKey), input.quote) } : {}),
         ...this.originOf(parentKey),
         ...(input.model ? { model: input.model.trim() } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
@@ -169,14 +169,12 @@ export class SpawnAdmission {
     return undefined;
   }
 
-  /** The first of `quotes` the owner did not write lately in `parentKey`'s conversation (sessions/owner-said.ts); every one when their messages cannot be read. */
-  private unsaidQuote(parentKey: string, quotes: readonly string[]): string | undefined {
-    let said: string[];
-    try { said = this.deps.ownerSaid?.(parentKey) ?? []; } catch (err) {
-      log.warn({ err, parentKey }, "Could not read what the owner wrote in a project; its task takes no quote");
-      said = [];
+  /** What the owner said lately in `parentKey`'s conversation; nothing when it cannot be read. */
+  private ownerSaid(parentKey: string): OwnerWords[] {
+    try { return this.deps.ownerSaid?.(parentKey) ?? []; } catch (err) {
+      log.warn({ err, parentKey }, "Could not read what the owner said where a task is started");
+      return [];
     }
-    return unsaidQuote(said, quotes);
   }
 
   /** A local task's model at spawn: a `provider/model` id only when OpenCode may run it for `parentKey`. */

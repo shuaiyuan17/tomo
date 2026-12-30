@@ -1,0 +1,130 @@
+import { sharedTomoDb, type TomoDb } from "../db/index.js";
+import type { Choices, QuestionOption } from "./options.js";
+
+/** Settled questions kept; past it the oldest go. */
+const SETTLED_KEEP = 1_000;
+
+/**
+ * Where a question stands. `picked`: an option was chosen; `typed`: the owner
+ * wrote something else; `withdrawn`: it needs no answer any more.
+ */
+type QuestionState = "open" | "picked" | "typed" | "withdrawn";
+/** Why a question was withdrawn: its asker asked another, Tomo answered the task itself, the task went on or ended, or it never went out. */
+export type WithdrawReason = "replaced" | "tomo_answered" | "ended" | "unsent";
+
+export interface OwnerQuestion {
+  id: number;
+  /** The conversation that puts it to the owner, by session key. */
+  conversation: string;
+  /** The task it is asked for, and the time of the task_ask it belongs to. Absent: the conversation's own. */
+  task?: { id: string; askedAt: number };
+  question: string;
+  choices: Choices;
+  /** Where the owner was shown it, and when that send began. Absent: not shown yet. */
+  shown?: { channel: string; chatId: string; at: number };
+  /** The provider's ids of that message. Absent until the send is known to have gone out. */
+  messageIds?: string[];
+  state: QuestionState;
+}
+
+interface Row {
+  id: number;
+  conversation: string;
+  task: string | null;
+  task_asked_at: number | null;
+  question: string;
+  options: string;
+  recommended: number | null;
+  shown_channel: string | null;
+  shown_chat: string | null;
+  shown_at: number | null;
+  message_ids: string | null;
+  state: string;
+}
+
+const COLUMNS = "id, conversation, task, task_asked_at, question, options, recommended, shown_channel, shown_chat, shown_at, message_ids, state";
+
+function read(row: Row): OwnerQuestion {
+  return {
+    id: row.id,
+    conversation: row.conversation,
+    ...(row.task !== null && row.task_asked_at !== null ? { task: { id: row.task, askedAt: row.task_asked_at } } : {}),
+    question: row.question,
+    choices: { options: JSON.parse(row.options) as QuestionOption[], ...(row.recommended !== null ? { recommended: row.recommended } : {}) },
+    ...(row.shown_channel !== null && row.shown_chat !== null && row.shown_at !== null ? { shown: { channel: row.shown_channel, chatId: row.shown_chat, at: row.shown_at } } : {}),
+    ...(row.message_ids !== null ? { messageIds: JSON.parse(row.message_ids) as string[] } : {}),
+    state: row.state as QuestionState,
+  };
+}
+
+/**
+ * Questions put to the owner with options (`owner_questions` in tomo.db). An
+ * asker (a task, or a conversation for itself) has at most one open: opening
+ * one withdraws the one before. Only an open question is settled, once: every
+ * settling write says whether it was the one that did it. Writes join the
+ * caller's transaction. Every method throws when the database cannot be used.
+ */
+export class OwnerQuestionStore {
+  constructor(private readonly dbPath: string, private readonly now: () => number = Date.now) {}
+
+  private get db(): TomoDb { return sharedTomoDb(this.dbPath); }
+
+  open(input: Pick<OwnerQuestion, "conversation" | "task" | "question" | "choices">): OwnerQuestion {
+    return this.db.transaction(() => {
+      const { conversation, task, question, choices } = input;
+      this.db.run(
+        `UPDATE owner_questions SET state = 'withdrawn', withdrawn = 'replaced', settled_at = ? WHERE state = 'open' AND ${task ? "task = ?" : "task IS NULL AND conversation = ?"}`,
+        this.now(), task ? task.id : conversation,
+      );
+      this.db.run(
+        "INSERT INTO owner_questions (conversation, task, task_asked_at, asked_at, question, options, recommended, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')",
+        conversation, task?.id ?? null, task?.askedAt ?? null, this.now(), question, JSON.stringify(choices.options), choices.recommended ?? null,
+      );
+      const id = this.db.get<{ id: number }>("SELECT last_insert_rowid() AS id")!.id;
+      this.db.run("DELETE FROM owner_questions WHERE state != 'open' AND id <= (SELECT id FROM owner_questions WHERE state != 'open' ORDER BY id DESC LIMIT 1 OFFSET ?)", SETTLED_KEEP);
+      return this.get(id)!;
+    });
+  }
+
+  get(id: number): OwnerQuestion | undefined {
+    const row = this.db.get<Row>(`SELECT ${COLUMNS} FROM owner_questions WHERE id = ?`, id);
+    return row && read(row);
+  }
+
+  /** The newest question of this task_ask, open or settled. */
+  ofTask(id: string, askedAt: number): OwnerQuestion | undefined {
+    const row = this.db.get<Row>(`SELECT ${COLUMNS} FROM owner_questions WHERE task = ? AND task_asked_at = ? ORDER BY id DESC LIMIT 1`, id, askedAt);
+    return row && read(row);
+  }
+
+  openForTasks(): OwnerQuestion[] {
+    return this.db.all<Row>(`SELECT ${COLUMNS} FROM owner_questions WHERE state = 'open' AND task IS NOT NULL ORDER BY id`).map(read);
+  }
+
+  /** The questions this conversation last showed the owner, newest first, settled ones included. */
+  lastShown(conversation: string, limit: number): OwnerQuestion[] {
+    return this.db.all<Row>(`SELECT ${COLUMNS} FROM owner_questions WHERE conversation = ? AND shown_at IS NOT NULL ORDER BY shown_at DESC, id DESC LIMIT ?`, conversation, limit).map(read);
+  }
+
+  /** About to be sent there. */
+  showing(id: number, channel: string, chatId: string): void {
+    this.db.run("UPDATE owner_questions SET shown_channel = ?, shown_chat = ?, shown_at = ? WHERE id = ?", channel, chatId, this.now(), id);
+  }
+
+  /** The send went out, as these provider messages (none known: an empty list). */
+  sent(id: number, messageIds: readonly string[]): void {
+    this.db.run("UPDATE owner_questions SET message_ids = ? WHERE id = ?", JSON.stringify(messageIds), id);
+  }
+
+  pick(id: number, index: number, channel: string): boolean {
+    return this.db.run("UPDATE owner_questions SET state = 'picked', picked = ?, answered_on = ?, settled_at = ? WHERE id = ? AND state = 'open'", JSON.stringify([index]), channel, this.now(), id) > 0;
+  }
+
+  typed(id: number, channel?: string): boolean {
+    return this.db.run("UPDATE owner_questions SET state = 'typed', answered_on = ?, settled_at = ? WHERE id = ? AND state = 'open'", channel ?? null, this.now(), id) > 0;
+  }
+
+  withdraw(id: number, reason: WithdrawReason): boolean {
+    return this.db.run("UPDATE owner_questions SET state = 'withdrawn', withdrawn = ?, settled_at = ? WHERE id = ? AND state = 'open'", reason, this.now(), id) > 0;
+  }
+}

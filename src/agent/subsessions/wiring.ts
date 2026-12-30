@@ -130,6 +130,11 @@ export class SubsessionWiring {
     for (const listener of this.listeners) listener();
   }
 
+  /** A limit on tasks was changed while running: what a higher one lets start, starts now. */
+  limitsChanged(): void {
+    this.service?.schedule();
+  }
+
   /** A browser just read the sub-sessions. */
   viewed(): void {
     this.pullRequests?.viewed();

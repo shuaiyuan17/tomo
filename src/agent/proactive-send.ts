@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import { existsSync } from "node:fs";
 import type { Channel, IncomingMessage, MessageReaction, RecentChatMessage } from "../channels/types.js";
 import { IMESSAGE_SEND_EFFECTS } from "../channels/types.js";
@@ -9,6 +10,7 @@ import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
 import { Doorbell } from "./doorbell.js";
+import type { DeliveryRouting } from "./delivery-routing.js";
 import {
   dmIdentityFromSessionKey,
   dmSessionKeyForIdentity,
@@ -112,8 +114,8 @@ export interface ProactiveSendDeps {
   /** Router.sessionReplyTarget: dm keys as above; raw keys (groups included) persisted, else parsed. */
   sessionReplyTarget(sessionKey: string): ReplyTarget | undefined;
   appendAssistantTranscript(sessionKey: string, content: string, channelName: string, correlation?: { mediaRef?: string }): void;
-  /** File a delivered attachment for the web view under `ref` (Channel.mirrorMedia, via the agent). */
-  mirrorMedia?(sessionKey: string, ref: string, path: string): void;
+  /** File a delivered attachment for the web view under `ref` (Channel.mirrorMedia, via the agent); true when it was filed. */
+  mirrorMedia?(sessionKey: string, ref: string, path: string): boolean | void;
   setChatTitle(sessionKey: string, title: string): void;
   /** Take back the doorbell's waiting ping for this chat (Doorbell.cancel). */
   cancelPing?(channel: Channel, chatId: string, outlet: Channel): void;
@@ -127,6 +129,13 @@ export interface ProactiveSendDeps {
    * conversation. `named`: the caller named the channel explicitly.
    */
   routeOwnerSend?(sessionKey: string, callerSessionKey: string | undefined, target: { channel: Channel; chatId: string }, named: boolean): { channel: Channel; chatId: string };
+  /**
+   * A space's feed, for `postToFeed`: where a turn on it says something
+   * unasked (none when the space is gone), and the record of what that was
+   * handed. The record is the delivery, the phone is told after it, and it
+   * throws when nothing was written.
+   */
+  feed?: Pick<DeliveryRouting, "resolveDeliveryTargetForSession" | "appendAssistantRecord">;
   listActiveEntries(): SessionEntry[];
   queuePendingNote(sessionKey: string, note: string): void;
   /** The audience a turn the caller starts elsewhere carries (`TurnAudienceRegistry.originAudience`); undefined for a mixed caller. */
@@ -149,12 +158,56 @@ export interface ProactiveSendDeps {
  * renames, reactions, edit and unsend of own messages, for the tomo-internal
  * tools of those names.
  */
+/** Why a file a `post` named is not shown on the project's page. */
+const NOT_ATTACHED = "a file that is missing or too large, or one from private memory, Tomo's own data or a credential, is never attached";
+
 export class ProactiveSendService {
   private latestInboundMessages = new Map<string, { channelName: string; chatId: string; messageId: string }>();
   /** Where each inbound message was recorded, by channel, chat and provider id (ReactedMessage). */
   private inboundRecords = new Map<string, ReactedMessage>();
 
   constructor(private readonly deps: ProactiveSendDeps) {}
+
+  /**
+   * A project's `post`: `rawText` into that project's own feed, the only
+   * place its coordinator writes. The record is the delivery (agent/space-feed.ts),
+   * so a record that cannot be written is a failed post. Under the outlet
+   * rules of a direct send; a MEDIA file is the page's copy of it.
+   */
+  async postToFeed(spaceKey: string, rawText: string): Promise<SendResult> {
+    const finalised = prepareToolText(rawText);
+    if (finalised.kind === "scaffold-only") return { ok: false, error: `Nothing was posted: the text was all ${HARNESS_FRAMING}. Write the message itself.` };
+    if (finalised.kind === "silent") return { ok: true, note: "Note: the message was NO_REPLY, so nothing was posted." };
+    const feed = this.deps.feed;
+    const target = feed?.resolveDeliveryTargetForSession(spaceKey, "post");
+    if (!feed || !target) return { ok: false, error: "Nothing was posted: this project's conversation is not there to write to." };
+    const fabricated = finalised.fabricatedMarkers;
+    recordFabricatedMarkers(spaceKey, fabricated);
+    const { cleanText, mediaPaths } = extractAttachments(finalised.text);
+    const mediaRef = randomUUID();
+    const filed: string[] = [];
+    const refused: string[] = [];
+    for (const path of mediaPaths) {
+      let ok = false;
+      try { ok = this.deps.mirrorMedia?.(spaceKey, mediaRef, path) === true; } catch (err) { log.warn({ err, spaceKey }, "Post: an attachment could not be filed for the page"); }
+      (ok ? filed : refused).push(basename(path));
+    }
+    if (!cleanText && filed.length === 0) return { ok: false, error: `Nothing was posted: the message had no text and its file could not be attached (${NOT_ATTACHED}).` };
+    // What the phone is told of: the words, or for files alone their names.
+    await target.channel.send({ chatId: target.chatId, text: !cleanText ? filed.join(", ") : fabricated.length > 0 ? markFabricatedText(cleanText) : cleanText });
+    try {
+      feed.appendAssistantRecord(spaceKey, `[proactive] ${finalised.text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : []));
+    } catch (err) {
+      log.warn({ err, spaceKey }, "Post: the message could not be recorded");
+      return { ok: false, error: `Nothing was posted: the message could not be recorded (${shortErrorMessage(err)}).` };
+    }
+    log.info({ spaceKey, chars: finalised.text.length, files: mediaPaths.length || undefined }, "Posted to a project's feed");
+    const notes = [
+      ...(finalised.scaffoldCut ? [`Note: the message was posted shorter than written: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.`] : []),
+      ...(refused.length > 0 ? [`Note: ${refused.join(", ")} could not be attached, so the owner cannot open it (${NOT_ATTACHED}). The rest was posted.`] : []),
+    ];
+    return { ok: true, ...(notes.length > 0 ? { note: notes.join(" ") } : {}) };
+  }
 
   /**
    * Direct mode: post a verbatim message to a target session via Channel.send().

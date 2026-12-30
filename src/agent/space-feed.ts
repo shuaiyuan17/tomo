@@ -22,9 +22,11 @@ export interface SpaceFeedDeps {
   pushBell: Pick<PushBell, "waitingTask">;
 }
 
-interface Held { texts: string[]; waiting: WaitingTask | undefined }
+interface Held { texts: string[]; waiting: WaitingTask | undefined; quiet: boolean }
 
 export class SpaceFeed {
+  /** Spaces whose turn in flight is recorded without a push (`quietly`). */
+  private readonly quiet = new Set<string>();
   /** Text a turn handed over and has not recorded yet, per space. */
   private readonly held = new Map<string, Held>();
 
@@ -35,22 +37,41 @@ export class SpaceFeed {
     return { channel: new SpaceFeedOutlet(this, spaceKey), chatId: spaceKey };
   }
 
-  /** Say `text` in the space with no turn behind it. Throws, with nothing pushed, when it could not be recorded. */
+  /**
+   * What is said in `spaceKey` while `run` runs is recorded on its page and
+   * rings no phone: the news is told elsewhere (a task's end, by the owner's
+   * main conversation).
+   */
+  async quietly<T>(spaceKey: string, run: () => Promise<T>): Promise<T> {
+    this.quiet.add(spaceKey);
+    try { return await run(); } finally { this.quiet.delete(spaceKey); }
+  }
+
+  /**
+   * Say `text` in the space with no turn behind it (a harness notice). Throws,
+   * with nothing pushed, when it could not be recorded. It rings during a
+   * quiet turn too: that something went wrong is news nobody else tells.
+   */
   post(spaceKey: string, text: string): void {
-    this.deps.sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() });
+    this.note(spaceKey, text);
     this.push(spaceKey, text, this.deps.pushBell.waitingTask(spaceKey));
+  }
+
+  /** Put `text` on the space's page and ring no phone: a record of what reached it, for the owner who opens the page. Throws when it could not be recorded. */
+  note(spaceKey: string, text: string): void {
+    this.deps.sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() });
   }
 
   said(spaceKey: string, text: string): void {
     const held = this.held.get(spaceKey);
     if (held) held.texts.push(text);
-    else this.held.set(spaceKey, { texts: [text], waiting: this.deps.pushBell.waitingTask(spaceKey) });
+    else this.held.set(spaceKey, { texts: [text], waiting: this.deps.pushBell.waitingTask(spaceKey), quiet: this.quiet.has(spaceKey) });
   }
 
   /** What a turn handed over is in the space's conversation now: push it. */
   recorded(spaceKey: string): void {
     const held = this.take(spaceKey);
-    if (held) this.push(spaceKey, held.texts.join("\n\n"), held.waiting);
+    if (held && !held.quiet) this.push(spaceKey, held.texts.join("\n\n"), held.waiting);
   }
 
   /** The record could not be written: nothing is in the conversation to be told of. */

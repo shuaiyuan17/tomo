@@ -65,7 +65,7 @@ export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = 
     <TraceCollapsibleTrigger>
       <TraceLine status={status}>
         <TraceIcon><Icon /></TraceIcon>
-        <TraceTitle className={line || row.prose || PROSE_TITLES.has(row.name) ? undefined : "font-mono text-[11.5px]"} title={line || row.prose ? undefined : title.full}>
+        <TraceTitle className={line || row.prose || PROSE_TITLES.has(row.name) ? undefined : "font-mono text-meta"} title={line || row.prose ? undefined : title.full}>
           {line?.title ?? (row.prose || !row.summary ? row.summary || row.name : "verb" in title
             ? <>{`${title.verb} `}<span data-path-dir className="opacity-65">{title.dir}</span>{title.base}</> : title.text)}</TraceTitle>
         {/* A detail is free text (an error's reason can be a sentence): it gives way first, cut short, so the line never runs
@@ -79,7 +79,7 @@ export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = 
       {input && <ToolSection label={t("trace.input")} text={input.text} copy={input.copy} truncated={row.inputTruncated} />}
       {result && (result.output || !(result.images || pictures)) && <ToolSection label={label} text={result.output} truncated={result.truncated} error={result.isError} />}
       {unseen || pictures ? <div className="space-y-1">
-        {!result?.output && <p className="m-0 font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>}
+        {!result?.output && <p className="m-0 font-mono text-micro tracking-caps text-muted-foreground uppercase">{label}</p>}
         {unseen > 0 && <ImageOutput count={unseen} />}
         {pictures && inRun && <ToolPictures pictures={pictures} gallery={gallery} />}</div> : null}
     </TraceCollapsibleContent>
@@ -91,7 +91,7 @@ export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = 
 /** An image in a tool's output that is not kept (an old one, or a subagent's): named only. */
 function ImageOutput({ count }: { count: number }) {
   const { t } = useTranslation("chat");
-  return <span className="inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[11.5px] text-muted-foreground">
+  return <span className="inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-meta text-muted-foreground">
     <ImageIcon className="size-3.5" aria-hidden="true" />{t("trace.images", { count })}</span>;
 }
 
@@ -117,7 +117,7 @@ export const Thinking = memo(function Thinking({ text, truncated = false, classN
       <TraceLine><TraceIcon><BrainIcon /></TraceIcon><TraceTitle>{t("trace.thinking")}</TraceTitle></TraceLine>
     </TraceCollapsibleTrigger>
     <TraceCollapsibleContent className="py-1">
-      <div className="markdown text-[12.5px]! leading-relaxed! text-muted-foreground [&_:is(h1,h2,h3)]:font-sans [&_:is(h1,h2,h3)]:text-[13px]!">
+      <div className="markdown text-meta! leading-relaxed! text-muted-foreground [&_:is(h1,h2,h3)]:font-sans [&_:is(h1,h2,h3)]:text-ui!">
         <Text>{text + (truncated ? "\n\n…" : "")}</Text></div>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
@@ -191,7 +191,7 @@ export const TodoList = memo(function TodoList({ row, running, open, onOpenChang
         {active.map((todo, i) => <Todo key={`a${i}`} todo={todo} state="active" running={running} />)}
         {left.map((todo, i) => <Todo key={`l${i}`} todo={todo} state="left" running={running} />)}
         {done.map((todo, i) => <Todo key={`d${i}`} todo={todo} state="done" running={running} />)}
-        {row.more > 0 && <p className="m-0 px-1.5 py-0.5 text-[11.5px] text-muted-foreground/70">{t("trace.more", { count: row.more })}</p>}
+        {row.more > 0 && <p className="m-0 px-1.5 py-0.5 text-meta text-muted-foreground/70">{t("trace.more", { count: row.more })}</p>}
       </Trace>
     </TraceCollapsibleContent>
   </TraceCollapsible>;
@@ -229,7 +229,7 @@ export const Sources = memo(function Sources({ sources, open, onOpenChange }: { 
         {shown.map((source) => {
           const host = sourceHost(source.url);
           return <a key={source.url} href={source.url} {...LINK_PROPS} title={source.url} data-press="row"
-            className="flex w-fit max-w-full min-w-0 rounded-lg px-1.5 py-0.5 no-underline! outline-none hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/30">
+            className="flex w-fit max-w-full min-w-0 rounded-lg px-1.5 py-0.5 no-underline! outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/30">
             <TraceLine>
               <TraceTitle className="text-foreground/85">{source.title ?? shortUrl(source.url)}<span className="sr-only">{t("trace.newTab")}</span></TraceTitle>
               {source.title && <TraceDescription className={YIELDS}>{host}</TraceDescription>}
@@ -293,7 +293,7 @@ export const TurnBlock = memo(function TurnBlock({ block, running, choices, onCh
 /** The server met transcript lines it could not read (a changed SDK format, a corrupt line): say so rather than show less in silence. */
 export function UnreadableNote({ children, className }: { children?: string; className?: string }) {
   const { t } = useTranslation("chat");
-  return <p role="note" className={cn("m-0 text-[11.5px] text-muted-foreground", className)}>{children ?? t("trace.unreadable")}</p>;
+  return <p role="note" className={cn("m-0 text-meta text-muted-foreground", className)}>{children ?? t("trace.unreadable")}</p>;
 }
 
 /** The main chat's note, styled like its "Older tool calls not shown". */

@@ -54,7 +54,7 @@ it("shows the step the list has at once, then the plan read for it: how many are
   plan = ["Run the suite", "Read the failures", "Fix the first", "Fix the second", "Open the pull request", "Report"].map((text, i) => ({ text, status: i === 0 ? "in_progress" as const : "pending" as const }));
   const { one } = await card({ step: "Run the suite", progress: { done: 2, total: 8 } });
   const steps = () => [...one("[data-card-plan]")!.querySelectorAll("li")].map((li) => `${li.dataset.look}: ${li.lastElementChild!.textContent}`);
-  expect(asked).toEqual([expect.stringMatching(/\/api\/v1\/subsessions\/s7\?groups=1$/)]);
+  expect(asked).toEqual([expect.stringMatching(/\/api\/v1\/subsessions\/s7\?groups=1&projects=1$/)]);
   expect(one("[data-card-plan]")!.textContent).toContain("2 steps done");
   expect(steps()).toEqual(["running: Run the suite"]);
   await act(async () => { answer(); });

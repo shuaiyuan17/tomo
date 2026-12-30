@@ -1,5 +1,5 @@
 import { useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { pointerVelocity } from "./motion.js";
+import { MOTION_MS, pointerVelocity } from "./motion.js";
 
 /**
  * Drag down to close, as the system's photo viewer and sheets do: the
@@ -31,7 +31,7 @@ export function dragFade(dy: number): number {
 export function placeDrag(panel: HTMLElement | null, backdrop: HTMLElement | null, dy: number, instant = true): void {
   const settle = !instant && dy === 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   // Back at rest at once: its own (CSS) transitions again, for the closing fade.
-  const transition = settle ? "translate 220ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity 220ms ease-out" : dy === 0 ? "" : "none";
+  const transition = settle ? `translate ${MOTION_MS.move}ms cubic-bezier(0.2, 0.9, 0.3, 1), opacity ${MOTION_MS.move}ms ease-out` : dy === 0 ? "" : "none";
   for (const el of [panel, backdrop]) if (el) el.style.transition = transition;
   if (panel) panel.style.translate = dy ? `0 ${dy}px` : "";
   if (backdrop) backdrop.style.opacity = dy ? String(dragFade(dy)) : "";

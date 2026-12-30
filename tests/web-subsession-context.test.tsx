@@ -96,7 +96,7 @@ describe("what an opened task asks", () => {
     await open(needsYou, shown);
     const ask = q("subsession-ask")!;
     expect(ask.querySelector("p")!.textContent).toBe("Review PR #3 and merge it");
-    expect(ask.querySelector("p")!.className).toContain("text-[13px]");
+    expect(ask.querySelector("p")!.className).toContain("text-ui");
     expect(q("subsession-state")!.textContent).toMatch(/^Needs you/);
     // The report follows it, under its number.
     expect(ask.nextElementSibling).toBe(q("subsession-report"));

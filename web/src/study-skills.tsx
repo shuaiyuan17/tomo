@@ -61,8 +61,8 @@ function SkillRow({ skill, kind, onOpen }: { skill: WebSkill; kind: Group["kind"
       className={cn(row, rowHover, "flex min-w-0 flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset")}>
       <span aria-hidden="true" className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", FACE[kind])}><Icon className="size-[18px]" strokeWidth={1.75} /></span>
       <span className="min-w-0 flex-1">
-        <span data-skill-name="" className="block truncate font-mono text-[13px] leading-5 font-medium">{skillTitle(skill)}</span>
-        <span data-skill-text="" className="mt-0.5 line-clamp-2 text-[13px] leading-[19px] text-muted-foreground [overflow-wrap:anywhere]">{skill.description || t("noDescription")}</span>
+        <span data-skill-name="" className="block truncate font-mono text-ui font-medium">{skillTitle(skill)}</span>
+        <span data-skill-text="" className="mt-0.5 line-clamp-2 text-ui text-muted-foreground [overflow-wrap:anywhere]">{skill.description || t("noDescription")}</span>
       </span>
     </button>
   </li>;
@@ -87,7 +87,7 @@ export function Skills({ reload }: { reload: number }) {
   const groupName = (kind: Group["kind"], plugin?: string | null) => kind === "own" ? t("group.own") : kind === "builtIn" ? t("group.builtIn") : <>{t("group.plugin")} <span className="font-mono">{plugin}</span></>;
   return <Status resource={resource}>
     {value && <>
-      <p className={cn(gutter, "mt-0 mb-[22px] text-[13px] leading-5 text-muted-foreground")} data-skills-source={value.source}>{t(sourceKey(value))}</p>
+      <p className={cn(gutter, "mt-0 mb-[22px] text-ui text-muted-foreground")} data-skills-source={value.source}>{t(sourceKey(value))}</p>
       {!count && value.source !== "unavailable" && <Empty icon={<Sparkles strokeWidth={1.75} />}><span className="block">{t("empty")}</span><span className="mt-1 block">{howToAdd}</span></Empty>}
       {groups.map((group) => <section key={group.key} className="mb-[22px]" data-skills-group={group.key}>
         <SectionHeading count={group.skills.length}>{groupName(group.kind, group.plugin)}</SectionHeading>
@@ -97,10 +97,10 @@ export function Skills({ reload }: { reload: number }) {
       {value.truncated && <p className={cn(meta, gutter, "mt-0")}>{t("truncated", { shown: count })}</p>}
       {count > 0 && <p className={cn(meta, gutter, "mt-2 mb-0")}>{howToAdd}</p>}
       <Dialog open={open !== null} onOpenChange={(next) => { if (!next) setOpen(null); }} closeLabel={t("common:action.close")}
-        title={shown && <span className="font-mono text-[15px]">{skillTitle(shown.skill)}</span>}>
+        title={shown && <span className="font-mono text-prose">{skillTitle(shown.skill)}</span>}>
         {shown && <div data-skill-dialog={shown.skill.name}>
-          <p className="m-0 mb-3 inline-flex items-center gap-1 rounded-md bg-foreground/[0.07] px-2 text-[12px] leading-[22px] text-muted-foreground">{groupName(shown.kind, shown.skill.plugin)}</p>
-          <p className="m-0 text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{shown.skill.description || t("noDescription")}</p>
+          <p className="m-0 mb-3 inline-flex items-center gap-1 rounded-md bg-fill px-2 text-meta leading-[22px] text-muted-foreground">{groupName(shown.kind, shown.skill.plugin)}</p>
+          <p className="m-0 text-body leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{shown.skill.description || t("noDescription")}</p>
         </div>}
       </Dialog>
     </>}

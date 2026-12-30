@@ -119,34 +119,34 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
   return <main id="home" tabIndex={-1} inert={inert} {...intro} data-side={side || undefined}
     // `order`, not a move in the document, so neither the room nor the conversation is rebuilt.
     className={cn(side ? "order-1 flex min-h-0 w-[clamp(280px,28vw,420px)] shrink-0 flex-col border-l px-3 pt-3 pb-3"
-      : "flex min-h-0 min-w-0 flex-1 flex-col px-8 pt-6 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:px-0 max-phone:pt-0 max-phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]", intro.className)}>
+      : "flex min-h-0 min-w-0 flex-1 flex-col px-8 pt-6 pb-4 max-overlay:px-6 max-compact:px-5 max-phone:px-0 max-phone:pt-0 max-phone:pb-[max(0.75rem,env(safe-area-inset-bottom))]", intro.className)}>
     <h1 className="sr-only">{i18n.t("home:heading", { agent })}</h1>
     <div className={cn("relative min-h-0 flex-1 overflow-hidden border", side ? "rounded-xl" : "rounded-2xl max-phone:rounded-none max-phone:border-x-0 max-phone:border-t-0",
       failed ? "bg-muted/40" : !dark && "home-backdrop-light border-transparent")}
       style={failed || !dark ? undefined : { backgroundColor: backdrop }} data-testid="home-room" data-backdrop={failed ? undefined : dark ? "scene" : "light"}>
-      {failureText ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="note">
+      {failureText ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{i18n.t("home:failure.note", { failure: failureText, agent })}</p>
-          {failure !== "webgl" && <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => { if (failure === "chunk") reloadNow(); else { setFailure(null); setRoom(null); setAttempt((n) => n + 1); } }}>{i18n.t("home:retry")}</Button>}</div>
-        : loaded.state === "error" ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="note">
+          {failure !== "webgl" && <Button variant="outline" size="sm" className="text-meta" onClick={() => { if (failure === "chunk") reloadNow(); else { setFailure(null); setRoom(null); setAttempt((n) => n + 1); } }}>{i18n.t("home:retry")}</Button>}</div>
+        : loaded.state === "error" ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{loaded.code === "not_found" ? i18n.t("home:notFound", { agent }) : i18n.t("home:unreadable", { agent })}</p>
-          <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => setLocal((n) => n + 1)}>{i18n.t("home:retry")}</Button></div>
+          <Button variant="outline" size="sm" className="text-meta" onClick={() => setLocal((n) => n + 1)}>{i18n.t("home:retry")}</Button></div>
         : home && room && status ? <room.RoomView key={attempt} backdrop={dark ? "scene" : "clear"} scene={home.scene} revision={home.revision} models={home.models} status={status} now={now}
           label={i18n.t("home:roomLabel", { agent, name: home.scene.name ?? i18n.t("home:smallRoom"), caption })} handle={handle} onFailure={setFailure} onReady={() => setDrawn(true)} />
-        : <div className="motion-wait flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-[13px] text-muted-foreground" role="status">
+        : <div className="motion-wait flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground" role="status">
             <Mark className="size-10 animate-pulse stroke-[1.5] opacity-40" />
             <WaitNote label={i18n.t("home:opening")} /></div>}
     </div>
     <div className="w-full px-1 pt-3 max-phone:px-4">
-      <p className="m-0 flex items-baseline gap-2 text-[13px] leading-relaxed text-muted-foreground" role="status" aria-live="polite">
+      <p className="m-0 flex items-baseline gap-2 text-ui leading-relaxed text-muted-foreground" role="status" aria-live="polite">
         <i aria-hidden="true" className={cn("relative top-[-1px] size-1.5 shrink-0 rounded-full border border-muted-foreground", working && "border-primary bg-primary", status?.trouble && "border-warn bg-warn")} />
         <span className="min-w-0 flex-1" data-testid="home-caption">{caption}</span>
-        {home?.scene.name && <span className="shrink-0 text-[11px] tracking-[0.02em] max-phone:hidden">{home.scene.name}</span>}</p>
-      {home?.problems?.length ? <Collapsible className="group/problems mt-1 text-[12px] text-muted-foreground">
+        {home?.scene.name && <span className="shrink-0 text-micro max-phone:hidden">{home.scene.name}</span>}</p>
+      {home?.problems?.length ? <Collapsible className="group/problems mt-1 text-meta text-muted-foreground">
           <CollapsibleTrigger data-press="control" className="inline-flex cursor-pointer items-center gap-1 rounded transition-[color,scale] select-none hover:text-foreground">
-            <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform duration-[var(--motion-enter)] group-data-[state=open]/problems:rotate-90" />{i18n.t("home:problem", { agent })}</CollapsibleTrigger>
+            <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform duration-(--motion-enter) group-data-[state=open]/problems:rotate-90" />{i18n.t("home:problem", { agent })}</CollapsibleTrigger>
           <CollapsibleContent><ul className="mt-1 mb-0 pl-5">{home.problems.slice(0, 20).map((problem, i) => <li key={i} className="[overflow-wrap:anywhere]">{problem}</li>)}</ul></CollapsibleContent></Collapsible>
         : null}
-      {home?.starter && <p className="m-0 mt-1 text-[12px] text-muted-foreground">{i18n.t("home:starter", { agent })}</p>}
+      {home?.starter && <p className="m-0 mt-1 text-meta text-muted-foreground">{i18n.t("home:starter", { agent })}</p>}
     </div>
   </main>;
 }

@@ -13,7 +13,7 @@ export interface Notice { key: number; text: string; undo?: () => void }
 /** Kept until dismissed (or, with `retry`, until that works): an Undo that failed, a file quarantined. One per `id`. */
 export interface StuckNotice { key: number; id: string; text: string; retry?: () => void; undo?: () => void }
 
-const pill = "pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full bg-foreground py-1 pr-1 pl-4 text-[13px] text-background shadow-lg";
+const pill = "pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-full bg-foreground py-1 pr-1 pl-4 text-ui text-background shadow-lg";
 const pillButton = "min-h-11 min-w-11 shrink-0 rounded-full px-3 font-semibold text-background transition-[background-color,scale] outline-none hover:bg-background/15 focus-visible:ring-2 focus-visible:ring-background/60";
 
 export function Toast({ toast, onDone, stuck, onDismissStuck }: { toast: Notice | null; onDone: () => void; stuck: readonly StuckNotice[]; onDismissStuck: (id: string) => void }) {

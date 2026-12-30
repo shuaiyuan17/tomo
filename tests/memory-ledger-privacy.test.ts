@@ -79,6 +79,7 @@ describe("the memory ledger's privacy boundary", () => {
       "src/memory/checks.ts",
       "src/memory/close.ts",
       "src/memory/missed-pass.ts",
+      "src/memory/outside.ts",
       "src/memory/recheck.ts",
       "src/memory/status.ts",
       "src/memory/store.ts",

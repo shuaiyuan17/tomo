@@ -56,20 +56,20 @@ function Model({ row, total, top, open, onOpen }: { row: ModelRow; total: number
     {/* The spaces between the spans are for the button's spoken name. */}
     <CollapsibleTrigger data-press="row" title={row.model ?? undefined} className={cn(rowHover, "group/model block w-full rounded-[10px] px-3 py-[7px] text-left")}>
       <span className="flex items-baseline justify-between gap-3">
-        <span className="flex min-w-0 items-baseline"><span className={cn("truncate text-[13px] leading-5 group-data-[state=open]/model:break-words group-data-[state=open]/model:whitespace-normal", row.model === null && "text-muted-foreground")}>{row.name}</span>{" "}
-          <span className="ml-2 shrink-0 text-[12px] tabular-nums text-muted-foreground">{shareText(row.costUsd, total)}</span>{" "}
-          <ChevronRight aria-hidden="true" className="ml-1 size-3 shrink-0 self-center text-muted-foreground transition-transform duration-[var(--motion-enter)] group-data-[state=open]/model:rotate-90" /></span>{" "}
-        <span className="shrink-0 text-[13px] leading-5 tabular-nums">{usd(row.costUsd)}</span></span>
+        <span className="flex min-w-0 items-baseline"><span className={cn("truncate text-ui group-data-[state=open]/model:break-words group-data-[state=open]/model:whitespace-normal", row.model === null && "text-muted-foreground")}>{row.name}</span>{" "}
+          <span className="ml-2 shrink-0 text-meta tabular-nums text-muted-foreground">{shareText(row.costUsd, total)}</span>{" "}
+          <ChevronRight aria-hidden="true" className="ml-1 size-3 shrink-0 self-center text-muted-foreground transition-transform duration-(--motion-enter) group-data-[state=open]/model:rotate-90" /></span>{" "}
+        <span className="shrink-0 text-ui tabular-nums">{usd(row.costUsd)}</span></span>
       <Bar value={row.costUsd} top={top} color={row.model === null ? "var(--muted-foreground)" : "var(--seq-4)"} />
     </CollapsibleTrigger>
     <CollapsibleContent className="@container px-3 pt-1.5 pb-3">
-      {parts.length > 0 && <ul aria-label={t("period.whoLabel")} className="m-0 mb-3 list-none space-y-1 p-0">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-2 text-[12px] leading-[17px]">
+      {parts.length > 0 && <ul aria-label={t("period.whoLabel")} className="m-0 mb-3 list-none space-y-1 p-0">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-2 text-meta">
         <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ background: c.color }} /><span className="min-w-0 flex-1">{c.label}</span>{" "}
         <span className="tabular-nums text-muted-foreground">{shareText(row.byCategory[c.key], row.costUsd)}</span>{" "}
         <span className="min-w-14 text-right tabular-nums">{usd(row.byCategory[c.key])}</span></li>)}</ul>}
       {/* Narrow: the cache figures sit under input and output. */}
       <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-1.5 @sm:flex @sm:gap-x-6">{figures.map(({ name, value }, i) => <div key={name} className={cn(i === 3 && "col-start-2")}>
-        <dt className="text-[12px] leading-[17px] text-muted-foreground">{name}</dt><dd className="m-0 text-[12px] leading-[17px] tabular-nums">{value}</dd></div>)}</dl>
+        <dt className="text-meta text-muted-foreground">{name}</dt><dd className="m-0 text-meta tabular-nums">{value}</dd></div>)}</dl>
     </CollapsibleContent>
   </Collapsible>;
 }

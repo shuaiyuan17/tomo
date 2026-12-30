@@ -90,8 +90,9 @@ export function stopTurn(bootstrap: WebBootstrap, refresh: () => Promise<WebBoot
   return mutate<WebStopResult>("/stop", "POST", sessionId ? { sessionId } : {}, bootstrap, refresh);
 }
 
-export function createSpace(title: string, icon: string | null, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceCreated> {
-  return mutate<WebSpaceCreated>("/spaces", "POST", icon ? { title, icon } : { title }, bootstrap, refresh);
+/** `coordinator`: make it a project. Only here: a space cannot become one later, nor stop being one. */
+export function createSpace(title: string, icon: string | null, coordinator: boolean, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSpaceCreated> {
+  return mutate<WebSpaceCreated>("/spaces", "POST", { title, ...(icon ? { icon } : {}), ...(coordinator ? { coordinator: true } : {}) }, bootstrap, refresh);
 }
 
 /** Rename a space, or change its icon (null: the default). */
@@ -118,8 +119,8 @@ export function taskAction(sessionId: string, taskId: string, action: TaskAction
   return mutate<WebTaskActionResult>(`/sessions/${sessionId}/tasks/${encodeURIComponent(taskId)}/${action}`, "POST", {}, bootstrap, refresh);
 }
 
-/** Asks for the groups' sub-sessions too: this page shows which group each is in (`WebSubsession.group`). */
-export const SUBSESSION_GROUPS = "groups=1";
+/** Asks for the groups' and the projects' sub-sessions too: this page shows where each belongs (`WebSubsession.group`, `.parent`). */
+export const SUBSESSION_GROUPS = "groups=1&projects=1";
 
 /** The owner writes to one of their sub-sessions (the same as `/s <id> <text>`). */
 export function messageSubsession(id: string, input: SubsessionMessageInput, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSubsessionMessageResult> {

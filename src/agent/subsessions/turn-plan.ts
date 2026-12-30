@@ -95,6 +95,8 @@ interface PlanningContext {
   unsavedSeen?: number;
   lostAnswer?: readonly string[];
   lastTurnFailed: boolean;
+  /** The title of the project that owns the task, for its start message. */
+  project?: string;
 }
 
 /** What every planned turn says whatever its backend: what it is, what it carries, whether it follows a compaction. */
@@ -164,7 +166,7 @@ function localTurn(
   const inputs = record.pendingInput;
   const parts = [...lead];
   // A first turn cut short needs both the original brief and the resume warning.
-  if (basics.start) parts.push(formatStartEvent(record, now));
+  if (basics.start) parts.push(formatStartEvent(record, now, context.project));
   if (basics.resume) parts.push(formatResumeEvent(record, now));
   const seenThrough = Math.max(record.seenThrough, context.unsavedSeen ?? 0);
   const seen = inputs.filter((i) => i.seq <= seenThrough).length;

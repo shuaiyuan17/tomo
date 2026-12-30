@@ -4,6 +4,6 @@
   "home": ["home", "home-real", "home-models", "message-menu", "composer-accept"],
   "panel": ["subsessions-panel", "chat-long", "shelf-sandbox", "study-cron"],
   "media": ["chat-history", "chat-media", "stale-chunks", "takeover"],
-  "motion": ["spaces", "motion", "shelf-motion", "composer-enter"],
+  "motion": ["spaces", "project-tasks", "motion", "shelf-motion", "composer-enter"],
   "views": ["view-fade", "study-cost", "selection-glide", "tasks-panel", "sidebar-usage", "chat-left-behind"]
 }

@@ -78,6 +78,8 @@ export interface WebSession {
   title: string;
   /** `icon`: a space's line icon by name, or one emoji (`isSpaceIcon`), if the owner chose one. A client shows its default for one it does not know. */
   kind: "dm" | "group" | "space"; icon?: string;
+  /** A space made as a project: its conversation is a coordinator with tools. Absent: not one. Fixed when the space is made. */
+  project?: true;
   writable: boolean;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
   linkPreviews?: boolean;
@@ -180,8 +182,16 @@ export interface WebSubsession {
    * which lists only those.
    */
   group?: WebSubsessionGroup;
+  /**
+   * The session that owns the task when it is neither the owner's conversation nor a group: one of the
+   * owner's projects, whose coordinator its words and report go to. Only when the request asked for
+   * them (`?projects=1`). A client reads a `kind` it does not know as "somewhere else", not as an error.
+   */
+  parent?: WebSubsessionParent;
 }
 export interface WebSubsessionGroup { sessionId: string; title?: string }
+/** `sessionId`: the project's conversation, as the sessions list names it. */
+export interface WebSubsessionParent { kind: "project"; sessionId: string; title?: string }
 /** Fields after `number` are what `gh` / `glab` last said, all absent while unknown (only a link). */
 export interface WebPullRequest {
   /** https, checked: safe to open. */
@@ -1207,12 +1217,12 @@ export const rpcSchema = z.discriminatedUnion("method", [
   /** The permission card's answer, for the permission broker. */
   z.object({ method: z.literal("permission-decide"), epoch: z.uuid(), id: z.uuid(), decision: permissionDecisionSchema.shape.decision }).strict(),
   /** The owner's sub-sessions, for the Tasks rail; with `query`, those matching it instead (older ones included). */
-  z.object({ method: z.literal("subsessions"), query: z.string().max(SEARCH_QUERY_MAX).optional(), groups: z.literal(true).optional() }).strict(),
+  z.object({ method: z.literal("subsessions"), query: z.string().max(SEARCH_QUERY_MAX).optional(), groups: z.literal(true).optional(), projects: z.literal(true).optional() }).strict(),
   /** One of the owner's sub-sessions, with its conversation. */
-  z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID), groups: z.literal(true).optional() }).strict(),
+  z.object({ method: z.literal("subsession"), id: z.string().regex(SUBSESSION_ID), groups: z.literal(true).optional(), projects: z.literal(true).optional() }).strict(),
   /** The owner writes to one of their sub-sessions (task: keys only; groups stay read-only). */
-  z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema, groups: z.literal(true).optional() }).strict(),
-  z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional() }).strict(),
+  z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema, groups: z.literal(true).optional(), projects: z.literal(true).optional() }).strict(),
+  z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional(), projects: z.literal(true).optional() }).strict(),
   ...SPACE_RPCS,
   /** A phone's notifications on (or renewed), and off (src/push/). */
   z.object({ method: z.literal("push-register"), epoch: z.uuid(), device: pushDeviceSchema }).strict(),

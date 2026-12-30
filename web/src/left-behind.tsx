@@ -35,7 +35,7 @@ const MANY = { task: "activity:row.many.task", note: "activity:row.many.note", c
 const STATE = { running: "activity:card.lineState.running", unknown: "activity:card.lineState.unknown", error: "activity:card.lineState.error" } as const;
 
 const fileName = (path: string) => path.split("/").at(-1) || path;
-const Mono = ({ children }: { children: string }) => <span className="font-mono text-[12px]">{children}</span>;
+const Mono = ({ children }: { children: string }) => <span className="font-mono text-meta">{children}</span>;
 
 /** What was done, for a screen reader: on screen the icon and the words' own marks say it. None where the name says it. */
 function done(activity: ToolActivity, once: boolean, t: T): string | undefined {
@@ -225,9 +225,9 @@ function Part({ row, family, running }: { row: ToolRow; family: LeftFamily; runn
   const memory = isMemory(activity) ? activity : undefined;
   const first = caveat(row, state, t), words = stays(row, false) && sentence(row, state, t);
   return <li data-left-part={activity?.kind} className="flex flex-col gap-1">
-    <p className="m-0 text-[13px] leading-5 text-foreground [overflow-wrap:anywhere]">
+    <p className="m-0 text-ui text-foreground [overflow-wrap:anywhere]">
       <Said what={saidOf(row, family, state, t)} t={t} />{memory ? <MemoryPath activity={memory} state={state} /> : thing(row, env, t)}
-      {(first || words) && <span className="ml-2.5 text-[12.5px] text-muted-foreground">{first}{first && words ? t("common:format.separator") : null}{words}</span>}</p>
+      {(first || words) && <span className="ml-2.5 text-meta text-muted-foreground">{first}{first && words ? t("common:format.separator") : null}{words}</span>}</p>
     {id && listed ? <OpenTask id={id} /> : <LeftDetail row={row} state={state} path={false} />}
   </li>;
 }
@@ -244,8 +244,8 @@ interface RowProps { item: LeftItem; running: boolean; entering: boolean; open: 
 function RawButton({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
   const { t } = useTranslation("activity");
   return <button type="button" data-press="icon" aria-label={t("card.raw")} title={open ? t("card.rawHide") : t("card.raw")} aria-expanded={open} onClick={() => onOpen(!open)}
-    className={cn("mt-1 mr-1.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[--fade,scale] hover:bg-foreground/[0.06] hover:text-foreground",
-      "focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:-mt-px pointer-coarse:mr-0.5 pointer-coarse:size-9", open && "bg-foreground/[0.06]")}>
+    className={cn("mt-1 mr-1.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[--fade,scale] hover:bg-hover hover:text-foreground",
+      "focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:-mt-px pointer-coarse:mr-0.5 pointer-coarse:size-9", open && "bg-fill")}>
     <BracesIcon className="size-3.5" aria-hidden="true" /></button>;
 }
 
@@ -260,11 +260,11 @@ function RowLine({ heading: { icon: Icon, failed, working, name, words, hidden, 
       <span id={nameId} data-slot="left-name" className={cn(open ? "max-w-full [overflow-wrap:anywhere]" : "max-w-[60cqw] flex-none truncate @max-[520px]:max-w-full",
         failed ? "text-destructive" : "text-foreground", working && "shimmer")}>{name}</span>
       {hidden}
-      {words && <span data-slot="left-words" className={cn("min-w-0 text-[12.5px] @max-[520px]:leading-[18px]", wordsClass)}>{words}</span>}
+      {words && <span data-slot="left-words" className={cn("min-w-0 text-meta @max-[520px]:leading-[18px]", wordsClass)}>{words}</span>}
     </span>
     {goes && <><span className="sr-only">{t("card.openTask")}</span><ArrowUpRightIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" /></>}
   </>;
-  const box = "flex w-full min-w-0 items-start gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] leading-5 @max-[520px]:py-[7px]";
+  const box = "flex w-full min-w-0 items-start gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-ui @max-[520px]:py-[7px]";
   if (!goes && !opens) return <div data-slot="left-row" className={box}>{line}</div>;
   return <button type="button" data-press="row" data-slot="left-row" aria-expanded={goes ? undefined : open} onClick={goes ?? (() => onOpen(!open))}
     className={cn(box, "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/60")}>{line}</button>;

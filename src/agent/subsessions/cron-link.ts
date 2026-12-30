@@ -4,9 +4,9 @@ import { log } from "../../logger.js";
 /**
  * A task's cron jobs, read fresh from the store file each time (other
  * CronStore instances write, and `list()` does not reload). Unreadable is not
- * zero: `count` answers undefined and `removeAll` throws.
+ * zero: `count` answers undefined, `removeAll` and `keys` throw.
  */
-export function createTaskCronLink(path: string): { count(key: string): number | undefined; removeAll(key: string): void } {
+export function createTaskCronLink(path: string): { count(key: string): number | undefined; removeAll(key: string): void; keys(): string[] } {
   const jobsFor = (store: CronStore, key: string) => store.list().filter((job) => job.sessionKey === key);
   return {
     count: (key) => {
@@ -17,6 +17,7 @@ export function createTaskCronLink(path: string): { count(key: string): number |
         return undefined;
       }
     },
+    keys: () => [...new Set(new CronStore(path).list().map((job) => job.sessionKey))],
     removeAll: (key) => {
       const store = new CronStore(path);
       for (const job of jobsFor(store, key)) store.remove(job.id);

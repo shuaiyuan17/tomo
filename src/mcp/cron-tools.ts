@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CronStore, CronStoreReadError } from "../cron/store.js";
 import { parseCreatableSchedule, parseStaleAfter, staleWindowMs, unschedulableReason } from "../cron/schedule.js";
 import { canManageJob, isStorableSessionKey } from "../cron/scope.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import { MIXED_AUDIENCE_KEY } from "../agent/audience.js";
 import type { CronJob, CronRunStatus } from "../cron/types.js";
 import { errorMessage } from "../error-text.js";
@@ -107,7 +108,10 @@ function scheduleCreateTool({ storePath, callerKey, canTarget }: CronCaller): Ru
       }
       // Shape before scope: a malformed target is a usage error and gets a
       // corrective message. Stored, it would be a job that can never deliver.
-      if (!isStorableSessionKey(target)) {
+      // A project schedules into itself and nobody schedules into a project: a
+      // job's message there would read as said to it, and only the owner's own
+      // messages are.
+      if (!isStorableSessionKey(target) && !(target === callerKey() && isProjectSessionKey(target))) {
         return textResult(`schedule_create failed: "${target}" is not a session key. Use the session key from the system prompt — "dm:<identity>", or "<channel>:<chatId>" such as "telegram:-1001234567".`, true);
       }
       if (!canTarget(target)) {

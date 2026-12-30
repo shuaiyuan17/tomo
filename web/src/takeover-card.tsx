@@ -61,23 +61,23 @@ export function TakeoverCard({ takeover, bootstrap, refresh }: { takeover: WebTa
     className="motion-enter mb-2 rounded-2xl border bg-card px-4 py-3 shadow-sm">
     <div className="flex items-center gap-2">
       <MousePointerClick className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-      <h2 id={titleId} className="m-0 min-w-0 truncate text-[13px] font-medium">{t("takeover.title", { agent })}</h2>
-      <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums" aria-label={active ? undefined : t("card.timeLeft")}>
+      <h2 id={titleId} className="m-0 min-w-0 truncate text-ui font-medium">{t("takeover.title", { agent })}</h2>
+      <span className="ml-auto shrink-0 text-micro text-muted-foreground tabular-nums" aria-label={active ? undefined : t("card.timeLeft")}>
         {active ? t("takeover.active") : timeLeft(takeover.expiresAt, now)}</span>
     </div>
-    <p className="m-0 mt-2 font-mono text-[12.5px] leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="takeover-site">{takeover.site}</p>
-    <p className="m-0 mt-0.5 text-[11.5px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="takeover-space">{t("takeover.space", { space: takeover.space })}</p>
-    <p className="mt-1 mb-0 text-[12.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+    <p className="m-0 mt-2 font-mono text-meta leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="takeover-site">{takeover.site}</p>
+    <p className="m-0 mt-0.5 text-meta text-muted-foreground [overflow-wrap:anywhere]" data-testid="takeover-space">{t("takeover.space", { space: takeover.space })}</p>
+    <p className="mt-1 mb-0 text-meta leading-snug text-muted-foreground [overflow-wrap:anywhere]">
       <span className="text-foreground/80">{takeover.reason}</span> <span className="whitespace-nowrap">{t("takeover.unverified", { agent })}</span></p>
-    <p className="m-0 mt-1 truncate text-[11.5px] text-muted-foreground" data-testid="takeover-requester">{requester}</p>
+    <p className="m-0 mt-1 truncate text-meta text-muted-foreground" data-testid="takeover-requester">{requester}</p>
     <div className="mt-3 flex gap-2">
-      <Button type="button" size="sm" className="h-8 rounded-lg" disabled={busy} onClick={() => void take()}>{active ? t("takeover.resume") : t("takeover.takeOver")}</Button>
-      {error === "takeover_browser_busy" && <Button type="button" size="sm" variant="outline" className="h-8 rounded-lg" disabled={busy}
+      <Button type="button" size="sm" disabled={busy} onClick={() => void take()}>{active ? t("takeover.resume") : t("takeover.takeOver")}</Button>
+      {error === "takeover_browser_busy" && <Button type="button" size="sm" variant="outline" disabled={busy}
         data-testid="takeover-force" onClick={() => void take(true)}>{t("takeover.force")}</Button>}
-      <Button type="button" size="sm" variant="ghost" className="ml-auto h-8 rounded-lg text-muted-foreground hover:text-foreground" disabled={busy} onClick={() => void decline()}>{t("takeover.decline")}</Button>
+      <Button type="button" size="sm" variant="quiet" className="ml-auto" disabled={busy} onClick={() => void decline()}>{t("takeover.decline")}</Button>
     </div>
-    <p className="m-0 mt-2 text-[11.5px] leading-snug text-muted-foreground">{t("takeover.hint", { agent })}</p>
-    {error !== null && <p role="status" className="m-0 mt-2 text-[12px] text-destructive">{takeoverError(error, agent)}</p>}
+    <p className="m-0 mt-2 text-meta leading-snug text-muted-foreground">{t("takeover.hint", { agent })}</p>
+    {error !== null && <p role="status" className="m-0 mt-2 text-meta text-destructive">{takeoverError(error, agent)}</p>}
   </section>;
 }
 
@@ -85,9 +85,9 @@ export function TakeoverCard({ takeover, bootstrap, refresh }: { takeover: WebTa
 export function TakeoverNotice() {
   const agent = useAgentName();
   const { t } = useTranslation("chat");
-  return <div role="status" data-testid="takeover-notice" className="motion-enter mb-2 flex items-center gap-2 rounded-2xl border bg-card px-4 py-2 text-[12.5px] text-muted-foreground">
+  return <div role="status" data-testid="takeover-notice" className="motion-enter mb-2 flex items-center gap-2 rounded-2xl border bg-card px-4 py-2 text-meta text-muted-foreground">
     <MousePointerClick className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
     <span className="min-w-0 flex-1">{t("takeover.changed", { agent })}</span>
-    <Button type="button" size="icon" variant="ghost" className="size-7 shrink-0 rounded-lg" aria-label={t("takeover.dismiss")} onClick={() => noteTakeover(null)}><X className="size-3.5" /></Button>
+    <Button type="button" size="icon-xs" variant="ghost" aria-label={t("takeover.dismiss")} onClick={() => noteTakeover(null)}><X className="size-3.5" /></Button>
   </div>;
 }

@@ -125,7 +125,10 @@ describe("tomoTools.deny", () => {
     const agent = await boot({ [GROUP]: { subsessions: true } }, { credentialBroker: { enabled: true } });
     const known: readonly string[] = TOMO_TOOL_NAMES;
     for (const key of [GROUP, DM]) {
-      for (const name of toolNames(agent, key).filter((n) => n !== "home_check")) expect(known, `${key} ${name}`).toContain(name);
+      // Not a group's to be denied: the owner's own session alone is given these.
+      const ownersOnly = ["home_check", "project_create", "project_list", "project_read"];
+      for (const name of toolNames(agent, key).filter((n) => !ownersOnly.includes(n))) expect(known, `${key} ${name}`).toContain(name);
+      if (key === GROUP) for (const name of ownersOnly.slice(1)) expect(toolNames(agent, key)).not.toContain(name);
     }
   });
 });

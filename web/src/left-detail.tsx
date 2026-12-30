@@ -22,13 +22,13 @@ function Prose({ children, quiet = false, truncated }: { children: string; quiet
   const { t } = useTranslation("activity");
   return <>
     <div data-slot="left-text" className={cn("markdown leading-relaxed! [&_ol]:my-1.5! [&_p]:my-1.5! [&_ul]:my-1.5! [&>:first-child]:mt-0! [&>:last-child]:mb-0!",
-      quiet ? "text-[12.5px]! text-muted-foreground" : "text-[13px]! text-foreground")}><Text breaks>{children}</Text></div>
+      quiet ? "text-meta! text-muted-foreground" : "text-ui! text-foreground")}><Text breaks>{children}</Text></div>
     {truncated && <Small>{t("card.longer")}</Small>}
   </>;
 }
-const Small = ({ children }: { children: ReactNode }) => <p className="m-0 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{children}</p>;
-const Chip = ({ children }: { children: ReactNode }) => <span className="inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground">{children}</span>;
-const LEADS = "flex w-fit shrink-0 items-center gap-1 rounded-md text-[12px] font-medium text-primary underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:py-1.5";
+const Small = ({ children }: { children: ReactNode }) => <p className="m-0 text-meta text-muted-foreground [overflow-wrap:anywhere]">{children}</p>;
+const Chip = ({ children }: { children: ReactNode }) => <span className="inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-micro text-muted-foreground">{children}</span>;
+const LEADS = "flex w-fit shrink-0 items-center gap-1 rounded-md text-meta font-medium text-primary underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:py-1.5";
 
 /** To the task in the rail, where a row stands for several and so leads to none. */
 export function OpenTask({ id }: { id: string }) {
@@ -40,7 +40,7 @@ export function OpenTask({ id }: { id: string }) {
 /** A memory file by its whole path (the row has its name), a link to it in the Study's Memory tab (not under private/, which the Study does not open). */
 function Path({ path, gone }: { path: string; gone: boolean }) {
   const { t } = useTranslation("activity");
-  const hash = memoryFileHash(path), text = "font-mono text-[12px] [overflow-wrap:anywhere]";
+  const hash = memoryFileHash(path), text = "font-mono text-meta [overflow-wrap:anywhere]";
   if (gone || hash === "#study/memory") return <span className={cn(text, "text-muted-foreground")}>memory/{path}</span>;
   return <a href={hash} title={t("card.memoryOpen", { path })} className={cn(text, "text-foreground/80 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground/60")}>memory/{path}</a>;
 }
@@ -70,7 +70,7 @@ function MemoryDetail({ activity, state, path }: { activity: MemoryActivity; sta
   const lines = memoryLines(activity, state);
   return <>
     {path && <p className="m-0 leading-5"><MemoryPath activity={activity} state={state} /></p>}
-    {lines && <div className="text-[13px] leading-relaxed">
+    {lines && <div className="text-ui leading-relaxed">
       {lines.removed && <Lines text={lines.removed} how="removed" />}
       {lines.added && (lines.whole ? <p className="m-0 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{lines.added}</p> : <Lines text={lines.added} how="added" />)}
     </div>}
@@ -125,7 +125,7 @@ function SpawnDetail({ row, activity }: { row: ToolRow; activity: Extract<ToolAc
 function CancelDetail({ activity }: { activity: Extract<ToolActivity, { kind: "task_cancel" | "task_done" | "task_needs_owner" }> }) {
   const title = useSubsessionById(activity.id)?.title;
   return <>
-    {title && <p className="m-0 text-[13px] text-foreground [overflow-wrap:anywhere]">{title}</p>}
+    {title && <p className="m-0 text-ui text-foreground [overflow-wrap:anywhere]">{title}</p>}
     {activity.reason && <Prose quiet>{activity.reason}</Prose>}
   </>;
 }
@@ -152,9 +152,9 @@ function Said({ row, state, path }: { row: ToolRow; state: CallState; path: bool
 export function LeftDetail({ row, state, path = true }: { row: ToolRow; state: CallState; path?: boolean }) {
   const outcome = row.result?.outcome, wrong = outcome?.noop ?? outcome?.note;
   return <div data-slot="left-detail" className="flex flex-col gap-1.5 empty:hidden">
-    {state === "error" && row.result?.reason && <p className="m-0 text-[12.5px] text-destructive [overflow-wrap:anywhere]">{row.result.reason}</p>}
+    {state === "error" && row.result?.reason && <p className="m-0 text-meta text-destructive [overflow-wrap:anywhere]">{row.result.reason}</p>}
     <Said row={row} state={state} path={path} />
     {/* It returned, but did not (quite) do what its name says. */}
-    {wrong && <p className="m-0 text-[12.5px] text-warn [overflow-wrap:anywhere]">{wrong}</p>}
+    {wrong && <p className="m-0 text-meta text-warn [overflow-wrap:anywhere]">{wrong}</p>}
   </div>;
 }

@@ -28,6 +28,24 @@ const input = (method: string, epoch?: string) => ({ method, ...(epoch ? { epoch
 const refusal = (run: Promise<unknown>) => run.then(() => "answered", (err: { code?: string; message?: string }) => err.code ?? err.message);
 
 describe("answerRpc", () => {
+  it("hands a sub-session call on with what the client asked to be shown, and nothing it did not", async () => {
+    const calls: unknown[][] = [];
+    const recording = new Proxy({}, {
+      get: (_target, name: string) => name === "events" ? { epoch: EPOCH, after: () => [] } : name === "ownerId" ? "owner"
+        : (...args: unknown[]) => { calls.push([name, ...args]); return name; },
+    }) as unknown as WebChannel;
+    const ask = (more: Record<string, unknown>) => answerRpc(recording, {} as never, { method: "subsession", id: "s1", ...more } as unknown as Rpc);
+    await ask({});
+    await ask({ groups: true });
+    await ask({ projects: true });
+    await ask({ groups: true, projects: true });
+    expect(calls).toEqual([["subsession", "s1", {}], ["subsession", "s1", { groups: true }], ["subsession", "s1", { projects: true }], ["subsession", "s1", { groups: true, projects: true }]]);
+    await answerRpc(recording, {} as never, { method: "subsession-done", epoch: EPOCH, id: "s1", input: { report: 1 }, projects: true } as unknown as Rpc);
+    expect(calls.at(-1)).toEqual(["markSubsessionDone", "s1", { report: 1 }, { projects: true }]);
+    expect(rpcSchema.safeParse({ method: "subsessions", projects: true }).success).toBe(true);
+    expect(rpcSchema.safeParse({ method: "subsessions", projects: false }).success).toBe(false);
+  });
+
   it.each(METHODS.filter((m) => m.epoch))("refuses $method on another epoch, before anything is called", async ({ method }) => {
     const called: string[] = [];
     expect(await refusal(answerRpc(channel("owner", called), {} as never, input(method, OTHER)))).toBe("epoch_changed");

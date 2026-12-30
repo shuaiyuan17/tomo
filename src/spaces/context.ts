@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { log } from "../logger.js";
 import { spaceIdFromSessionKey } from "../sessions/keys.js";
 import { readMemoryFile, SPACE_MEMORY_CORE_KB, spaceMemoryDir } from "../workspace/memory-index.js";
-import { buildSpacePrompt } from "./prompt.js";
+import { isProjectSessionKey } from "./project.js";
+import { buildProjectPrompt, buildSpacePrompt } from "./prompt.js";
 
 const SPACE_MEMORY_PROMPT_BYTES = SPACE_MEMORY_CORE_KB * 1024;
 import type { SpaceStore } from "./store.js";
@@ -14,11 +15,15 @@ import type { SpaceStore } from "./store.js";
  * apply from the next one (`spaceService`). A deleted or unknown space gets
  * the empty frame, never the owner's prompt; an unreadable store
  * throws, so the turn fails rather than run without its instructions.
+ *
+ * `project` is `isProjectSessionKey` as read here, once: the session's prompt
+ * and its options (sdk-options.ts) are built from this one answer.
  */
-export function spaceContextFor(store: SpaceStore, workspaceDir: string, key: string): { staticPrompt: string } | undefined {
+export function spaceContextFor(store: SpaceStore, workspaceDir: string, key: string): { staticPrompt: string; project?: true } | undefined {
   const id = spaceIdFromSessionKey(key);
   if (id === undefined) return undefined;
   if (!store.get(id)) return { staticPrompt: buildSpacePrompt("") };
+  if (isProjectSessionKey(key, store)) return { staticPrompt: buildProjectPrompt(store.readInstructions(id), spaceMemory(workspaceDir, id), spaceMemoryDir(id)), project: true };
   return { staticPrompt: buildSpacePrompt(store.readInstructions(id), spaceMemory(workspaceDir, id)) };
 }
 

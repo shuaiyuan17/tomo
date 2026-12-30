@@ -38,6 +38,8 @@ describe("the attachment tray belongs to the conversation it was filled in", () 
   it("the tray is the conversation's own only where the owner writes and attachments are taken", () => {
     expect(trayOwner({ id: "owner", kind: "dm", writable: true })).toBe("owner");
     expect(trayOwner({ id: "space-1", kind: "space", writable: true })).toBeUndefined();
+    // A project works with tools, so it takes files as the DM does.
+    expect(trayOwner({ id: "space-2", kind: "space", writable: true, project: true })).toBe("space-2");
     expect(trayOwner({ id: "group-1", kind: "group", writable: false })).toBeUndefined();
     expect(trayOwner(undefined)).toBeUndefined();
   });

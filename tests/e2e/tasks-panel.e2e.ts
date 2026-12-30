@@ -307,7 +307,7 @@ it("the veil over a shimmering text has the colour it lies on: on the page, a ca
       holder.id = "veil-check";
       holder.className = place === "card" ? "bg-card" : place === "page" ? "bg-background" : document.querySelector(place)!.className;
       holder.style.cssText = "position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 300px; height: 100px; padding: 10px; translate: none; transform: none;";
-      holder.innerHTML = '<button type="button" data-press="row" class="flex w-full p-3 transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06]"><span class="shimmer" style="width: 200px">&nbsp;</span></button>';
+      holder.innerHTML = '<button type="button" data-press="row" class="flex w-full p-3 transition-[background-color,opacity] duration-(--motion-move) hover:bg-hover"><span class="shimmer" style="width: 200px">&nbsp;</span></button>';
       document.body.append(holder);
       for (const a of holder.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 1_000; }
     }, place);
@@ -332,7 +332,7 @@ it("the veil over a shimmering text has the colour it lies on: on the page, a ca
 it("the veil's colour fades in the time the row's does: a task's, and a step's in the chat", async () => {
   const times = await page.evaluate(() => {
     const box = document.createElement("div");
-    box.innerHTML = '<button class="transition-[background-color,opacity] duration-200"><span class="shimmer">a</span></button><button data-slot="trace-collapsible-trigger" class="transition-colors"><span data-slot="trace-line" data-status="running"><span data-slot="trace-title">b</span></span></button>';
+    box.innerHTML = '<button class="transition-[background-color,opacity] duration-(--motion-move)"><span class="shimmer">a</span></button><button data-slot="trace-collapsible-trigger" class="transition-colors"><span data-slot="trace-line" data-status="running"><span data-slot="trace-title">b</span></span></button>';
     document.body.append(box);
     const time = (el: Element) => { const style = getComputedStyle(el); return `${style.transitionDuration.split(",")[0]} ${style.transitionTimingFunction.split(/,(?! )|(?<=\)),/)[0]}`; };
     const out = [...box.querySelectorAll("button")].map((row) => [time(row), time(row.querySelector(".shimmer, [data-slot=trace-title]")!)]);

@@ -992,6 +992,47 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     }
   });
 
+  it("still owes a continue turn when it finished and reopened in a turn whose result could not be written, and the task queued behind it starts", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let failNext = false;
+      let n = 0;
+      const h = harness({ maxRunning: 1 }, working((turn, hh) => {
+        if (turn.key !== "task:s1") { hh.service.finish(turn.key, "other done"); return; }
+        n += 1;
+        if (n === 2) {
+          // A continue with no input: task_finish, then task_reopen, in the same turn.
+          expect(hh.service.finish(turn.key, "report 1").ok).toBe(true);
+          expect(hh.service.reopen(turn.key).ok).toBe(true);
+          failNext = true;
+        }
+        if (n === 3) hh.service.finish(turn.key, "report 2");
+      }));
+      const realUpdate = h.store.update.bind(h.store);
+      h.store.update = ((...args: Parameters<typeof realUpdate>) => {
+        if (failNext) { failNext = false; throw new Error("disk full"); }
+        return realUpdate(...args);
+      }) as typeof realUpdate;
+      h.service.start();
+      const t = spawn(h);
+      await flush();
+      expect(h.turns).toHaveLength(2);
+      expect(h.store.get(t.id)).toMatchObject({ status: "active", pendingInput: [] });
+      const behind = spawn(h, "Next");
+      expect(h.store.get(behind.id)?.status).toBe("queued");
+      vi.advanceTimersByTime(SETTLE_RETRY_MS);
+      await flush();
+      expect(h.turns[2]).toMatchObject({ key: t.sessionKey });
+      expect(h.turns[2].prompt).toContain('type="subsession-continue"');
+      expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportSeq: 2 });
+      // The slot it held is free: the task queued behind it ran.
+      expect(h.store.get(behind.id)?.status).toBe("finished");
+      h.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("counts an answer as delivered when the same message is sent again and goes out, and a turn with no input never keeps anything", async () => {
     let n = 0;
     const h = harness({}, async (turn, hh) => {

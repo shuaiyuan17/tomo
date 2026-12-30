@@ -33,8 +33,8 @@ export function AttachmentTray({ items, filesOn, onRetry, onRemove, scope }: { i
         className={cn("relative flex h-16 max-w-[260px] items-center gap-2.5 overflow-hidden rounded-xl border bg-muted/40 py-2 pr-9 pl-3", failed && "border-destructive/60")}>
         <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
         <span className={cn("flex min-w-0 flex-col", item.status !== "done" && "opacity-60")}>
-          <span className="truncate text-[13px] text-foreground">{nameOf(item, index)}</span>
-          <span className="text-[11px] text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed")
+          <span className="truncate text-ui text-foreground">{nameOf(item, index)}</span>
+          <span className="text-micro text-muted-foreground tabular-nums">{failed ? error || i18n.t("chat:attach.failed")
             : item.status === "uploading" ? i18n.t("chat:attach.sizeProgress", { size: formatSize(item.file.size), percent: Math.round(item.progress * 100) }) : formatSize(item.file.size)}</span></span>
         {item.status === "uploading" && <UploadProgress progress={item.progress} className="inset-x-3" />}
         {failed && <button type="button" data-press="icon" onMouseDown={keepFieldFocus} onClick={() => onRetry(item.key)} title={error || undefined} aria-label={retryLabel}
@@ -74,5 +74,5 @@ function TrayItem(props: HTMLMotionProps<"li">) {
 function UploadProgress({ progress, className }: { progress: number; className: string }) {
   const percent = Math.round(progress * 100);
   return <span className={cn("absolute bottom-1.5 h-1 overflow-hidden rounded-full bg-background/70", className)} role="progressbar" aria-label={i18n.t("chat:attach.progress")}
-    aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className="block h-full origin-left bg-primary transition-transform duration-150" style={{ transform: `scaleX(${percent / 100})` }} /></span>;
+    aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className="block h-full origin-left bg-primary transition-transform duration-(--motion-quick)" style={{ transform: `scaleX(${percent / 100})` }} /></span>;
 }

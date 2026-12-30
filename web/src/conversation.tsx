@@ -31,7 +31,7 @@ import { useWebSelector, type WebStore } from "./use-web.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
 
 const NO_REACTIONS: readonly ShownReaction[] = [];
-const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-[13px] [&_code]:whitespace-nowrap";
+const notice = "rounded-xl border bg-muted/60 px-4 py-3 text-ui [&_code]:whitespace-nowrap";
 
 /** Two booleans, so the memoized row re-renders only when one flips. */
 function metaProps(previous: MetaStamp | undefined, current: MetaStamp): { showTime: boolean; showChannel: boolean } {
@@ -325,19 +325,17 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     className={panel?.swap?.main
       // Traded places with the room: the middle column, laid out as on the Conversation page. It fades in and out
       // where it stands (a slide from the window's edge would cross the room), and the room beside it re-fits once.
-      ? "relative mx-auto flex min-h-0 min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-2 pb-4 transition-opacity duration-(--motion-move) ease-(--ease-soft) data-[slide]:starting:opacity-0 data-[state=closed]:opacity-0 max-[1180px]:px-6"
+      ? "relative mx-auto flex min-h-0 min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-2 pb-4 transition-opacity duration-(--motion-move) ease-(--ease-soft) data-[slide]:starting:opacity-0 data-[state=closed]:opacity-0 max-wide:px-6"
       : panel
-      ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-[400px] min-overlay:data-[state=closed]:-mr-[400px] max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-[220ms] max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
-      : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-0 pb-4 max-overlay:px-6 max-[800px]:px-5 max-phone:min-h-0 max-phone:w-full max-phone:px-3.5 max-phone:pt-0 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
+      ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-[400px] min-overlay:data-[state=closed]:-mr-[400px] max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-(--motion-move) max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
+      : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-0 pb-4 max-overlay:px-6 max-compact:px-5 max-phone:min-h-0 max-phone:w-full max-phone:px-3.5 max-phone:pt-0 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
     {panel && <div className="flex shrink-0 items-center justify-between pb-2">
-      <h2 className="m-0 text-[13px] font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>
+      <h2 className="m-0 text-ui font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>
       <div className="flex items-center gap-0.5">
       {panel.swap && <Tip label={!panel.swap.main ? i18n.t("chat:panel.chatMiddle") : panel.swap.page === "shelf" ? i18n.t("chat:panel.shelfMiddle") : i18n.t("chat:panel.roomMiddle")} side="bottom">
-        <Button variant="ghost" size="icon" data-chat-swap aria-pressed={panel.swap.main} aria-label={i18n.t("chat:panel.swap")} onClick={panel.swap.onToggle}
-          className="size-8 rounded-lg text-muted-foreground hover:text-foreground aria-pressed:text-foreground"><ArrowLeftRight className="size-4" strokeWidth={1.75} /></Button></Tip>}
-      <Button variant="ghost" size="icon" data-chat-close aria-label={i18n.t("chat:panel.close")} title={i18n.t("chat:panel.closeTitle")} onClick={panel.onClose}
-        className="size-8 rounded-lg text-muted-foreground hover:text-foreground"><X strokeWidth={1.75} /></Button></div></div>}
-    {dragging && <div aria-hidden="true" className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/80 text-[15px] font-medium text-foreground motion-enter">
+        <Button variant="quiet" size="icon-sm" data-chat-swap aria-pressed={panel.swap.main} aria-label={i18n.t("chat:panel.swap")} onClick={panel.swap.onToggle}><ArrowLeftRight className="size-4" strokeWidth={1.75} /></Button></Tip>}
+      <Button variant="quiet" size="icon-sm" data-chat-close aria-label={i18n.t("chat:panel.close")} title={i18n.t("chat:panel.closeTitle")} onClick={panel.onClose}><X strokeWidth={1.75} /></Button></div></div>}
+    {dragging && <div aria-hidden="true" className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-background/80 text-prose font-medium text-foreground motion-enter">
       <span className="flex items-center gap-2"><ImagePlus className="size-5" strokeWidth={1.75} />{i18n.t("chat:composer.drop")}</span></div>}
     {bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert">{bootstrap.setupRequired === "ambiguous"
       ? <Trans ns="chat" i18nKey="notice.ambiguous" components={{ code: <code /> }} />
@@ -346,17 +344,17 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     <LinkCardsEnabled.Provider value={linkCards}>
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={arrival}
       keys={scrollerKeys} firstCall={tools.items[0]?.id} top={<>
-      {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-xs" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
-      {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-[11.5px] text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}
+      {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-meta" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
+      {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-meta text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}
       {tools.unreadable && <ToolsUnreadableNote />}
-      {historyStatus === "error" && <div className={cn(notice, "mx-auto mb-4 flex max-w-[740px] items-center gap-3")} role="alert">{i18n.t("chat:history.unavailable")} <Button variant="outline" size="sm" className="rounded-lg" onClick={reload}>{i18n.t("home:retry")}</Button></div>}
+      {historyStatus === "error" && <div className={cn(notice, "mx-auto mb-4 flex max-w-[740px] items-center gap-3")} role="alert">{i18n.t("chat:history.unavailable")} <Button variant="outline" size="sm" onClick={reload}>{i18n.t("home:retry")}</Button></div>}
       {historyStatus === "loading" && sessionId && <HistorySkeleton label={i18n.t("chat:history.opening")} />}
       {/* Without the access link nothing here can work: a page of its own, at the level of the empty chat, and no composer. */}
       {locked && <div data-testid="locked-state" role="alert" className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center">
         <KeyRound aria-hidden="true" className="mb-4 size-12 text-muted-foreground" strokeWidth={1.25} />
-        <h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("common:connection.locked")}</h2>
-        <p className="m-0 text-sm leading-relaxed text-muted-foreground [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:whitespace-nowrap [&_code]:text-foreground"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></p></div>}
-      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && rows.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-[28px] font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-sm text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
+        <h2 className="mt-2 mb-3 font-serif text-heading font-normal">{i18n.t("common:connection.locked")}</h2>
+        <p className="m-0 text-body leading-relaxed text-muted-foreground [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:whitespace-nowrap [&_code]:text-foreground"><Trans ns="chat" i18nKey="notice.locked" components={{ code: <code /> }} /></p></div>}
+      {!locked && historyStatus === "ready" && history.messages.length === 0 && blocks.length === 0 && rows.length === 0 && <div className="m-auto flex h-full min-h-56 max-w-md flex-col items-center justify-center pb-12 text-center"><Mark className="mb-4 size-16 stroke-[1.3]" /><h2 className="mt-2 mb-3 font-serif text-heading font-normal">{i18n.t("chat:empty.heading")}</h2><p className="m-0 max-w-80 text-body text-muted-foreground">{group ? i18n.t("chat:empty.group") : i18n.t("chat:empty.body")}</p></div>}
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>

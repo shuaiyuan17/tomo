@@ -36,7 +36,7 @@ function Mark({ status, progress }: { status: MarkStatus; progress?: { done: num
       {status === "queued" ? <circle cx="8" cy="8" r="6.25" strokeDasharray="1.6 2.33" />
         : atWork ? <circle cx="8" cy="8" r="6.25" opacity={plan ? 0.28 : 0.45} />
         : <circle cx="8" cy="8" r="6.25" />}
-      {plan && plan.done > 0 ? <circle cx="8" cy="8" r="6.25" pathLength="100" strokeDasharray={`${(plan.done / plan.total) * 100} 100`} transform="rotate(-90 8 8)" className="transition-[stroke-dasharray] duration-500" /> : null}
+      {plan && plan.done > 0 ? <circle cx="8" cy="8" r="6.25" pathLength="100" strokeDasharray={`${(plan.done / plan.total) * 100} 100`} transform="rotate(-90 8 8)" className="transition-[stroke-dasharray] duration-(--motion-grow)" /> : null}
       {status in INSIDE ? <path d={INSIDE[status as keyof typeof INSIDE]} /> : null}
     </svg>
     {atWork ? <span className={`absolute top-1/2 left-1/2 block size-1.5 -translate-1/2 rounded-full bg-primary ${status === "running" ? "status-breathe [--halo:-1.3px] [--halo-swell:0.84]" : ""}`} /> : null}
@@ -45,5 +45,5 @@ function Mark({ status, progress }: { status: MarkStatus; progress?: { done: num
 
 /** The mark, in a column as wide as the widest of them and as tall as the title's first line, so titles line up. */
 export function StatusMark({ status, progress }: { status: MarkStatus; progress?: { done: number; total: number } }) {
-  return <span aria-hidden="true" data-status-mark={status} className="flex h-[19.5px] w-3.5 shrink-0 items-center justify-center"><Mark status={status} progress={progress} /></span>;
+  return <span aria-hidden="true" data-status-mark={status} className="flex h-5 w-3.5 shrink-0 items-center justify-center"><Mark status={status} progress={progress} /></span>;
 }

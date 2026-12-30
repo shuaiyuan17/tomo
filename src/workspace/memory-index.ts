@@ -67,6 +67,12 @@ export function isSpaceMemoryPath(rel: string): boolean {
   return f.length >= 2 && f[0] === PRIVATE_MEMORY_SUBDIR && f[1] === "spaces";
 }
 
+/** The id of the space a path is in the folder of, folded (`private/spaces/<id>` or under it); undefined for any other path. */
+export function spaceIdOfMemoryPath(rel: string): string | undefined {
+  const f = folded(rel);
+  return f.length >= 3 && isSpaceMemoryPath(rel) ? f[2] : undefined;
+}
+
 /** A space's own MEMORY.md: `private/spaces/<id>/MEMORY.md`, which its prompt carries. */
 export function isSpaceCoreMemoryPath(rel: string): boolean {
   const f = folded(rel);

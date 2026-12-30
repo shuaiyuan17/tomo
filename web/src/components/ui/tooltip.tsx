@@ -100,7 +100,7 @@ function TooltipContent({
               {...tipMotion()}
               hideOnExit
               className={cn(
-                "z-50 w-fit max-w-64 rounded-lg data-[side=top]:translate-y-(--tip-shift) data-[side=bottom]:-translate-y-(--tip-shift) data-[side=left]:translate-x-(--tip-shift) data-[side=right]:-translate-x-(--tip-shift) bg-foreground px-2.5 py-1.5 text-[11.5px] leading-snug text-balance text-background shadow-md data-exiting:pointer-events-none [@media(hover:none)]:hidden",
+                "z-50 w-fit max-w-64 rounded-lg data-[side=top]:translate-y-(--tip-shift) data-[side=bottom]:-translate-y-(--tip-shift) data-[side=left]:translate-x-(--tip-shift) data-[side=right]:-translate-x-(--tip-shift) bg-foreground px-2.5 py-1.5 text-meta leading-snug text-balance text-background shadow-md data-exiting:pointer-events-none [@media(hover:none)]:hidden",
                 className
               )}
             >

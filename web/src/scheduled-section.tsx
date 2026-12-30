@@ -42,9 +42,9 @@ export const ScheduledSection = memo(function ScheduledSection({ revision, onNav
       const Icon = oneShot ? CalendarClock : Repeat;
       return <li key={job.id}>
         <button type="button" data-press="row" onClick={() => go(cronJobHash(job.id))} title={`${job.scheduleLabel}\n${job.sessionKey}`}
-          className="block w-full cursor-pointer rounded-md px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.06] focus-visible:outline-offset-0">
-          <span className="block text-[13px] leading-normal font-medium [overflow-wrap:anywhere]">{job.name}</span>
-          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+          className="block w-full cursor-pointer rounded-md px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-offset-0">
+          <span className="block text-ui font-medium [overflow-wrap:anywhere]">{job.name}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-meta text-muted-foreground">
             <time dateTime={new Date(job.nextRunAt!).toISOString()} className="tabular-nums">{formatUntil(job.nextRunAt!, now)}</time>
             <span aria-hidden="true">·</span>
             <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span>{oneShot ? t("scheduled.once") : t("scheduled.repeats")}</span>
@@ -52,7 +52,7 @@ export const ScheduledSection = memo(function ScheduledSection({ revision, onNav
         </button>
       </li>;
     })}</ul>
-    <Button variant="ghost" size="sm" onClick={() => go("#study/cron")}
-      className="mt-1 h-8 gap-1 rounded-lg px-2.5 text-xs text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground">{t("scheduled.viewAll")}<ChevronRight className="size-3.5" /></Button>
+    <Button variant="quiet" size="sm" onClick={() => go("#study/cron")}
+      className="mt-1 gap-1 px-2.5 text-meta">{t("scheduled.viewAll")}<ChevronRight className="size-3.5" /></Button>
   </section>;
 });

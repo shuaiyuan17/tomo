@@ -8,8 +8,8 @@ const MAX_MCP_TOOL_SERVERS = 64;
 
 type Method = Rpc["method"];
 type RpcOf<M extends Method> = Extract<Rpc, { method: M }>;
-/** With `groups`, a group's task too (the owner's web view reads and writes those as the group's scope). */
-const scope = (input: { groups?: true }) => (input.groups ? { groups: true as const } : {});
+/** With `groups`, a group's task too (the owner's web view reads and writes those as the group's scope); with `projects`, a project's. */
+const scope = (input: { groups?: true; projects?: true }) => ({ ...(input.groups ? { groups: true as const } : {}), ...(input.projects ? { projects: true as const } : {}) });
 const unavailable = () => new WebError(503, "service_unavailable");
 
 /**
@@ -86,7 +86,7 @@ const HANDLERS: { [M in Method]: { owner?: true; run(input: RpcOf<M>, channel: W
   usage: { run: (input, channel) => channel.usage(input.refresh) },
   stop: { run: (input, channel) => channel.stopOwnerTurn(input.sessionId) },
   "space-instructions": { run: (input, channel) => channel.spaceInstructions(input.sessionId) },
-  "space-create": { run: (input, channel) => channel.createSpace(input.input.title, input.input.icon) },
+  "space-create": { run: (input, channel) => channel.createSpace(input.input.title, input.input.icon, input.input.coordinator) },
   "space-update": { run: (input, channel) => channel.updateSpace(input.sessionId, input.input) },
   "space-delete": { run: (input, channel) => channel.deleteSpace(input.sessionId) },
   "space-instructions-save": { run: (input, channel) => channel.saveSpaceInstructions(input.sessionId, input.input.text, input.input.rev) },

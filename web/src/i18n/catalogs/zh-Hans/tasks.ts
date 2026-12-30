@@ -32,6 +32,7 @@ export const tasks = {
     group: "子会话", asking: "要你处理", asks: "{{state}}：{{ask}}", activeNow: "刚刚", activeNowTitle: "正在活动", lastActive: "上次活动：{{when}}",
     cloud: "在云端运行（Claude Managed Agents）", agentCli: "在本机的 {{agent}} 里运行", agentQuota: "额度未知（计在你的 {{agent}} 订阅里）", cloudSpend: "已花 {{spent}} / 上限 {{budget}}", cloudSpent: "已花 {{spent}}",
     earlier_other: "更早的 {{n}} 个",
+    projectUntitled: "项目", inProject: "在项目「{{project}}」里", groupOf: "「{{project}}」的子会话", elsewhere_other: "别处的子会话 · {{n}}",
     groupUntitled: "群聊", inGroups_other: "群里的子会话 · {{n}}", inGroup: "在「{{group}}」里", groupSees: "群「{{group}}」那边会看到你在这里写的话。",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
     short: { background: "后台" }, card: { asks: "要你做的", ago: "{{age}}前", justNow: "刚刚", more_other: "后面还有 {{count}} 步" },

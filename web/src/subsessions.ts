@@ -56,21 +56,37 @@ export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): 
   const asks = (task: T) => asksOwner(subsessionState(task));
   return { asking: tasks.filter(asks), rest: tasks.filter((task) => !asks(task)) };
 }
-type GroupedTask = ShownTask & Pick<WebSubsession, "group" | "lastActivityAt" | "endedAt">;
+type GroupedTask = ShownTask & Pick<WebSubsession, "group" | "parent" | "lastActivityAt" | "endedAt">;
 /**
- * The rail's split of the list: the owner's own tasks (`own`, for the day split and their section),
- * every task that asks the owner something, theirs first, then the groups' (`asking`: one place to
- * look, the topbar's count), and the groups' others (`inGroups`, folded under the owner's).
+ * The rail's split of the list: the owner's own tasks, their projects' among them (`own`, for the
+ * day split and their section), every task that asks the owner something, theirs first, then the
+ * groups' (`asking`: one place to look, the topbar's count), and the groups' others (`inGroups`,
+ * folded under the owner's). `project` (the project whose conversation is open): `own` is that
+ * project's tasks alone, and the owner's others are `elsewhere`, folded too; what asks the owner
+ * something is listed wherever it is.
  */
-export function railSubsessionSplit<T extends GroupedTask>(tasks: readonly T[], today: number): { own: { shown: T[]; earlier: T[] }; asking: T[]; rest: T[]; inGroups: T[] } {
-  const own = todaysSubsessions(tasks.filter((task) => !task.group), today);
+export function railSubsessionSplit<T extends GroupedTask>(tasks: readonly T[], today: number, project?: string): { own: { shown: T[]; earlier: T[] }; asking: T[]; rest: T[]; elsewhere: T[]; inGroups: T[] } {
+  const owners = tasks.filter((task) => !task.group);
+  const here = (task: T) => project === undefined || task.parent?.sessionId === project;
+  const own = todaysSubsessions(owners.filter(here), today);
   const mine = railSubsessionGroups(own.shown);
+  const others = railSubsessionGroups(owners.filter((task) => !here(task)));
   const theirs = railSubsessionGroups(tasks.filter((task) => !!task.group));
-  return { own, asking: [...mine.asking, ...theirs.asking], rest: mine.rest, inGroups: theirs.rest };
+  return { own, asking: [...mine.asking, ...others.asking, ...theirs.asking], rest: mine.rest, elsewhere: others.rest, inGroups: theirs.rest };
 }
 /** The group a group's task belongs to, by its chat's name; one with no name known is "a group conversation". */
 export function subsessionGroupName(group: NonNullable<WebSubsession["group"]>): string {
   return group.title || i18n.t("tasks:subsession.groupUntitled");
+}
+/** Where a task belongs when not to the owner's main conversation, by name: its group's chat, or its project. */
+export function subsessionPlace(task: Pick<WebSubsession, "group" | "parent">): { name: string; label: string } | undefined {
+  if (task.group) {
+    const name = subsessionGroupName(task.group);
+    return { name, label: i18n.t("tasks:subsession.inGroup", { group: name }) };
+  }
+  if (!task.parent) return undefined;
+  const name = task.parent.title || i18n.t("tasks:subsession.projectUntitled");
+  return { name, label: i18n.t("tasks:subsession.inProject", { project: name }) };
 }
 export function askingSubsessions(tasks: readonly ShownTask[]): number {
   return tasks.filter((task) => asksOwner(subsessionState(task))).length;

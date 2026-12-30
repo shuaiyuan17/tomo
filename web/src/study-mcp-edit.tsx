@@ -142,24 +142,24 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
   const button = useRef<HTMLButtonElement>(null);
   useFocusBack(button, open, "[data-mcp-add]");
   const label = cn(meta, "block pb-1.5");
-  const field = "h-8 rounded-lg font-mono text-[12px] md:text-[12px] pointer-coarse:h-9";
+  const field = "h-8 rounded-lg font-mono text-meta md:text-meta pointer-coarse:h-9";
   return <>
     <HeaderActions>
-      <Button ref={button} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable || busy || open}
+      <Button ref={button} variant="soft" size="sm" className="px-2.5 max-phone:h-9 pointer-coarse:h-9" disabled={!writable || busy || open}
         aria-expanded={open} onClick={() => { setAdded(null); setOpen(true); }}><Plus className="size-3.5" strokeWidth={2} />{t("mcp.edit.add.action")}</Button>
     </HeaderActions>
-    <Reveal open={!!added && !open} className="pb-3"><p className={cn(gutter, "m-0 text-[13px] leading-5 text-muted-foreground")} role="status">{added && t("mcp.edit.add.done", { names: added.join(", "), count: added.length })}</p></Reveal>
+    <Reveal open={!!added && !open} className="pb-3"><p className={cn(gutter, "m-0 text-ui text-muted-foreground")} role="status">{added && t("mcp.edit.add.done", { names: added.join(", "), count: added.length })}</p></Reveal>
     <Reveal open={open} className="pb-4"><section data-mcp-add="" className={cn(panel, "px-3 pt-3 pb-3.5")} aria-label={t("mcp.edit.add.title")}>
-      <h2 className="m-0 mb-3 text-sm leading-5 font-medium">{t("mcp.edit.add.title")}</h2>
+      <h2 className="m-0 mb-3 text-body font-medium">{t("mcp.edit.add.title")}</h2>
       <Tabs value={mode} onValueChange={(value) => { setMode(value as "paste" | "form"); setNote(null); }}>
         <TabsList className="h-8">
-          <TabsTrigger value="paste" className="text-[12px]">{t("mcp.edit.add.pasteTab")}</TabsTrigger>
-          <TabsTrigger value="form" className="text-[12px]">{t("mcp.edit.add.formTab")}</TabsTrigger>
+          <TabsTrigger value="paste" className="text-meta">{t("mcp.edit.add.pasteTab")}</TabsTrigger>
+          <TabsTrigger value="form" className="text-meta">{t("mcp.edit.add.formTab")}</TabsTrigger>
         </TabsList>
         <TabsContent value="paste" className="pt-1">
           <label htmlFor="mcp-paste" className={label}>{t("mcp.edit.paste.label")}</label>
           <Textarea id="mcp-paste" value={paste} onChange={(event) => setPaste(event.target.value)} rows={8} spellCheck={false} autoComplete="off"
-            className="rounded-lg font-mono text-[12px] md:text-[12px]" placeholder={t("mcp.edit.paste.placeholder")} />
+            className="rounded-lg font-mono text-meta md:text-meta" placeholder={t("mcp.edit.paste.placeholder")} />
           <p className={cn(meta, "m-0 mt-1.5")}>{t("mcp.edit.paste.hint")}</p>
           <label htmlFor="mcp-paste-name" className={cn(label, "pt-3.5")}>{t("mcp.edit.paste.nameLabel")}</label>
           <Input id="mcp-paste-name" value={name} onChange={(event) => setName(event.target.value)} className={cn(field, "max-w-64")} autoComplete="off" spellCheck={false} />
@@ -169,16 +169,16 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
           <Input id="mcp-form-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="github" className={cn(field, "max-w-64")} autoComplete="off" spellCheck={false} />
           <label htmlFor="mcp-form-target" className={cn(label, "pt-3.5")}>{t("mcp.edit.form.target")}</label>
           <Input id="mcp-form-target" value={target} onChange={(event) => setTarget(event.target.value)} placeholder="npx -y @modelcontextprotocol/server-memory" className={field} autoComplete="off" spellCheck={false} />
-          <label className={cn("mt-3.5 flex items-center gap-2 text-[13px]", !isUrl && "opacity-50")}>
+          <label className={cn("mt-3.5 flex items-center gap-2 text-ui", !isUrl && "opacity-50")}>
             <Switch size="sm" checked={oauth && isUrl} disabled={!isUrl} onCheckedChange={setOauth} />{t("mcp.edit.form.oauth")}</label>
           <p className={cn(meta, "m-0 mt-2")}>{t("mcp.edit.form.hint")}</p>
         </TabsContent>
       </Tabs>
-      {note && <p className="mt-3 mb-0 flex items-start gap-1.5 text-[13px] text-destructive" role="alert"><AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      {note && <p className="mt-3 mb-0 flex items-start gap-1.5 text-ui text-destructive" role="alert"><AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         <span className="[overflow-wrap:anywhere]">{say(note)}</span></p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button size="sm" className="h-8 rounded-lg px-3.5 text-[13px] pointer-coarse:h-9" disabled={busy || !writable} onClick={() => void submit()}>{busy ? t("mcp.edit.add.running") : t("mcp.edit.add.submit")}</Button>
-        <Button variant="ghost" size="sm" className="h-8 rounded-lg px-3 text-[13px] font-normal pointer-coarse:h-9" disabled={busy} onClick={close}>{t("common:action.cancel")}</Button>
+        <Button size="sm" className="px-3.5 pointer-coarse:h-9" disabled={busy || !writable} onClick={() => void submit()}>{busy ? t("mcp.edit.add.running") : t("mcp.edit.add.submit")}</Button>
+        <Button variant="ghost" size="sm" className="font-normal pointer-coarse:h-9" disabled={busy} onClick={close}>{t("common:action.cancel")}</Button>
         <span className={meta}>{t("mcp.edit.add.restartNote")}</span>
       </div>
     </section></Reveal>

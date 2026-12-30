@@ -17,8 +17,8 @@ import { PullRequestClient } from "../../src/agent/subsessions/pull-request-clie
 import { watchBus } from "../../src/watch/bus.js";
 import { settledBox } from "../helpers/e2e-box.js";
 
-/** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
-const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1)?$`);
+/** A sub-session API path as the page asks for it (`?groups=1&projects=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
+const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1&projects=1)?$`);
 
 installAgentTestHooks();
 let agent: Agent;
@@ -1351,7 +1351,7 @@ it("a row says how long ago the task was active, whole at the end of its title's
     const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), i = id.getBoundingClientRect(), b = button.getBoundingClientRect();
     const faded = (line: HTMLElement) => /rgba\(0, 0, 0, 0\)\)$/.test(getComputedStyle(line).maskImage);
     return { height: b.height, timeEnd: b.right - t.right, idEnd: b.right - i.right, timeTop: t.top - b.top, apart: Math.round(t.left - n.right), offLine: Math.abs((t.top + t.bottom) / 2 - (n.top + n.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && id.scrollWidth <= Math.ceil(i.width),
-      titleLines: Math.round(n.height / 19.5), metaLines: Math.round(m.height / 16.5), titleCut: name.scrollWidth > name.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(name), metaFaded: faded(meta), under: m.top >= n.bottom };
+      titleLines: Math.round(n.height / 20), metaLines: Math.round(m.height / 16), titleCut: name.scrollWidth > name.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(name), metaFaded: faded(meta), under: m.top >= n.bottom };
   };
   for (const width of ["", "280px"]) {
     await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
@@ -1533,7 +1533,8 @@ it("on a phone with its keyboard up, a task's pull requests share the state's li
 
 it("where nothing can hover (a touch screen), what a task asks has two lines, and every other row its one", async () => {
   const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass";
-  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };
+  // Now, not an hour ago: in the first hour of a day that is yesterday, and an ended task of yesterday is folded away.
+  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now(), activeMs: 0, revision: 1, writable: true };
   const tasks = [{ ...base, id: "s1", title: "Reconcile the statements", ownerAction: ask, reportSeq: 1, pullRequests: [{ url: "https://github.com/acme/app/pull/1356", provider: "github", number: 1356, state: "open", ci: "passing" }] }, { ...base, id: "s2", title: "Renew the pass", ownerAction: "Pay it", reportSeq: 1 },
     { ...base, id: "s3", title: "Compare three desks", result: "The middle one: it is the only one of the three that goes low enough, and it is the quietest of them by some way" }];
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

@@ -28,6 +28,8 @@ export interface ScriptedServerOptions {
   contextLength?: number;
   /** "estimate": each call reports its prompt as chars/4 of what it was sent, as a real provider measures it. Otherwise 10 prompt tokens. */
   usage?: "estimate";
+  /** `/api/show` says the model takes pictures. Otherwise OpenCode sends it none. */
+  vision?: true;
 }
 
 /** A request's size as the server measures it: chars/4 of its messages and tools. */
@@ -38,6 +40,8 @@ export class ScriptedModelServer {
   readonly requests: ChatRequest[] = [];
   /** When set, a request over this many tokens (`requestTokens`) is refused as OpenAI refuses one past the window, and takes nothing from the script. */
   overflowAt: number | undefined;
+  /** Pictures (base64) the server refuses, as a provider that cannot decode one does: any request holding one gets a 400 and takes nothing from the script. */
+  readonly refusedPictures = new Set<string>();
   constructor(private readonly options: ScriptedServerOptions = {}) {}
   private readonly script: ScriptedReply[] = [];
   private server: Server | undefined;
@@ -80,7 +84,7 @@ export class ScriptedModelServer {
         const json = (body: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
         const details = { parent_model: "", format: "gguf", family: "scripted", families: ["scripted"], parameter_size: "1B", quantization_level: "Q4" };
         if (req.url === "/api/tags") return json({ models: [SCRIPTED_MODEL, SCRIPTED_PATCH_MODEL].map((name) => ({ name, model: name, modified_at: "2026-01-01T00:00:00Z", size: 1, digest: "0".repeat(64), details })) });
-        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools", "thinking"], model_info: { "general.architecture": "scripted", "scripted.context_length": this.options.contextLength ?? 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
+        if (req.url === "/api/show") return json({ details, capabilities: ["completion", "tools", "thinking", ...(this.options.vision ? ["vision"] : [])], model_info: { "general.architecture": "scripted", "scripted.context_length": this.options.contextLength ?? 32_768 }, modified_at: "2026-01-01T00:00:00Z" });
         if (req.url !== "/v1/chat/completions") { res.writeHead(404); res.end(); return; }
 
         const request = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ChatRequest;
@@ -89,6 +93,12 @@ export class ScriptedModelServer {
         if (this.overflowAt !== undefined && tokens > this.overflowAt) {
           res.writeHead(400, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: { message: `This model's maximum context length is ${this.overflowAt} tokens. However, your messages resulted in ${tokens} tokens.`, type: "invalid_request_error", param: "messages", code: "context_length_exceeded" } }));
+          return;
+        }
+        const sent = JSON.stringify(request.messages);
+        if ([...this.refusedPictures].some((picture) => sent.includes(picture))) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "The image data you provided does not represent a valid image.", type: "invalid_request_error", param: null, code: "image_parse_error" } }));
           return;
         }
         const promptTokens = this.options.usage === "estimate" ? tokens : 10;

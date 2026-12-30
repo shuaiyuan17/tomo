@@ -212,18 +212,18 @@ function headerExemption(req: IncomingMessage): HeaderExemption | undefined {
     || /^\/api\/v1\/subsessions\/s[1-9]\d{0,8}\/attachments\/[a-f0-9]{32}(?:\?(?:groups=1|projects=1|groups=1&projects=1))?$/.test(url)
     // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
     || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(url)) return "media";
-  // A Shelf page cannot send our header either: exempt only as a same-origin
+  // A Shelf page (or one in a project's files, by the same handlers) cannot send our header either: exempt only as a same-origin
   // iframe navigation of the shelf file or PDF route, served under its CSP.
   // A browser sending no Sec-Fetch-Dest is not exempt.
   // A PDF in a chat (a file card's preview) loads the same way, from the
   // session's PDF route, or a report's file from its own: the same gates as the file and outgoing routes,
   // served only when the bytes are a PDF, with shelfPdfCsp.
-  if (dest === "iframe" && (/^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(url) || /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(url)
+  if (dest === "iframe" && (/^\/api\/v1\/(?:shelf|spaces\/[A-Za-z0-9_-]{43}\/files)\/(?:file|pdf)\?[^#]*$/.test(url) || /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(url)
     || /^\/api\/v1\/subsessions\/s[1-9]\d{0,8}\/attachments\/[a-f0-9]{32}\/pdf\?[^#]*$/.test(url))) return "frame";
   // A shelf video, or a chat's, read by the page's <video> (which cannot send the
   // header either, and asks in ranges): a same-origin video read only. Served only
   // for a video name, as a video type with nosniff (api/video.ts).
-  if (dest === "video" && /^\/api\/v1\/(?:shelf|sessions\/[A-Za-z0-9_-]{43})\/video\?[^#]*$/.test(url)) return "video";
+  if (dest === "video" && /^\/api\/v1\/(?:shelf|sessions\/[A-Za-z0-9_-]{43}|spaces\/[A-Za-z0-9_-]{43}\/files)\/video\?[^#]*$/.test(url)) return "video";
   return undefined;
 }
 

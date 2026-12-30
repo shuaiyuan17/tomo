@@ -25,7 +25,7 @@ import { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "./outgo
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import type { OpenVideo } from "./api/video.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebProjectFiles, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -46,6 +46,7 @@ import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfF
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade, todoClosed, todoReopened } from "../owner-actions/recorders.js";
+import { listProjectFiles, projectFilesAt } from "./project-files.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
@@ -765,10 +766,14 @@ export class WebData {
     return result.item ?? null;
   }
 
-  /** The checks of src/shelf/files.ts (at most 50 MB); every refusal the same 404. */
-  shelfFile(name: string): { bytes: Buffer; name: string } {
+  /** A project's files folder, by its page's id (project-files.ts): 404 for anything that is no project. */
+  projectFilesAt(sessionId: string): string { return projectFilesAt(this.options.tomoHome, sessionId); }
+  projectFiles(sessionId: string): Promise<WebProjectFiles> { return listProjectFiles(this.options.workspaceDir, this.projectFilesAt(sessionId)); }
+
+  /** The checks of src/shelf/files.ts (at most 50 MB); every refusal the same 404. `at`: a project's files folder in place of the Shelf. */
+  shelfFile(name: string, at?: string): { bytes: Buffer; name: string } {
     const refuse = () => new WebError(404, "shelf_file_not_found");
-    const file = this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name) : undefined;
+    const file = this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name, at) : undefined;
     if (!file) throw refuse();
     const bytes = readShelfFile(file);
     if (!bytes) throw refuse();
@@ -776,9 +781,9 @@ export class WebData {
   }
 
   /** Also `%PDF-` bytes: the name alone is never trusted. */
-  shelfPdf(name: string): { bytes: Buffer; name: string } {
+  shelfPdf(name: string, at?: string): { bytes: Buffer; name: string } {
     if (shelfKind(name) !== "pdf") throw new WebError(404, "shelf_file_not_found");
-    const file = this.shelfFile(name);
+    const file = this.shelfFile(name, at);
     if (!isPdfBytes(file.bytes)) throw new WebError(404, "shelf_file_not_found");
     return file;
   }
@@ -787,9 +792,9 @@ export class WebData {
    * A shelf video for the page's `<video>`: shelfFile's checks and a video
    * extension (shelfVideoType), the same 404 otherwise.
    */
-  shelfVideo(name: string): OpenVideo {
+  shelfVideo(name: string, at?: string): OpenVideo {
     const type = shelfVideoType(name);
-    const file = type && this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name) : undefined;
+    const file = type && this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name, at) : undefined;
     if (!type || !file) throw new WebError(404, "shelf_file_not_found");
     return openVideo(file, type);
   }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { WebError } from "../protocol.js";
-import { body, contentDisposition, json, type RequestContext } from "./route.js";
+import { body, capture, contentDisposition, json, type RequestContext } from "./route.js";
 import { sendVideo } from "./video.js";
 import { SHELF_TRASH_ID } from "../../shelf/trash.js";
 
@@ -30,15 +30,30 @@ const shelfPinSchema = z.strictObject({ path: z.string().min(1).max(512), pinned
 /** A shelf file fetched as bytes is only ever a download. */
 const DOWNLOAD_CSP = "sandbox; default-src 'none'";
 
+/**
+ * The folder a request reads: the Shelf, or, on a project's route
+ * (/api/v1/spaces/<id>/files/…), that project's files (404 for a space that is
+ * no project). The same handlers serve both, so the same checks and headers hold.
+ */
+function folderOf({ deps, params }: RequestContext): string | undefined {
+  return params[0] === undefined ? undefined : deps.data.projectFilesAt(params[0]);
+}
+
+/** A project's files, listed as the Shelf is. */
+export async function projectFiles({ deps, res, params }: RequestContext): Promise<void> {
+  json(res, 200, await deps.data.projectFiles(capture(params, 0)));
+}
+
 export async function shelf({ deps, res }: RequestContext): Promise<void> {
   json(res, 200, await deps.data.shelf());
 }
 
 /** A shelf file's bytes: a download to a fetch, an .html page (shelfPageCsp) to the page's own iframe. */
-export function shelfFile({ deps, res, url, origin, frame }: RequestContext): void {
+export function shelfFile(ctx: RequestContext): void {
+  const { deps, res, url, origin, frame } = ctx;
   const name = url.searchParams.get("name") ?? "";
   if (frame && !/\.html?$/i.test(name)) throw new WebError(404, "shelf_file_not_found");
-  const file = deps.data.shelfFile(name);
+  const file = deps.data.shelfFile(name, folderOf(ctx));
   if (frame) {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
       "content-security-policy": shelfPageCsp(origin) });
@@ -49,8 +64,9 @@ export function shelfFile({ deps, res, url, origin, frame }: RequestContext): vo
   res.end(file.bytes);
 }
 
-export function shelfPdf({ deps, res, url, origin, frame }: RequestContext): void {
-  const file = deps.data.shelfPdf(url.searchParams.get("name") ?? "");
+export function shelfPdf(ctx: RequestContext): void {
+  const { deps, res, url, origin, frame } = ctx;
+  const file = deps.data.shelfPdf(url.searchParams.get("name") ?? "", folderOf(ctx));
   // A fetch (the page's own, with the API header) only asks whether there is a PDF to frame:
   // 204 or the 404 above, never the bytes (those come from /shelf/file).
   if (!frame) { res.writeHead(204); res.end(); return; }
@@ -61,7 +77,8 @@ export function shelfPdf({ deps, res, url, origin, frame }: RequestContext): voi
 
 /** A shelf video for the page's `<video>`, in ranges (sendVideo). */
 export async function shelfVideo(ctx: RequestContext): Promise<void> {
-  await sendVideo(ctx, () => ctx.deps.data.shelfVideo(ctx.url.searchParams.get("name") ?? ""));
+  const at = folderOf(ctx);
+  await sendVideo(ctx, () => ctx.deps.data.shelfVideo(ctx.url.searchParams.get("name") ?? "", at));
 }
 
 /** Moves a shelf file to the shelf's trash (owner gate): `{ trashed }`, 404 for any refusal, 409 `shelf_file_changed` for a newer version. */

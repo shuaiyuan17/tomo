@@ -17,7 +17,7 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, railSubsessionSplit, rowPlace, subsessionAsk, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, PlaceTitlesContext, railSubsessionSplit, rowPlace, subsessionAsk, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
@@ -99,7 +99,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // Under one of its own tasks the sub-session's view stays mounted, hidden: what is being written to it is still there on Back.
   const over = !!openTask && openTask.subsessionId !== undefined && openTask.subsessionId === openSub?.id;
   overNow.current = over ? openSub?.id : undefined;
-  if (openSub && subsessions && (!openTask || over)) return <>
+  if (openSub && subsessions && (!openTask || over)) return <PlaceTitlesContext.Provider value={titles}>
     {over && taskView}
     <div className={cn("relative flex min-h-0 flex-1 flex-col", over ? "hidden" : backToSub === openSub.id && "motion-from-left")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
@@ -107,9 +107,9 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
         work={work && work.running > 0 ? { running: work.running, latest: work.latest, rows: <GroupRows sessionId={`sub/${openSub.id}`} rows={work.rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} /> } : undefined}
         onBack={handleBackFromSub} />
     </div>
-  </>;
+  </PlaceTitlesContext.Provider>;
   if (taskView) return taskView;
-  return <section className={cn("flex min-h-0 flex-1 flex-col", cameBack && "motion-from-left")} aria-labelledby="tasks-heading">
+  return <PlaceTitlesContext.Provider value={titles}><section className={cn("flex min-h-0 flex-1 flex-col", cameBack && "motion-from-left")} aria-labelledby="tasks-heading">
     <div className="mb-1.5 flex items-center justify-between gap-3 pr-1 pl-2.5">
       <h2 id="tasks-heading" className="m-0 text-title font-semibold">{t("heading")}</h2>
       {close}
@@ -153,7 +153,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
       </div>
       <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-3 bg-linear-to-t from-transparent to-(--surface)" />
     </div>
-  </section>;
+  </section></PlaceTitlesContext.Provider>;
 }
 
 /** Each level of nesting steps in this far. */

@@ -57,10 +57,10 @@ const rail = () => page.getByRole("complementary", { name: "Tasks" });
 
 it("lists the owner's sub-sessions in their own group and opens one as a chat in the rail, beside the DM", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 notes.", quote: ["start the 1.9 notes"] }).ok).toBe(true);
-  // A group's task is the group's work: listed with the owner's (see the next test), not counted here.
+  // A group's task is listed with the owner's (see the next test), and counted with it.
   expect(agent.subsessions!.spawn("telegram:-1", { title: "A group's task", brief: "x" }).ok).toBe(true);
-  // The Tasks button counts the owner's running task.
-  await browserExpect(page.getByRole("button", { name: /^Tasks/ })).toContainText("1");
+  // The Tasks button counts what the list has at work: the owner's and the group's.
+  await browserExpect(page.getByRole("button", { name: /^Tasks/ })).toContainText("2");
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const group = rail().getByTestId("subsessions");
   await browserExpect(group).toContainText("Sub-sessions");

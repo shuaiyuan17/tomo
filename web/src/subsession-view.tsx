@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowLeft, ArrowUp, Check, ChevronUp } from "lucide-react";
 import type { WebSubsession, WebSubsessionDetail, WebTask } from "../../src/web/protocol.js";
@@ -17,7 +17,7 @@ import { SplitPage } from "./subsession-split.js";
 import { endsWithQuestion, ownerWroteLast } from "./task-story.js";
 import { OWNER_BUBBLE, When } from "./task-story-view.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { answered, askOf, sameAsk, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, subsessionPlace, type AskOf, type PendingSubsessionMessage } from "./subsessions.js";
+import { answered, askOf, sameAsk, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, subsessionPlace, PlaceTitlesContext, type AskOf, type PendingSubsessionMessage } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: tasks:subsession.error.*
@@ -87,7 +87,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const answer = (!marking?.error && sameAsk(marking?.answers, asked)) || pending.some((m) => m.state === "sending" && sameAsk(m.answers, asked));
   const shown = withListBackground(detail, answer ? answered(current) : current);
   const state = subsessionState(shown);
-  const place = subsessionPlace(shown);
+  const place = subsessionPlace(shown, useContext(PlaceTitlesContext));
   // Not before the conversation has been read: a message must have somewhere to show.
   const writable = !!send && shown.writable && status !== "gone" && !!detail;
   const running = isWorkingState(state);

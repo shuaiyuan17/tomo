@@ -92,7 +92,7 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(isOpenSubsession(task({ status: "cancelled" }))).toBe(false);
   });
 
-  it("lists the groups' tasks with the owner's, by state: what asks the owner under Needs you, old ended ones folded; none counts as the owner's work", () => {
+  it("lists the groups' tasks with the owner's, by state: what asks the owner under Needs you, old ended ones folded; the topbar counts those at work as the list has them", () => {
     const group = { sessionId: "g" };
     const tasks = [
       task({ id: "s1" }),
@@ -108,7 +108,7 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(ids(split.asking)).toEqual(["s3", "s4"]);
     expect(ids(split.rest)).toEqual(["s1", "s2"]);
     expect(ids(split.earlier)).toEqual(["s5", "s6"]);
-    expect(activeSubsessions(tasks)).toBe(1);
+    expect(activeSubsessions(tasks)).toBe(2);
     expect(askingSubsessions(tasks)).toBe(2);
   });
 

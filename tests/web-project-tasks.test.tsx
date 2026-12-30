@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WebBootstrap } from "../web/src/api.js";
 import { TasksPanel } from "../web/src/tasks-panel.js";
 import { RowCard } from "../web/src/row-card.js";
-import { activeSubsessions, railSubsessionSplit, rowPlace, subsessionPlace } from "../web/src/subsessions.js";
+import { PlaceTitlesContext, activeSubsessions, railSubsessionSplit, rowPlace, subsessionPlace } from "../web/src/subsessions.js";
 import { SpacesSection } from "../web/src/spaces.js";
 import { createWebStore } from "../web/src/use-web.js";
 import { TooltipProvider } from "../web/src/components/ui/tooltip.js";
@@ -41,8 +41,8 @@ describe("the rail's split", () => {
     expect(ids(split.rest)).toEqual(["s1", "s2", "s3", "s5"]);
     expect(ids(split.asking)).toEqual(["s4"]);
     expect(split.earlier).toEqual([]);
-    // The topbar's count of the owner's work: a project's too, never a group's.
-    expect(activeSubsessions(tasks)).toBe(3);
+    // The topbar's count is the list's: a project's and a group's too.
+    expect(activeSubsessions(tasks)).toBe(4);
   });
 
   it("is by state: open ones first, the oldest first, then those ended today, the latest first, whoever's they are", () => {
@@ -71,6 +71,19 @@ describe("the rail's split", () => {
     expect(rowPlace(tasks[1]!, new Map([["p1", "Launch day"]]))).toBe("Launch day");
     expect(rowPlace(task({ parent: { kind: "project", sessionId: "p9" } }), none)).toBeUndefined();
     expect(rowPlace(tasks[4]!, none)).toBe("Book club");
+  });
+
+  it("a group with no name known is named in the page's language, whatever the conversations' list calls it", async () => {
+    const unnamed = task({ group: { sessionId: "g" } });
+    // The list of conversations has the group under a name the server gave it, in English.
+    const listed = new Map([["g", "Group conversation"]]);
+    expect(rowPlace(unnamed, listed)).toBe("Group conversation");
+    await i18n.changeLanguage("zh-Hans");
+    expect(rowPlace(unnamed, listed)).toBe(i18n.t("tasks:subsession.groupUntitled"));
+    expect(rowPlace(unnamed, listed)).not.toBe("Group conversation");
+    act(() => root.render(<TasksPanel tasks={[]} sessions={[{ id: "g", kind: "group", title: "Group conversation" }] as unknown as WebSession[]} subsessions={{ tasks: [unnamed], revision: 1 }} />));
+    expect(host.querySelector("[data-row-group]")!.textContent).toBe(i18n.t("tasks:subsession.groupUntitled"));
+    expect(host.textContent).not.toContain("Group conversation");
   });
 });
 
@@ -104,6 +117,10 @@ describe("the Tasks rail", () => {
     act(() => root.render(<TasksPanel tasks={[]} sessions={space("Launch day")} subsessions={{ tasks, revision: 1 }} />));
     expect(place("s2")).toBe("Launch day");
     expect(list()!.replace("Launch day", "Launch")).toBe(before);
+    // The row's card and the opened task say the new name too.
+    expect(subsessionPlace(tasks[1]!, new Map([["p1", "Launch day"]]))).toEqual({ name: "Launch day", label: "In Launch day" });
+    act(() => root.render(<PlaceTitlesContext.Provider value={new Map([["p1", "Launch day"]])}><RowCard task={tasks[1]!} tone="" /></PlaceTitlesContext.Provider>));
+    expect(host.querySelector("[data-card-facts]")!.textContent).toContain("In Launch day");
     act(() => root.render(<RowCard task={tasks[1]!} tone="" />));
     expect(host.querySelector("[data-card-facts]")!.textContent).toContain("In Launch");
   });

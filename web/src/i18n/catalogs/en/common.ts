@@ -35,6 +35,11 @@ export const common = {
     instructionsPlaceholder: "What this space is for, and how to answer here.",
     instructionsNote: "The conversation goes on; replies follow the new instructions from your next message.",
     saved: "Saved. They apply from your next message.",
+    files: "Files…", filesLabel: "Files of {{title}}", filesLoading: "Reading the folder…", filesFailed: "Couldn't read the folder. Try again.",
+    filesEmpty: "Nothing here yet. What the project and its tasks make for you to open shows up here.",
+    filesMore: "There is more in the folder than is listed here.",
+    filesWhere: "{{path}} in the workspace · {{size}}", filesLarge: "That is a lot: ask the project to clear out what it no longer needs.",
+    deleteProjectFiles: "Its files stay too, in project-files/ in the workspace.",
     model: "Model…", rename: "Rename…", changeIcon: "Change icon…", delete: "Delete…",
     iconLabel: "Icon", iconDefault: "Default icon", iconTyped: "Or type an emoji", iconFor: "Icon for {{title}}",
     icons: {

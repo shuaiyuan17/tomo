@@ -26,7 +26,7 @@ describe("controls animate paint, not layout", () => {
     await i18n.changeLanguage("en");
     const file = new File(["x"], "a.png", { type: "image/png" });
     const html = renderToStaticMarkup(<AttachmentTray filesOn={false} onRetry={() => {}} onRemove={() => {}}
-      items={[{ key: "a", file, preview: "blob:a", status: "uploading", progress: 0.4 }]} />);
+      items={[{ key: "a", home: "owner", file, preview: "blob:a", status: "uploading", progress: 0.4 }]} />);
     expect(html).toContain('aria-valuenow="40"');
     expect(html).toContain("scaleX(0.4)");
     expect(html).not.toMatch(/width:\s*40%/);

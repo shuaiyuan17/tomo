@@ -20,6 +20,7 @@ function access(mine: string[], calls: string[] = []): WebSubsessionAccess {
     get: () => undefined,
     message: () => ({ ok: false, reason: "unknown" }),
     done: () => ({ ok: false, reason: "unknown" }),
+    answer: () => ({ ok: false, reason: "no_question" }),
     owns: (id, ownerKey) => { calls.push(id); return ownerKey === "dm:owner" && mine.includes(id); },
   };
 }

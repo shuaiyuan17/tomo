@@ -3,6 +3,7 @@ import { reportPlace, reportTime } from "../agent/subsessions/record-helpers.js"
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
+import type { WebDecision } from "./decision-protocol.js";
 import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsessionParent, type WebSubsession, type WebSubsessionAttachment, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionDoneStep, type WebSubsessionEarlierReport, type WebSubsessionPastReport, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
@@ -50,7 +51,7 @@ function clip(text: string, limit: number): Clipped {
 }
 
 /** `background`: only a waiting(external) task carries it. `model`: resolved. `agent`: an acp task's label. */
-export interface SubsessionLive { background?: boolean; answering?: boolean; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
+export interface SubsessionLive { background?: boolean; answering?: boolean; /** Its question with options, for its own page. */ question?: { decision: WebDecision; asksOwner: boolean }; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
 
 /** An acp agent's label is the owner's config text: kept short in the rail. */
 const AGENT_LABEL_LIMIT = 40;
@@ -133,8 +134,8 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     id: record.id,
     title: clip(record.title, TITLE_LIMIT).text,
     status,
-    // A question is the owning session's to answer: it does not wait on the owner.
-    ...(status === "waiting" && record.waitingOn && !record.askViaMain ? { waitingOn: record.waitingOn } : {}),
+    // A question is the owning session's to answer: it waits on the owner only once that session asked them.
+    ...(status === "waiting" && record.waitingOn && (!record.askViaMain || live.question?.asksOwner) ? { waitingOn: record.waitingOn } : {}),
     ...(action ? { ownerAction: clip(action, OWNER_ACTION_MAX).text, reportSeq: reportNumber(record) } : {}),
     ...(step ? { step: clip(step, PLAN_STEP_MAX).text } : {}),
     ...(result ? { result } : {}),
@@ -266,6 +267,7 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
     ...(brief.cut ? { briefTruncated: true } : {}),
     ...(record.quote?.length ? { quote: record.quote.map((line) => clip(line, QUOTE_LIMIT).text) } : {}),
     ...(record.waitingReason ? { waitingReason: clip(record.waitingReason, PROGRESS_TEXT_MAX).text } : {}),
+    ...(live.question && view.status === "waiting" ? { decision: live.question.decision } : {}),
     conversation: record.conversation.map((entry) => ({
       seq: entry.seq, at: entry.at, from: entry.from, kind: entry.kind, text: clip(entry.text, ENTRY_LIMIT).text,
       ...(entry.files ? { files: entry.files } : {}),

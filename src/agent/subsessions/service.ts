@@ -1503,7 +1503,8 @@ export class SubsessionService {
         if (answered.note) this.speech.withdrawMessageNote(outcome.record.parentKey, (n) => messageNoteNameOf(n) === answered.note);
       } else if (outcome.ok && ask && !sameQuestion(ask, outcome.record.askViaMain)) {
         this.speech.retractQuestion(outcome.record, ask, event === "owner_message" ? "the owner wrote to it directly"
-          : outcome.record.askViaMain ? "it asked a new question" : `it is ${outcome.record.status} now`);
+          : outcome.record.askViaMain ? "it asked a new question" : `it is ${outcome.record.status} now`,
+        event === "owner_message" && this.deps.questions?.pickForTask(id, ask.at) !== undefined);
       }
     };
     return { outcome, after };

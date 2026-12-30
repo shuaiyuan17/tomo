@@ -147,7 +147,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     choose: async (decision, option) => {
       const { bootstrap: now } = store.getState();
       if (!now) throw new Error("not connected");
-      store.applyDecision(await answerDecision(decision.id, option, now, () => store.refreshBootstrap()));
+      store.applyDecision(await answerDecision(decision.id, option, undefined, now, () => store.refreshBootstrap()));
     },
     showMessage: (id) => {
       const message = messages.current.find((m) => m.id === id);

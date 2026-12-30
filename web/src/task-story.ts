@@ -1,4 +1,4 @@
-import type { WebSubsessionAttachment, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
+import type { WebDecision, WebSubsessionAttachment, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
 import { DONE_STEPS_KEEP } from "../../src/agent/subsessions/types.js";
 import { plainWords } from "./left-facts.js";
 
@@ -108,13 +108,15 @@ export function planOf(detail: WebSubsessionDetail): Plan | undefined {
 /** The first line with a word in it (a rule has none), as it reads. */
 const firstLine = (text: string) => { const line = text.split("\n").find((each) => /[\p{L}\p{N}]/u.test(each)); return line && plainWords(line); };
 /**
- * The task in one line, for where the rest is out of sight: the question it waits on its owner for (the
- * conversation ends on it); else what its report asks of them; else the step it is on, as "step 4 of 5";
+ * The task in one line, for where the rest is out of sight: the question whose options its page shows
+ * (`decision`); else the one it waits on its owner for (the conversation ends on it); else what its report asks of them; else the step it is on, as "step 4 of 5";
  * else its latest report's first line.
  */
-export type Now = { kind: "question"; text: string } | { kind: "ask"; text: string } | { kind: "step"; at: number; total: number; text: string } | { kind: "report"; report: StoryReport; text: string };
-export function nowOf(detail: WebSubsessionDetail, asks: string | undefined): Now | undefined {
-  const question = endsWithQuestion(detail) ? firstLine(detail.conversation.at(-1)!.text) : undefined;
+export type Now = { kind: "question"; text: string } | { kind: "choice"; text: string } | { kind: "ask"; text: string } | { kind: "step"; at: number; total: number; text: string } | { kind: "report"; report: StoryReport; text: string };
+export function nowOf(detail: WebSubsessionDetail, asks: string | undefined, decision?: WebDecision): Now | undefined {
+  const choice = decision?.state === "open" ? firstLine(decision.question) : undefined;
+  if (choice) return { kind: "choice", text: choice };
+  const question = !decision && endsWithQuestion(detail) ? firstLine(detail.conversation.at(-1)!.text) : undefined;
   if (question) return { kind: "question", text: question };
   if (asks !== undefined) return { kind: "ask", text: asks };
   const plan = planOf(detail);

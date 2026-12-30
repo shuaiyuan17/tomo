@@ -110,6 +110,10 @@ describe("what the task is now", () => {
     expect(nowOf(asks, undefined)).toEqual({ kind: "question", text: "A or B?" });
     // Waiting on its owner with no question said: the step it is on, as the header says why it waits.
     expect(nowOf({ ...asks, conversation: talk }, undefined)).toMatchObject({ kind: "step" });
+    // With options it is answered on the first part, and picked it asks nothing more.
+    const choice = { id: 1, sessionId: "s", question: "A or B?", options: [{ label: "A" }, { label: "B" }], state: "open" as const };
+    expect(nowOf(asks, undefined, choice)).toEqual({ kind: "choice", text: "A or B?" });
+    expect(nowOf(asks, undefined, { ...choice, state: "picked", picked: [0] })).toMatchObject({ kind: "step" });
     expect(nowOf(again, "Merge #3")).toEqual({ kind: "ask", text: "Merge #3" });
     expect(nowOf(working, undefined)).toEqual({ kind: "step", at: 2, total: 3, text: "Test" });
     // No step marked in progress: the next one.

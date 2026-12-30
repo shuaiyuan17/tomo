@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, ChevronDown, ChevronRight, FileText, ListChecks, RotateCcw } from "lucide-react";
-import type { WebSubsession, WebSubsessionDetail } from "../../src/web/protocol.js";
+import type { WebDecision, WebSubsession, WebSubsessionDetail } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Reveal } from "@/components/ui/collapsible";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { StoryScroll } from "./story-scroll.js";
-import { isWorkingState, subsessionState } from "./subsessions.js";
+import { asksOwner, isWorkingState, subsessionState } from "./subsessions.js";
 import { Ask, Entry, Foot, PlanCard, ReportCard, Updates, When, numbered, type FootPanel } from "./task-story-view.js";
 import { nowOf, planOf, reportKey, reportsOf, storyEnded, talkLines, type Marker, type Now, type Plan, type StoryReport } from "./task-story.js";
+import { Question, type ChooseOption } from "./question.js";
 import { useTranslation } from "./i18n/index.js";
 
 /**
@@ -54,24 +56,40 @@ function place(part: HTMLElement, where: Where | Line | number): HTMLElement {
   return report?.querySelector<HTMLElement>("[tabindex='-1']") ?? report?.querySelector("button") ?? part;
 }
 
+/** The question the task waits on, to be answered here. Once the task goes on it closes up: the pick is in the conversation. */
+function AskedQuestion({ decision, onChoose }: { decision: WebDecision | undefined; onChoose: ChooseOption }) {
+  const [last, setLast] = useState(decision);
+  if (decision && decision !== last) setLast(decision);
+  const box = useRef<HTMLDivElement>(null);
+  // The row a keyboard was on goes with it.
+  useLayoutEffect(() => {
+    if (!decision && box.current?.contains(document.activeElement)) box.current.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
+  }, [decision]);
+  if (!last) return null;
+  const question = { ...last };
+  // The page's own title says whose question it is.
+  delete question.task;
+  return <div ref={box} data-testid="subsession-question"><Reveal open={!!decision} className="pb-4"><Question key={last.id} decision={question} onChoose={onChoose} /></Reveal></div>;
+}
+
 /**
  * What the task is now, top to bottom by what its reader wants first: what it asks of the owner; its report
  * (the latest) unless a plan is under way; its plan, once; what it decided; and in one small line its brief,
  * its earlier reports and its context.
  */
-function StatusBody({ id, detail, plan, asks, running, button, report }: { id: string; detail: WebSubsessionDetail; plan: Plan | undefined; asks: string | undefined; running: boolean; button: ReactNode; report: ReturnType<typeof useReports> }) {
+function StatusBody({ id, detail, plan, asks, running, button, report, decision, onChoose }: { id: string; detail: WebSubsessionDetail; decision: WebDecision | undefined; onChoose: ChooseOption; plan: Plan | undefined; asks: string | undefined; running: boolean; button: ReactNode; report: ReturnType<typeof useReports> }) {
   /** What was asked stays, greyed, once it is answered: its reader's place does not jump. */
   const [asked, setAsked] = useState<{ text: string; of: string | undefined }>();
   const { latest, lead } = report;
   if (asks !== undefined && (asked?.text !== asks || asked.of !== latest)) setAsked({ text: asks, of: latest });
   const ask = asks !== undefined ? asks : asked && asked.of === latest && storyEnded(detail) ? asked.text : undefined;
-  return <div data-status-parts className="flex flex-col gap-4">
+  return <><AskedQuestion decision={decision} onChoose={onChoose} /><div data-status-parts className="flex flex-col gap-4">
     {ask !== undefined ? <Ask text={ask} asks={asks !== undefined} button={button} /> : null}
     {lead ? <div data-testid="subsession-report" data-round={lead.round} data-report={reportKey(lead)}><ReportCard id={id} report={lead} title={numbered(lead)} /></div> : null}
     {plan ? <PlanCard plan={plan} running={running} /> : null}
     <Updates updates={detail.updates} compactions={detail.compactions} />
     <Foot id={id} detail={detail} reports={report.earlier} panel={report.panel} opened={report.opened} led={report.led} onPanel={report.toggle} onReport={report.show} />
-  </div>;
+  </div></>;
 }
 
 const NOW_LINE = "flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-meta transition-colors focus-visible:outline-offset-[-2px]";
@@ -91,7 +109,7 @@ function NowLine({ task, now, plan, running, onGo }: { task: WebSubsession; now:
   const state = subsessionState(task);
   const opens = now.kind === "step" && !!plan;
   const shown = open && opens;
-  const asks = now.kind === "ask" || now.kind === "question";
+  const asks = now.kind === "ask" || now.kind === "question" || (now.kind === "choice" && asksOwner(state));
   useEffect(() => {
     if (!shown) return;
     const away = (event: Event) => { if (event.target instanceof Node && !box.current?.contains(event.target)) setOpen(false); };
@@ -279,7 +297,9 @@ function useTab(first: Tab | undefined): readonly [Tab, (tab: Tab) => void] {
   if (first && !chosen) setChosen(first);
   return [chosen ?? "status", setChosen];
 }
-const firstPart = (detail: WebSubsessionDetail, asks: string | undefined, sending: readonly string[]): Tab => storyEnded(detail) || asks !== undefined || (detail.conversation.length === 0 && sending.length === 0) ? "status" : "talk";
+/** What the first part begins with, by name: the question it waits on, else what the reports say. */
+const leadOf = (decision: WebDecision | undefined, first: string) => decision ? `question ${decision.id}` : first;
+const firstPart = (detail: WebSubsessionDetail, asks: string | undefined, choice: boolean, sending: readonly string[]): Tab => storyEnded(detail) || asks !== undefined || choice || (detail.conversation.length === 0 && sending.length === 0) ? "status" : "talk";
 
 /** The two parts as tabs. On each, what waits there unseen: a report that came, a question the task asks. */
 function PartTabs({ uid, tab, onTab, said, unseen, asked }: { uid: string; tab: Tab; onTab: (tab: Tab) => void; /** How much was said. */ said: number; unseen: boolean; asked: boolean }) {
@@ -294,7 +314,7 @@ function PartTabs({ uid, tab, onTab, said, unseen, asked }: { uid: string; tab: 
   </Tabs>;
 }
 
-export function SplitPage({ id, task, detail, note, asks, running, button, tail, sending, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined;
+export function SplitPage({ id, task, detail, decision, onChoose, note, asks, running, button, tail, sending, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; /** The question with options it waits on. */ decision: WebDecision | undefined; onChoose: ChooseOption;
   /** Said while there is nothing to show: it stands where what the task is now will. */ note: ReactNode; asks: string | undefined; running: boolean; /** The Done of what it asks. */ button: ReactNode;
   /** What ends the conversation: the messages on their way, and that the task is looking at one. */ tail: ReactNode; /** Those messages, by request id, and what they are drawn from. */ sending: readonly string[]; pending: unknown;
   /** The page's header, which stays. */ children: ReactNode }) {
@@ -309,11 +329,11 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
   const lines = useMemo(() => detail ? talkLines(detail) : [], [detail]);
   const reports = useMemo(() => detail ? reportsOf(detail) : [], [detail]);
   const plan = useMemo(() => detail ? planOf(detail) : undefined, [detail]);
-  const first = detail && firstPart(detail, asks, sending);
+  const first = detail && firstPart(detail, asks, decision?.state === "open", sending);
   const shown = useTab(first);
   const [tab] = shown;
   const report = useReports(detail, reports, plan, wide || tab === "status");
-  const parts = useParts(first, shown, wide, status, talk, report.first);
+  const parts = useParts(first, shown, wide, status, talk, leadOf(decision, report.first));
   const go = (part: Tab, where?: Where, focus = false) => { parts.go(part, where, focus); if (part === "status") report.seen(); };
   // A message sent from here is shown where it goes: at the end of the conversation.
   const [sent, setSent] = useState(sending);
@@ -321,10 +341,10 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
     if (sending.some((each) => !sent.includes(each))) go("talk", "end");
     setSent(sending);
   }
-  const now = detail ? nowOf(detail, asks) : undefined;
+  const now = detail ? nowOf(detail, asks, decision) : undefined;
   const question = now?.kind === "question";
   const { openMarker, onNow, offer } = leads(report, go, { report: t("subsession.newReport"), plan: t("subsession.split.newPlan") });
-  return <StoryScroll scroller={status} drawn={[task, detail, report.lead, asks]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
+  return <StoryScroll scroller={status} drawn={[task, detail, report.lead, asks, decision]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
     <StoryScroll scroller={talk} drawn={[task, detail, lines, pending]} story={{ items: lines }} sending={sending} opensAtEnd frame={parts.frame}>
       <div ref={root} className="flex min-h-0 flex-1 flex-col" data-testid="subsession-split" data-wide={wide || undefined}>
         {children}
@@ -334,7 +354,7 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
           <div {...panelProps(uid, "status", wide, t("subsession.split.status"))} data-testid="subsession-status" className={cn("relative min-h-0 min-w-0 flex-col", wide ? "flex w-[46%] max-w-[26rem] shrink-0" : tab === "status" ? "flex flex-1" : "hidden")}>
             <div ref={statusRef} className={SCROLL} data-testid="subsession-status-scroll" onScroll={(event) => { if (event.currentTarget.clientHeight > 0 && event.currentTarget.scrollTop <= 0) report.atTop(); }} tabIndex={0} aria-label={t("subsession.split.status")}>
               {/* One element from the first render on: the scroll keeper watches its size, and would be left watching a note that is gone. */}
-              <div>{detail ? <StatusBody id={id} detail={detail} plan={plan} asks={asks} running={running} button={button} report={report} />
+              <div>{detail ? <StatusBody id={id} detail={detail} plan={plan} asks={asks} running={running} button={button} report={report} decision={decision} onChoose={onChoose} />
                 : <div className="px-1.5">{note}</div>}</div>
             </div>
             <Offer label={offer?.label} onTake={() => offer?.take()} />

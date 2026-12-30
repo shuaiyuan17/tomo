@@ -13,7 +13,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { mockSdk } from "../helpers/agent-harness.js";
-import { agent, browser, page, provider, url, useChatPage } from "./chat-harness.js";
+import { agent, browser, channel, page, provider, url, useChatPage } from "./chat-harness.js";
 
 useChatPage();
 
@@ -157,4 +157,38 @@ it("on a phone: rows a finger can hit, as wide as the page allows, and a tap pic
   expect(moving).toEqual([]);
   await browserExpect(optionsOn(page)).toHaveAttribute("data-state", "picked");
   expect(provider.sent.length).toBe(1);
+});
+
+it("a task's question on its page and in the conversation at once: a pick on the page goes into the task, and closes both", async () => {
+  mockSdk.responseFn = () => "NO_REPLY";
+  // Both channels are up already; tasks run only once the agent is.
+  channel.start = async () => {};
+  provider.start = async () => {};
+  await agent.start();
+  const service = agent.subsessions!;
+  expect(service.spawn("dm:owner", { title: "Book the venue", brief: "Book it." }).ok).toBe(true);
+  await vi.waitFor(() => expect(service.get("s1")?.lastTurnAt).toBeDefined(), 10_000);
+  expect(await service.ask("task:s1", "Which place should I book?", { options: OPTIONS })).toMatchObject({ ok: true });
+  const phone = await device({ viewport: { width: 375, height: 780 }, hasTouch: true, isMobile: true });
+  const { ownerQuestions } = (agent as unknown as { parts: { ownerQuestions: { ask(key: string, input: object): Promise<{ ok: boolean }> } } }).parts;
+
+  const row = page.locator('[data-subsession-row="s1"]');
+  if (!await row.isVisible()) await page.getByRole("button", { name: /^Tasks/ }).click();
+  // Tomo has it, the owner was not asked.
+  await browserExpect(row).not.toHaveAttribute("data-asks", "true");
+  expect((await ownerQuestions.ask("dm:owner", { task: "s1" })).ok).toBe(true);
+  await browserExpect(row).toHaveAttribute("data-asks", "true");
+  await row.getByRole("button").click();
+  const onTask = page.getByTestId("subsession-question");
+  await browserExpect(onTask.getByRole("button")).toHaveCount(3);
+  await browserExpect(option(phone, "The hall")).toBeVisible();
+
+  await onTask.getByRole("button", { name: "The hall" }).click();
+  await browserExpect(optionsOn(phone)).toHaveAttribute("data-state", "picked");
+  await browserExpect(page.getByTestId("subsession-status").getByRole("group", { name: "Which place should I book?" })).toHaveCount(0);
+  await page.getByTestId("subsession-tab-talk").click();
+  await browserExpect(page.getByTestId("subsession-talk").locator('[data-from="owner"]')).toContainText("The hall");
+  const readBy = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text).join("\n");
+  await browserExpect.poll(() => readBy("task:s1")).toContain("[The owner picked option 2");
+  expect(readBy("dm:owner")).not.toContain("[The owner picked option");
 });

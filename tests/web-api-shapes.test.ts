@@ -511,6 +511,11 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     expect((await service.ask("task:s4", "Merge it?", { options: choices })).ok).toBe(true);
     const ofTask = await askOwner({ task: "s4" });
     await write("POST /api/v1/decisions/:id/answer", "POST", `/api/v1/decisions/${ofTask}/answer`, { requestId: randomUUID(), option: 1 });
+    await read("GET /api/v1/subsessions/:id", "/api/v1/subsessions/s4?groups=1");
+    // Asked again, with one recommended, and picked on the task's own page.
+    expect((await service.ask("task:s4", "Merge it now?", { options: choices, recommended: 0 })).ok).toBe(true);
+    const onPage = await read<{ decision: { id: number } }>("GET /api/v1/subsessions/:id", "/api/v1/subsessions/s4?groups=1");
+    await write("POST /api/v1/decisions/:id/answer", "POST", `/api/v1/decisions/${onPage.decision.id}/answer`, { requestId: randomUUID(), option: 1, to: "task" });
     const inWords = await askOwner({ question: "Which venue?", options: choices, recommended: 1 });
     await send({ text: "Neither, keep looking" });
     await write("POST /api/v1/decisions/:id/answer", "POST", `/api/v1/decisions/${inWords}/answer`, { requestId: randomUUID(), option: 0 });

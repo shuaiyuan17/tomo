@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { AllDeps } from "../../all-deps.js";
 import type { Channel } from "../../channels/types.js";
 import type { WebSubsessionAccess, WebSubsessionScope } from "../../channels/web.js";
+import { decisionView } from "../../channels/web-decisions.js";
 import { config } from "../../config.js";
 import { EFFORT_LEVELS, type EffortLevel } from "../../config/models.js";
 import { redactionReady } from "../../credentials/redactor.js";
@@ -27,6 +28,7 @@ import { createTaskBridgeHost } from "../acp/task-bridge-wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "../acp/wiring.js";
 import type { LiveSessionManager } from "../live-session-manager.js";
 import { createManagedBackend } from "../managed/wiring.js";
+import type { OwnerQuestions } from "../owner-questions.js";
 import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "../pending-notes-queue.js";
 import { profileQuotaReading } from "../profile-usage.js";
 import type { SessionContext } from "../sdk-options.js";
@@ -68,7 +70,7 @@ export interface SubsessionWiringDeps {
   notifyOwner: (text: OwnerText) => Promise<boolean>;
   queuePendingNote: (key: string, note: string) => boolean;
   runRelayTurn: (body: string, parentKey: string, turnKind: OwnerText, taskId?: string) => Promise<void>;
-  questions: NonNullable<SubsessionServiceDeps["questions"]>;
+  questions: NonNullable<SubsessionServiceDeps["questions"]> & Pick<OwnerQuestions, "onTaskPage" | "choiceForTask" | "taskQuestionView">;
   hasBackgroundWork: (key: string) => boolean;
   isStopping: () => boolean;
   /** Files a report attachment (SubsessionServiceDeps.fileAttachment). */
@@ -198,10 +200,17 @@ export class SubsessionWiring {
         : service.modelOf(record) ?? config.model;
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
+    // Of the owner's own conversation only: a group's or a project's question is its session's to answer.
+    const questionOf = (record: SubsessionRecord): Pick<SubsessionLive, "question"> => {
+      if (record.status !== "waiting" || !record.askViaMain || record.parentKey !== this.deps.router.ownerSessionKey()) return {};
+      const asked = this.deps.questions.onTaskPage(record.id, record.askViaMain.at);
+      return asked ? { question: { decision: decisionView(asked.view, webSessionId(record.parentKey)), asksOwner: asked.asksOwner } } : {};
+    };
     const live = (record: SubsessionRecord): SubsessionLive => ({
       ...modelAndBackground(record),
       answering: service.answering(record),
       pullRequests: this.pullRequests?.view(record),
+      ...questionOf(record),
     });
     // The owner's view: their own tasks, and every group's (each named as the sessions list names its chat) and
     // every project's when the client asked for them (`groups`, `projects`): an older client would show another
@@ -264,6 +273,27 @@ export class SubsessionWiring {
         if (!result.duplicate) log.info({ channel: "web", task: result.record.id, status: result.record.status, group: scope !== seen.scope }, "Owner message handed to a sub-session");
         const task = subsessionView(result.record, seen, Date.now(), working(result.record.sessionKey), live(result.record));
         return task ? { ok: true, duplicate: result.duplicate, task } : { ok: false, reason: "unknown" };
+      },
+      answer: (id, option, requestId) => {
+        const scope = this.deps.router.ownerSessionKey();
+        if (!scope) return { ok: false, reason: "no_question" };
+        try {
+          const { questions } = this.deps;
+          const choice = questions.choiceForTask(id, option, scope);
+          if (choice === "unknown") return { ok: false, reason: "no_question" };
+          if (choice === "no_option") return { ok: false, reason: "no_option" };
+          if (choice !== "over") {
+            const { task, label, line, pick } = choice;
+            const result = service.ownerMessage(scope, task, label, { messageId: `web:${requestId}`, source: "panel", line, also: pick });
+            if (!result.ok) return { ok: false, reason: result.reason };
+            log.info({ channel: "web", task, option: option + 1 }, "The owner picked an option on a sub-session's page");
+          }
+          const now = questions.taskQuestionView(id);
+          return now ? { ok: true, decision: decisionView(now, webSessionId(scope)) } : { ok: false, reason: "no_question" };
+        } catch (err) {
+          log.warn({ err, id }, "A pick on a sub-session's page could not be taken");
+          return { ok: false, reason: "unreadable" };
+        }
       },
       done: (id, report, asked) => {
         const seen = viewer(asked);

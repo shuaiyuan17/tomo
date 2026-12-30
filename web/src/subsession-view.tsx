@@ -1,7 +1,7 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
 import { ArrowLeft, ArrowUp, Check, ChevronUp } from "lucide-react";
-import type { WebSubsession, WebSubsessionDetail, WebTask } from "../../src/web/protocol.js";
+import type { WebDecision, WebSubsession, WebSubsessionDetail, WebTask } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,6 +15,7 @@ import { ModelBadge } from "./model-badge.js";
 import { isShellTask, shellLabel } from "./shell.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { SplitPage } from "./subsession-split.js";
+import type { ChooseOption } from "./question.js";
 import { endsWithQuestion, ownerWroteLast } from "./task-story.js";
 import { OWNER_BUBBLE, When } from "./task-story-view.js";
 import { createCompositionGuard } from "./compose-keys.js";
@@ -52,7 +53,7 @@ type Status = "loading" | "ready" | "gone" | "error";
 export interface SubsessionWork { running: number; latest: WebTask | undefined; rows: ReactNode }
 
 /** One sub-session in the Tasks rail; writing to it is `/s <id> …` in the DM. Re-read on `revision`. What is shown, and where: task-story.ts, subsession-split.tsx. */
-export function SubsessionView({ summary, revision, onBack, send, done, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone;
+export function SubsessionView({ summary, revision, onBack, send, done, decisions, choose, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone; decisions?: Record<number, WebDecision> | undefined; choose?: ChooseOption | undefined;
   /** What it runs in the background, as rows the rail draws; absent when nothing runs. */
   work?: SubsessionWork | undefined }) {
   const { t } = useTranslation("tasks");
@@ -108,14 +109,17 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
     });
   };
   const asks = subsessionAsk(shown);
+  const onChoose = useCallback<ChooseOption>(async (question, option) => { await choose?.(question, option); setReload((n) => n + 1); }, [choose]);
   const markDone = done && ((report: number) => {
     setMarking({ answers: asked });
     void done(id, report).then((task) => { setMarking(undefined); setMarked({ task, report }); setReload((n) => n + 1); },
       (error: unknown) => { setMarking({ answers: asked, error: doneErrorKey(error) }); });
   });
   const context = contextReading(shownContext(detail, current));
+  // As this reading has it, unless the page heard since how it stands.
+  const decision = choose && detail?.decision && (decisions?.[detail.decision.id] ?? detail.decision);
   // What it waits for, unless that is the question the page ends on; of a failed task, why it failed.
-  const reason = state === "waitingOwner" || state === "waiting" ? (detail && endsWithQuestion(detail) ? undefined : detail?.waitingReason)
+  const reason = state === "waitingOwner" || state === "waiting" ? (decision || (detail && endsWithQuestion(detail)) ? undefined : detail?.waitingReason)
     : state === "failed" ? detail?.updates?.flatMap((update) => update.kind === "milestone" && update.milestone === "failed" ? [update.reason] : [])[0] : undefined;
   // Sent ones the conversation now has are done with.
   useEffect(() => {
@@ -137,7 +141,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
         className="gap-1 px-2">
         <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
     </div>
-    <SplitPage id={id} task={current} detail={detail} asks={asks} running={running} sending={sending} pending={pending}
+    <SplitPage id={id} task={current} detail={detail} decision={decision} onChoose={onChoose} asks={asks} running={running} sending={sending} pending={pending}
       note={!detail && <p className="m-0 text-ui text-muted-foreground" role="status">{status === "loading" ? t("note.loading") : status === "gone" ? t("subsession.gone") : t("note.error")}</p>}
       button={markDone && report !== undefined && <MarkDone onClick={() => markDone(report)} />}
       tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} /></li>)}

@@ -140,6 +140,10 @@ export interface WebSubsessionAccess {
   message(id: string, text: string, requestId: string, scope?: WebSubsessionScope):
     | { ok: true; duplicate: boolean; task: WebSubsession }
     | { ok: false; reason: "unknown" | "ended" | "full" | "unreadable" | "secret" | "unchecked" };
+  /** The owner picked an option on the page of the task that asks (OwnerQuestions.choiceForTask). `decision`: the question as it then stands, whatever settled it. */
+  answer(decision: number, option: number, requestId: string):
+    | { ok: true; decision: WebDecision }
+    | { ok: false; reason: keyof typeof SUBSESSION_REFUSAL | "no_question" | "no_option" };
   /** The owner did what report `report` asked: exactly `/s <id> done <report>` (SubsessionService.markDone). */
   done(id: string, report: number, scope?: WebSubsessionScope):
     | { ok: true; task: WebSubsession }
@@ -430,6 +434,8 @@ export class WebChannel implements Channel {
     this.questions?.onChange((view) => {
       const sessionId = this.sessionId(view.conversation);
       if (sessionId) this.publishQuietly({ type: "decision", decision: decisionView(view, sessionId) });
+      // Whether the task waits on the owner follows from its question, which is not in the task's own record.
+      if (view.task !== undefined) this.publishSubsessionsChanged();
     });
     this.journal = options.journal;
     if (this.journal) { this.restore(this.journal); this.reopenCutOff(); }
@@ -612,6 +618,7 @@ export class WebChannel implements Channel {
    * the look and the pick.
    */
   answerDecision(id: number, input: WebDecisionAnswer): WebDecisionResult {
+    if (input.to === "task") return this.answerOnTaskPage(id, input);
     const { ownerId } = this.admittedTarget({});
     const { requestId, option } = input;
     const digest = choiceDigest(id, option);
@@ -643,6 +650,23 @@ export class WebChannel implements Channel {
     const after = this.decision(id);
     if (after.state === "open") throw new WebError(503, "ingress_refused");
     return { decision: after };
+  }
+
+  /** The pick goes into the task, as the owner's message there does: no request, no receipt. */
+  private answerOnTaskPage(id: number, { option, requestId }: WebDecisionAnswer): WebDecisionResult {
+    const result = this.writableSubsessions().answer(id, option, requestId);
+    if (result.ok) return { decision: result.decision };
+    if (result.reason === "no_question") throw new WebError(404, "decision_unknown");
+    if (result.reason === "no_option") throw new WebError(400, "invalid_answer");
+    const [status, code] = SUBSESSION_REFUSAL[result.reason];
+    throw new WebError(status, code);
+  }
+
+  private writableSubsessions(): WebSubsessionAccess {
+    if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
+    if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
+    if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
+    return this.subsessionAccess;
   }
 
   /** Refuses a new request the snapshot has no room for; at the receipt cap, the oldest settled one the owner is not owed goes. */
@@ -1176,20 +1200,14 @@ export class WebChannel implements Channel {
    * repeated request id) before this returns.
    */
   messageSubsession(id: string, input: SubsessionMessageInput, scope: WebSubsessionScope = {}): WebSubsessionMessageResult {
-    if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
-    if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
-    if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
-    const result = this.subsessionAccess.message(id, input.text, input.requestId, scope);
+    const result = this.writableSubsessions().message(id, input.text, input.requestId, scope);
     if (!result.ok) { const [status, code] = SUBSESSION_REFUSAL[result.reason]; throw new WebError(status, code); }
     return { status: result.duplicate ? "duplicate" : "delivered", task: result.task };
   }
 
   /** As `/s <id> done <report>`. `report` is the one whose ask the page showed, so a newer ask is never cleared. */
   markSubsessionDone(id: string, input: SubsessionDoneInput, scope: WebSubsessionScope = {}): WebSubsessionDoneResult {
-    if (this.closed || this.tornDown) throw new WebError(503, "ingress_closed");
-    if (!this.subsessionAccess) throw new WebError(503, "subsessions_unavailable");
-    if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
-    const result = this.subsessionAccess.done(id, input.report, scope);
+    const result = this.writableSubsessions().done(id, input.report, scope);
     if (!result.ok) { const [status, code] = SUBSESSION_DONE_REFUSAL[result.reason]; throw new WebError(status, code); }
     return { task: result.task };
   }

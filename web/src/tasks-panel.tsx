@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ListChecks, X } from "lucide-react";
-import type { WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
+import type { WebDecision, WebSession, WebSubsession, WebTask } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
@@ -19,6 +19,7 @@ import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, PlaceTitlesContext, railSubsessionSplit, rowPlace, subsessionAsk, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
+import type { ChooseOption } from "./question.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
 import { plainWords } from "./left-facts.js";
@@ -31,7 +32,7 @@ const loadSubagentView = chunk(() => import("./subagent-view.js"));
 const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
 
 /** `revision`: an open chat re-reads on it. */
-export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }
+export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone; /** What the page was last told of each question with options, and the pick of one on a task's page. */ decisions?: Record<number, WebDecision>; choose?: ChooseOption }
 
 /** The list offers nothing to act on; an opened task of the owner conversation can be stopped or backgrounded (`control`). */
 export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub, onShowAmbient }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
@@ -132,7 +133,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     {over && taskView}
     <div className={cn("relative flex min-h-0 flex-1 flex-col", over ? "hidden" : backToSub === openSub.id && "motion-from-left")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
-      <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done}
+      <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done} decisions={subsessions.decisions} choose={subsessions.choose}
         work={work && work.running > 0 ? { running: work.running, latest: work.latest, rows: <GroupRows scope={`sub/${openSub.id}`} rows={work.rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} /> } : undefined}
         onBack={handleBackFromSub} />
     </div>

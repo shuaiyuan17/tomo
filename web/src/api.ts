@@ -80,9 +80,9 @@ export function decidePermission(id: string, decision: WebPermissionDecision, bo
   return mutate<WebPermissionResult>(`/permissions/${encodeURIComponent(id)}`, "POST", { decision }, bootstrap, refresh);
 }
 
-/** The owner's pick of an option. Answers with the question as it stands: this pick, or what settled it first. */
-export async function answerDecision(id: number, option: number, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebDecision> {
-  return (await mutate<WebDecisionResult>(`/decisions/${id}/answer`, "POST", { requestId: crypto.randomUUID(), option }, bootstrap, refresh)).decision;
+/** The owner's pick of an option. Answers with the question as it stands: this pick, or what settled it first. `to`: told to the task that asks, from its own page. */
+export async function answerDecision(id: number, option: number, to: "task" | undefined, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebDecision> {
+  return (await mutate<WebDecisionResult>(`/decisions/${id}/answer`, "POST", { requestId: crypto.randomUUID(), option, ...(to ? { to } : {}) }, bootstrap, refresh)).decision;
 }
 
 /** The credential card's answer, on its own route (never /messages, so no bubble and no journal). */

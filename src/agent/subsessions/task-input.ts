@@ -143,9 +143,10 @@ export class TaskInput {
   /**
    * The owner wrote to a task (`/s <id> …` or the web panel) from `scope`.
    * `messageId` dedups a replay. On disk when it returns ok; `also` runs in
-   * the same write (a throw fails the delivery).
+   * the same write (a throw fails the delivery). `line`: what the task reads
+   * in place of `text`, which its conversation keeps.
    */
-  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; saidAt?: number; also?: () => void } = {}): OwnerMessageResult {
+  ownerMessage(scope: string, id: string, text: string, opts: { messageId?: string; files?: string[]; source?: "panel"; saidAt?: number; also?: () => void; line?: string } = {}): OwnerMessageResult {
     // Not before restart recovery is done (the caller checks available() too).
     if (!this.host.available()) return { ok: false, reason: "unreadable" };
     let record: SubsessionRecord | undefined;
@@ -160,9 +161,12 @@ export class TaskInput {
     // What a cloud task (or an agent CLI task) is told leaves this machine, as its brief did.
     const problem = record.backend === "managed" || record.backend === "acp" ? this.host.cloudTextProblem([text]) : undefined;
     if (problem) return { ok: false, reason: problem.reason };
+    // Picked in the owner's conversation and not passed on yet: this message ends the wait, so the pick goes with it.
+    const picked = opts.line === undefined && record.askViaMain ? this.deps.questions?.pickForTask(id, record.askViaMain.at) : undefined;
+    const read = opts.line ?? (picked ? `${picked}\n\n${text}` : text);
     let outcome: TransitionOutcome;
     try {
-      outcome = this.deliverInput(id, "owner_message", (_r, answeredAsk) => formatOwnerMessageEvent(text, opts.files, answeredAsk),
+      outcome = this.deliverInput(id, "owner_message", (_r, answeredAsk) => formatOwnerMessageEvent(read, opts.files, answeredAsk),
         { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.host.now() }, (r, answeredAsk) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.host.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),

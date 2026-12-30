@@ -51,7 +51,7 @@ import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWait
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
-import { SpaceFeed, type SpaceFeedDeps } from "./space-feed.js";
+import { SpaceFeed, tellOpenPage, type SpaceFeedDeps } from "./space-feed.js";
 import { compactorAsks, ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
 import { pendingTriggerIsCompact } from "../lcm/compact.js";
@@ -77,6 +77,7 @@ import { OwnerNotices } from "./owner-notices.js";
 import { claudeNotesContext } from "./context-view.js";
 import { groupPromptContext, type GroupPromptContextDeps } from "./group-prompt-context.js";
 import { PendingNotesQueue } from "./pending-notes-queue.js";
+import { createOwnerQuestions } from "./owner-questions.js";
 import { ProactiveSendService, type ProactiveSendDeps } from "./proactive-send.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./restart-coordinator.js";
 import { PushBell } from "./push-bell.js";
@@ -214,7 +215,7 @@ export function buildAgentParts(state: AgentState) {
     push: pushBell, ownerKey: () => (config.owner ? ownerSessionKey(config.owner) : undefined),
   });
   /** What Tomo says in a space unasked (agent/space-feed.ts). */
-  const spaceFeed = new SpaceFeed({ sessions, doorbell, pushBell } satisfies AllDeps<SpaceFeedDeps>);
+  const spaceFeed = new SpaceFeed({ sessions, doorbell, pushBell, changed: (spaceKey) => tellOpenPage(getChannel("web"), spaceKey) } satisfies AllDeps<SpaceFeedDeps>);
   const maintenance = new AgentMaintenance();
   /** The durable inbox (agent/durable-inbox.ts); `inboxCustody` below holds it. */
   const inbox = openInbox();
@@ -706,6 +707,7 @@ export function buildAgentParts(state: AgentState) {
       }),
   } satisfies AllDeps<ProactiveSendDeps>);
 
+  const ownerQuestions = createOwnerQuestions(proactive, (id) => subsessionsNow()?.get(id));
   // Sub-sessions and chat commands.
   /**
    * Where a report's attached files are copied: the web view's store, under the
@@ -723,8 +725,7 @@ export function buildAgentParts(state: AgentState) {
     quotaGate,
     turnRunner,
     liveSessionManager,
-    pendingNotesQueue,
-    wakes,
+    pendingNotesQueue, wakes, questions: ownerQuestions,
     opencodeTasks: runtime.tasks,
     taskScopeIsGroup: (key) => sessionAccess.taskScopeIsGroup(key),
     // Undefined until this wiring is built: its port is set right after.
@@ -852,8 +853,7 @@ export function buildAgentParts(state: AgentState) {
     permissionBroker,
     // Without a relay nothing asks, and the registry stays as it was.
     noteSource: (key, source) => { if (push.available()) sessions.setLastSource(key, source); },
-    mcpOAuthManager,
-    taskRouting,
+    mcpOAuthManager, taskRouting, questions: ownerQuestions,
     custody: inboxCustody,
     queue: inboundQueue,
     isStopping: () => state.stopping,
@@ -890,7 +890,7 @@ export function buildAgentParts(state: AgentState) {
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
-    subsessions, permissionBroker, credentialBroker, projects: projectMessages,
+    subsessions, permissionBroker, credentialBroker, projects: projectMessages, questions: ownerQuestions,
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
     takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
@@ -929,7 +929,7 @@ export function buildAgentParts(state: AgentState) {
     promptVariantFor, opencodeHost, runtime, contextNudger, contextBlock, wakes, handleToolResult,
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
-    proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
+    proactive, subsessionWiring, subsessions, taskRouting, ownerQuestions, commands, inboundTurns, steering,
     inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, usageLimitWakes, toolPorts, groupPolicyPage, mcpWeb, toolImages,
   });
 }

@@ -94,7 +94,7 @@ describe("git that the CLI runs itself, outside the sandbox", () => {
     expect(readFileSync(join(fx.ws, ".git", "config"), "utf8")).toBe("own\n");
     expect(existsSync(join(fx.ws, ".git", "hooks"))).toBe(false);
     expect(sh("mkdir repo && git init -q repo && cd repo && git config user.name a && git config user.email a@example.com && echo x > f && git add f && git commit -qm one && git log --format=%s")).toContain("one");
-  }, 60_000); // git starts slowly where it cannot keep its tool cache
+  }, 60_000); // Apple's git, the first time in a fresh temp folder, has xcodebuild find the SDK: seconds
 });
 
 describe.skipIf(!runs)("a link on the way to a closed place cannot be replaced", () => {

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { HOME_SKILL_VALUES, renderSkillTemplate } from "../src/home/skill.js";
 import { checkHomeScene, PET_MOODS } from "../src/home/check.js";
 import { CONDITIONS, MAX_DEPTH, MAX_OBJECTS, MAX_SIGN_CHARS, REACTIONS, SHAPES, SIGN_VALUES } from "../src/home/scene.js";
+import { MODEL_EXTENSIONS, MODEL_LIMITS } from "../src/home/model.js";
+import { PICTURE_LIMITS } from "../src/home/model-limits.js";
 import { ROUNDED_BOX_EDGE } from "../src/home/geometry.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 import { syncBundledSkills } from "../src/workspace/bundled-skills.js";
@@ -122,6 +124,27 @@ describe("the tomo-home skill", () => {
     expect(RENDERED).toContain('"window": true');
     expect(RENDERED).toContain("conditions hold only when a city is configured");
     expect(RENDERED).toContain("home/assets/");
+    expect(RENDERED).toContain(`may be at most ${PICTURE_LIMITS.side} pixels on its longer side`);
+    expect(RENDERED).toContain(`at most ${PICTURE_LIMITS.side} pixels on its longer side\n`);
+  });
+  it("explains models: optional, how to place one, the limits from the constants, and that one that cannot be used costs only itself", () => {
+    expect(TEMPLATE).toContain("{{home:model-limits}}");
+    expect(RENDERED).toContain('"model": "fern.glb"');
+    expect(RENDERED).toContain(`at most ${MODEL_LIMITS.fileBytes / (1024 * 1024)} MiB, ${MODEL_LIMITS.triangles} triangles, ${MODEL_LIMITS.pieces} separate pieces`);
+    expect(RENDERED).toContain(`and ${MODEL_LIMITS.vertices} points (vertices, summed over the pieces)`);
+    expect(RENDERED).toContain(`each at most ${MODEL_LIMITS.imageSide} pixels a side, ${MODEL_LIMITS.imagePixels} pixels together`);
+    expect(RENDERED).toContain("Normal, metal and other maps are not drawn and count only toward the file's size");
+    expect(RENDERED).toContain(`at most ${MODEL_LIMITS.roomTriangles} triangles, ${MODEL_LIMITS.roomPieces} pieces and ${MODEL_LIMITS.roomVertices} points, counting a model each time it is placed`);
+    expect(RENDERED).toContain(`${MODEL_LIMITS.roomImagePixels} image pixels, each file once`);
+    expect(RENDERED).toContain(`${MODEL_LIMITS.roomBytes / (1024 * 1024)} MiB of files`);
+    for (const name of MODEL_EXTENSIONS) expect(RENDERED).toContain(`\`${name}\``);
+    expect(RENDERED).toContain("the home never fetches anything for a model");
+    expect(RENDERED).toContain("only that model is left out");
+    expect(RENDERED).toContain("Never open a `.glb` with a file tool");
+    // The example in the skill is a part the format accepts.
+    const example = /```json\n(\{ "id": "plant"[^\n]*)\n```/.exec(RENDERED)![1];
+    const result = checkHomeScene({ version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" }, objects: [JSON.parse(example!)] });
+    expect(result.problems).toEqual([]);
   });
   it("an unknown placeholder fails rather than ship as braces", () => {
     expect(() => renderSkillTemplate("{{home:nope}}")).toThrow("Unknown skill placeholder");

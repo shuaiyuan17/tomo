@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { config, CONFIG_PATH, type TomoConfig } from "../config.js";
 import { EFFORT_LEVELS } from "../config/models.js";
+import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../config/subsessions.js";
 import { PROACTIVE_DELIVERY_MODES } from "../config/turns.js";
 import { parseBoolLike } from "../bool-like.js";
 import { withConfigLockSync } from "../config-file.js";
@@ -36,12 +37,56 @@ interface SettingDef {
   options?(): Array<{ value: string; label?: string }>;
   /** Saving the fallback removes the key (as `tomo config` does), so a later default change reaches it. */
   dropAtFallback?: true;
+  /** The key's place in config.json when it is inside a section: [section, key]. */
+  path?: readonly [string, string];
+  /** A value in the file, where the start takes more than a save does. Default: `parse`. */
+  read?(value: unknown): WebSettingValue | undefined;
+  /** A live key whose file value the daemon does not run with (edited by hand since the start) is shown as waiting for a restart. */
+  drifts?: true;
+  /** Why `value` cannot stand beside what else the daemon runs with, or undefined. */
+  conflict?(value: WebSettingValue, cfg: TomoConfig): "above_total" | "below_project" | undefined;
 }
 
 /** As config.ts reads a switch: true/false, or yes/no, on/off, 1/0. */
 const bool = (value: unknown) => parseBoolLike(value);
 const oneOf = <T extends string>(values: readonly T[]) => (value: unknown) => typeof value === "string" && (values as readonly string[]).includes(value) ? value as T : undefined;
 const nullable = (parse: (value: unknown) => WebSettingValue | undefined) => (value: unknown) => value === null ? null : parse(value);
+
+/** A section of config.json (`subsessions: { … }`); empty when the file has none, or something else there. */
+const section = (file: Record<string, unknown>, name: string): Record<string, unknown> => {
+  const held = file[name];
+  return held !== null && typeof held === "object" && !Array.isArray(held) ? held as Record<string, unknown> : {};
+};
+
+/** The most a task limit may be set to here (the file may hold more). */
+const TASK_LIMIT_MAX = 99;
+type TaskLimit = "maxRunning" | "maxOpen" | "maxRunningPerProject" | "maxOpenPerProject";
+/** A number of tasks in the file, as config/subsessions.ts reads one: positive, a fraction cut. */
+const taskCountInFile = (value: unknown): number | undefined => {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+};
+/** A number of tasks sent to be saved: a whole number, nothing rounded for the sender. */
+const taskCount = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= TASK_LIMIT_MAX ? value : undefined;
+/**
+ * A limit on background tasks (`subsessions.<field>`), live: the scheduler
+ * and task_spawn read the running config each time. `total`: the limit for
+ * all tasks this one-project limit may not pass; `project`: the reverse.
+ * Judged against what the daemon runs with, since that is what the saved
+ * value takes effect beside; a file edited by hand since shows as waiting.
+ */
+function taskLimit(key: WebSettingKey, field: TaskLimit, bound: { total: TaskLimit } | { project: TaskLimit }): SettingDef {
+  const other = (cfg: TomoConfig) => (cfg.subsessions as SubsessionConfig)["total" in bound ? bound.total : bound.project];
+  return {
+    key, apply: "live", fallback: DEFAULT_SUBSESSIONS[field], path: ["subsessions", field], parse: taskCount, read: taskCountInFile, drifts: true,
+    running: (cfg) => (cfg.subsessions as SubsessionConfig)[field],
+    conflict: (value, cfg) => {
+      if ("total" in bound) return (value as number) > other(cfg) ? "above_total" : undefined;
+      return (value as number) < other(cfg) ? "below_project" : undefined;
+    },
+  };
+}
 
 /** Built on first use: a test that mocks config.js need not know these lists. */
 let defs: readonly SettingDef[] | undefined;
@@ -64,12 +109,17 @@ const settingDefs = (): readonly SettingDef[] => defs ??= [
   { key: "city", apply: "restart", env: "TOMO_CITY", fallback: null, dropAtFallback: true,
     parse: nullable((value) => typeof value === "string" && value.trim().length > 0 && value.trim().length <= 80 && ![...value].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f) ? value.trim() : undefined),
     running: (cfg) => cfg.city },
+  taskLimit("tasksRunning", "maxRunning", { project: "maxRunningPerProject" }),
+  taskLimit("tasksOpen", "maxOpen", { project: "maxOpenPerProject" }),
+  taskLimit("tasksRunningPerProject", "maxRunningPerProject", { total: "maxRunning" }),
+  taskLimit("tasksOpenPerProject", "maxOpenPerProject", { total: "maxOpen" }),
 ];
 
 /** The value on disk, or what the daemon uses when the file does not say. */
 function fileValue(def: SettingDef, file: Record<string, unknown>): WebSettingValue {
-  if (!Object.hasOwn(file, def.key)) return def.fallback;
-  const parsed = def.parse(file[def.key]);
+  const [holder, name] = def.path ? [section(file, def.path[0]), def.path[1]] : [file, def.key];
+  if (!Object.hasOwn(holder, name)) return def.fallback;
+  const parsed = (def.read ?? def.parse)(holder[name]);
   // A value the start would refuse: shown as the fallback; saving replaces it.
   return parsed === undefined ? def.fallback : parsed;
 }
@@ -89,6 +139,8 @@ export interface WebSettingsDeps {
   env?: NodeJS.ProcessEnv;
   /** Copy config.json aside before it is rewritten (default: the backup /model uses). */
   backup?: () => void;
+  /** A live key just took effect in the running config. */
+  applied?: (key: WebSettingKey) => void;
 }
 
 export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess {
@@ -104,7 +156,7 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
       key: def.key, value, running, apply: def.apply,
       ...(overridden(def) ? { env: def.env! } : {}),
       // A restart key whose file value is not what the daemon started with.
-      pending: def.apply === "restart" && !overridden(def) && !same(value, running),
+      pending: (def.apply === "restart" || !!def.drifts) && !overridden(def) && !same(value, running),
       ...(def.options ? { options: def.options() } : {}),
     };
   };
@@ -127,18 +179,28 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
         withConfigLockSync(path, () => {
           const file = readJsonObjectForRewriteSync(path);
           if (!same(fileValue(def, file), from)) { outcome = { ok: false, error: "changed", setting: shown(def, file) }; return; }
-          if (def.dropAtFallback && same(value, def.fallback)) delete file[def.key];
-          else file[def.key] = value;
+          const conflict = def.conflict?.(value, cfg());
+          if (conflict) { outcome = { ok: false, error: conflict }; return; }
+          const holder = def.path ? (file[def.path[0]] = section(file, def.path[0])) : file;
+          const name = def.path?.[1] ?? def.key;
+          if (def.dropAtFallback && same(value, def.fallback)) delete holder[name];
+          else holder[name] = value;
           (deps.backup ?? backupConfigFile)();
           writeJsonAtomicSync(rewriteTargetSync(path), file, { mode: 0o600 });
-          if (def.apply === "live") (cfg() as unknown as Record<string, unknown>)[def.key] = value ?? def.fallback;
+          if (def.apply === "live") {
+            const running = cfg() as unknown as Record<string, unknown>;
+            (def.path ? running[def.path[0]] as Record<string, unknown> : running)[name] = value ?? def.fallback;
+          }
           outcome = { ok: true, setting: shown(def, file) };
         });
       } catch (err) {
         log.error({ err, key }, "Failed to save a setting from the web");
         return { ok: false, error: "persist_failed" };
       }
-      if (outcome?.ok) log.info({ key }, "Setting changed from the web");
+      if (outcome?.ok) {
+        log.info({ key }, "Setting changed from the web");
+        if (def.apply === "live") deps.applied?.(key);
+      }
       return outcome!;
     },
   };

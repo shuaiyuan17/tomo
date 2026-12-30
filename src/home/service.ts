@@ -144,7 +144,7 @@ export class HomeService {
     this.viewedAt = this.now();
     this.weather.want();
     const view: HomeView = this.store.view();
-    return { scene: view.scene, revision: view.revision, starter: view.starter, ...(view.problems ? { problems: view.problems } : {}), status: this.status() };
+    return { scene: view.scene, revision: view.revision, starter: view.starter, ...(view.problems ? { problems: view.problems } : {}), ...(view.models ? { models: view.models } : {}), ...(view.pictures ? { pictures: view.pictures } : {}), status: this.status() };
   }
 
   /** One more read shortly after a turn ends (TURN_END_RECHECK_MS); the latest end restarts the wait. */

@@ -71,8 +71,8 @@ it("lists each space in its own section with its icon, one click away, and sets 
   const row = spaces().getByRole("button", { name: "Rewrite", exact: true });
   await browserExpect(row).toHaveAttribute("aria-current", "page");
   await browserExpect(row.locator("svg.lucide-pen-line")).toBeVisible();
-  // Nothing to attach a file with: a space has no tools to read one.
-  await browserExpect(page.getByRole("button", { name: /^Attach/ })).toBeDisabled();
+  // Pictures only: a space has no tools to read another file (space-pictures.e2e.ts).
+  await browserExpect(page.getByRole("button", { name: "Attach images" })).toBeEnabled();
   // Not in the conversation picker: it has its own section.
   await page.getByRole("button", { name: /Session/ }).first().click();
   await browserExpect(page.getByRole("menuitemradio")).toHaveCount(1);

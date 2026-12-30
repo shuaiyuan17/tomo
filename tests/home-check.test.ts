@@ -169,13 +169,21 @@ describe("home scene check", () => {
     expect(check((s) => { s.objects[0].at = [-3.2, 0, -2]; }).ok).toBe(true);
   });
 
-  it("pictures must be in home/assets (when the folder is known), usable, and named only there", () => {
-    expect(one((s) => { s.objects.push({ picture: "cat.png", size: [1, 1, 0.02], at: [0, 1, -2.9] }); }, ["dog.png"]))
-      .toContain('picture "cat.png" is not in home/assets/; put the image file there under exactly that name');
+  it("a picture that is not in home/assets (when the folder is known) or cannot be used costs only itself: a warning, and the scene is good", () => {
+    const missing = check((s) => { s.objects.push({ picture: "cat.png", size: [1, 1, 0.02], at: [0, 1, -2.9] }); }, ["dog.png"]);
+    expect(missing).toMatchObject({ ok: true, problems: [] });
+    expect(missing.warnings.join()).toContain('picture "cat.png" is not in home/assets/, so its panel stays empty (the rest of the room is drawn); put the image file there under exactly that name');
     expect(check((s) => { s.objects.push({ picture: "cat.png", size: [1, 1, 0.02], at: [0, 1, -2.9] }); }, ["cat.png"]).ok).toBe(true);
     const refused = checkHomeScene({ ...room(), objects: [...room().objects, { picture: "big.png", at: [0, 1, -2.9] }] },
       { assets: new Set(), refusedAssets: new Map([["big.png", "it is 900 KiB; a picture can be at most 512 KiB"]]) });
-    expect(refused.problems.join()).toContain('picture "big.png" is in home/assets/ but cannot be used: it is 900 KiB');
+    expect(refused).toMatchObject({ ok: true, problems: [] });
+    expect(refused.warnings.join()).toContain('picture "big.png" is in home/assets/ but cannot be used: it is 900 KiB; a picture can be at most 512 KiB. Its panel stays empty (the rest of the room is drawn)');
+    // A folder that could not be listed is another matter: nothing is called missing, and the scene is held.
+    const unknown = checkHomeScene({ ...room(), objects: [...room().objects, { picture: "cat.png", at: [0, 1, -2.9] }] }, { assets: new Set(), assetsUnlistable: true });
+    expect(unknown.ok).toBe(false);
+    expect(unknown.problems).toEqual(["home/assets/ could not be listed, so the pictures and models this scene names cannot be looked at; make the folder readable (it must be an ordinary folder Tomo can open)."]);
+    expect(unknown.warnings.join()).not.toContain("cat.png");
+    expect(checkHomeScene(room(), { assets: new Set(), assetsUnlistable: true }).ok).toBe(true);
   });
 
   it("signs: unknown values are problems; {task} off a visitor and tint without a colour", () => {

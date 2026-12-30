@@ -36,6 +36,7 @@ import { TaskMirror } from "./task-mirror.js";
 import { TaskCompaction } from "./task-compaction.js";
 import { TaskRuntimes } from "./task-runtime.js";
 import { errorMessage } from "../../error-text.js";
+import type { Choices } from "../../owner-questions/options.js";
 
 const STOP_TIMEOUT_MS = 30_000;
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -501,7 +502,7 @@ export class SubsessionService {
   async reply(key: string, text: string): Promise<SpeakResult> { return this.speech.reply(key, text); }
 
   /** task_ask: a question for the owning session, which answers it or asks the owner (TaskSpeech.ask). */
-  async ask(key: string, question: string): Promise<SpeakResult> { return this.speech.ask(key, question); }
+  async ask(key: string, question: string, choices?: Choices): Promise<SpeakResult> { return this.speech.ask(key, question, choices); }
 
   /** Does the wake on `parentKey` read only ends its tasks' origin was told of (OriginReport.quietFor)? */
   wakeIsQuiet(parentKey: string): boolean {
@@ -546,6 +547,11 @@ export class SubsessionService {
       delete r.planRenewed;
     } });
     // The turn that reopened it is running now; its end decides what follows.
+    // Active again with nothing pending to mark a next turn: a "continue" is
+    // owed from this write (task_finish took it back), or a retry after that
+    // turn's result cannot be written plans nothing and the task holds its
+    // slot with no driver (S5).
+    if (outcome.ok) this.runtimes.of(record.id).continueOwed = true;
     return outcome;
   }
 
@@ -748,7 +754,8 @@ export class SubsessionService {
       this.armRegistryRecheck();
       return;
     }
-    let active = this.busyCount(tasks);
+    const busy = this.busyTasks(tasks);
+    let active = busy.length;
     const queued = tasks.filter((t) => t.status === "queued")
       .sort((a, b) => Number(b.resumeNeeded) - Number(a.resumeNeeded) || a.createdAt - b.createdAt);
     const max = this.deps.config().maxRunning;
@@ -758,7 +765,7 @@ export class SubsessionService {
     for (const task of queued) {
       if (!hasNewOwnerInput(task)) continue;
       try {
-        if (this.startTask(task.id, "the owner wrote to it")) active += 1;
+        if (this.startTask(task.id, "the owner wrote to it")) { active += 1; busy.push(task); }
       } catch (err) {
         log.error({ err, id: task.id }, "Could not start a queued sub-session for the owner's message; trying again shortly");
         this.armRegistryRecheck();
@@ -766,18 +773,21 @@ export class SubsessionService {
     }
     for (const task of queued) {
       if (active >= max) break;
+      // Passed over, not waited behind: the tasks of other conversations after it still start.
+      if (this.projectFull(task, busy)) continue;
       // A start that cannot be written must not escape: schedule() runs in a
       // driver's finally, where a throw would be an unhandled rejection and
       // the queued task would wait for some later event. Looked at again shortly.
       try {
-        if (this.startQueued(task.id, "a slot is free", false)) active += 1;
+        if (this.startQueued(task.id, "a slot is free", false)) { active += 1; busy.push(task); }
       } catch (err) {
         log.error({ err, id: task.id }, "Could not start a queued sub-session; trying again shortly");
         this.armRegistryRecheck();
       }
     }
     // A finished task holding a note from its owning session waited for a
-    // slot in kick(); it gets one after the queued tasks.
+    // slot in kick(); it gets one after the queued tasks. kick() asks again
+    // itself (waitsForSlot), its project's limit included.
     for (const task of tasks) {
       if (active >= max) break;
       if (task.status !== "finished" || this.runtimes.driving.has(task.id) || !this.plan(task)) continue;
@@ -935,12 +945,20 @@ export class SubsessionService {
    * Tasks using a slot: every active one, and a finished or waiting one whose
    * driver runs (a task_ask moves it to waiting mid-turn; the turn keeps the slot).
    */
-  private busyCount(tasks: readonly SubsessionRecord[]): number {
-    return this.busyTasks(tasks).length;
-  }
-
   private busyTasks(tasks: readonly SubsessionRecord[]): SubsessionRecord[] {
     return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.runtimes.driving.has(t.id)));
+  }
+
+  /**
+   * A project's tasks working on their own at once are limited apart from
+   * maxRunning, so one project cannot take every slot. The tasks of `record`'s
+   * project in `busy` (the busy tasks other than itself) when they fill that
+   * limit; undefined otherwise, and for a task of any other conversation.
+   */
+  private projectFull(record: SubsessionRecord, busy: readonly SubsessionRecord[]): SubsessionRecord[] | undefined {
+    if (!this.deps.projectOf?.(record.parentKey)) return undefined;
+    const own = busy.filter((t) => t.parentKey === record.parentKey);
+    return own.length >= this.deps.config().maxRunningPerProject ? own : undefined;
   }
 
   private logSlotWait(id: string): void {
@@ -994,9 +1012,9 @@ export class SubsessionService {
     const from = Math.max(record.heldThrough ?? 0, through);
     if (record.pendingInput.some((i) => i.seq > from && isOwnerInput(i))) return undefined;
     const busy = this.busyTasks(this.store.list()).filter((t) => t.id !== record.id);
-    if (busy.length < this.deps.config().maxRunning) return undefined;
     const own = busy.filter((t) => t.parentKey === record.parentKey);
-    return { ids: own.map((t) => t.id), others: busy.length - own.length };
+    if (busy.length >= this.deps.config().maxRunning) return { ids: own.map((t) => t.id), others: busy.length - own.length };
+    return this.projectFull(record, busy) ? { ids: own.map((t) => t.id), others: 0, project: true } : undefined;
   }
 
   /**
@@ -1015,7 +1033,8 @@ export class SubsessionService {
       if (this.compaction.compactRequested.has(id) && record.pendingInput.every((i) => i.seq <= (record.heldThrough ?? 0))) return false;
       const held = record.heldThrough ?? 0;
       if (record.pendingInput.some((i) => i.seq > held && isOwnerInput(i))) return false;
-      return this.busyCount(this.store.list()) - (self && this.runtimes.driving.has(id) ? 1 : 0) >= this.deps.config().maxRunning;
+      const busy = this.busyTasks(this.store.list()).filter((t) => !self || t.id !== id);
+      return busy.length >= this.deps.config().maxRunning || this.projectFull(record, busy) !== undefined;
     } catch {
       return false;
     }
@@ -1454,6 +1473,12 @@ export class SubsessionService {
     return outcome;
   }
 
+  /** The options kept with a question the task no longer waits on after `event` (agent/owner-questions.ts). */
+  private settleOptions(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, event: SubsessionEvent): void {
+    if (ask.at === record.askViaMain?.at) return;
+    this.deps.questions?.taskWentOn(record.id, ask.at, event === "owner_message" ? "typed" : event === "note" ? "tomo_answered" : record.askViaMain ? "replaced" : "ended");
+  }
+
   /** transition(), with its follow-up handed back as `after`, for a caller to run once its own transaction commits. */
   private transitionThen(id: string, event: SubsessionEvent, opts: TransitionOptions = {}): { outcome: TransitionOutcome; after: () => void } {
     // A question handed to the main session, which this transition may end.
@@ -1468,6 +1493,7 @@ export class SubsessionService {
       if (outcome.ok && outcome.changed) this.safely(() => this.origins.ended(outcome.record), "tell a task's origin it ended");
       // Out of its usage pause: the timer that would have let it go on goes too.
       if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.gate.clearQuotaResume(id);
+      if (outcome.ok && ask) this.settleOptions(outcome.record, ask, event);
       // Ended by anything but the note that answers it, or replaced by a new
       // question: it no longer stands.
       if (outcome.ok && ask && event === "note" && !outcome.record.askViaMain) {

@@ -16,6 +16,8 @@ import { isDmSessionKey } from "../sessions/keys.js";
 import { attachmentLine } from "../agent/subsessions/record-helpers.js";
 import { TRANSCRIPT_TURNS_DEFAULT, TRANSCRIPT_TURNS_MAX, type TaskTranscript } from "../agent/subsessions/task-transcript.js";
 import { neutralizeTomoEventTags } from "../tomo-event.js";
+import { DETAIL_MAX, LABEL_MAX, OPTIONS_MAX, OPTIONS_MIN, readChoices } from "../owner-questions/options.js";
+import { choiceFields } from "./question-tools.js";
 
 export { SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
 
@@ -180,17 +182,23 @@ function taskAskTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
   return defineTool(
     "task_ask",
     `Ask the main session something you can't go on without: a yes for something that sends, posts, pays, deletes or can't be undone, or a choice the brief leaves open. It answers you itself, or asks the owner first when the call is theirs. Ask one question, with the options. End the turn after it; the answer comes back as a subsession-relay that quotes your question.`,
-    { question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off.") },
-    async ({ question }) => {
+    {
+      question: z.string().min(1).max(4000).describe("The question, with the options and what each sets off."),
+      options: choiceFields.options.describe(`When the answer is one of ${OPTIONS_MIN} to ${OPTIONS_MAX} choices: give them here and not in the question, so the owner can pick one if it comes to them. Each stands alone: a label of at most ${LABEL_MAX} characters, a detail of at most ${DETAIL_MAX}. Plain text.`),
+      recommended: choiceFields.recommended,
+    },
+    async ({ question, options, recommended }) => {
       const r = service("task_ask");
       if (!r.ok) return r.error;
-      const result = await r.s.ask(deps.key, question);
+      const read = options === undefined ? undefined : readChoices(options, recommended);
+      if (read && !read.ok) return fail("task_ask", `${read.error} Nothing was asked.`);
+      const result = await r.s.ask(deps.key, question, ...(read ? [read.choices] : []));
       if (!result.ok) return fail("task_ask", result.error ?? "the question did not go out.");
-      const read = joinsThisTurn(r.s, deps.key) ? "it comes to you right after this call" : "end this turn and read it";
-      if (result.withdrawn) return ok(`Not asked: a message is already waiting for you; ${read}. Ask again if you still need to.`);
+      const how = joinsThisTurn(r.s, deps.key) ? "it comes to you right after this call" : "end this turn and read it";
+      if (result.withdrawn) return ok(`Not asked: a message is already waiting for you; ${how}. Ask again if you still need to.`);
       const asked = result.via === "main" ? "Handed to the main session." : "Asked.";
       return ok(result.waiting === false
-        ? `${asked} A message is already waiting for you, so the task does not pause: ${read}.`
+        ? `${asked} A message is already waiting for you, so the task does not pause: ${how}.`
         : `${asked} The task now waits for its answer; end this turn.`);
     },
     { alwaysLoad: true, searchHint: "task ask main session owner question decision approval" },

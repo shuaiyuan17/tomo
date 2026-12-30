@@ -130,7 +130,7 @@ export function HomePage({ events, bootstrap, refresh, inert, side }: {
         : loaded.state === "error" ? <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground" role="note">
           <p className="m-0 max-w-80">{loaded.code === "not_found" ? i18n.t("home:notFound", { agent }) : i18n.t("home:unreadable", { agent })}</p>
           <Button variant="outline" size="sm" className="text-meta" onClick={() => setLocal((n) => n + 1)}>{i18n.t("home:retry")}</Button></div>
-        : home && room && status ? <room.RoomView key={attempt} backdrop={dark ? "scene" : "clear"} scene={home.scene} revision={home.revision} status={status} now={now}
+        : home && room && status ? <room.RoomView key={attempt} backdrop={dark ? "scene" : "clear"} scene={home.scene} revision={home.revision} models={home.models} pictures={home.pictures} status={status} now={now}
           label={i18n.t("home:roomLabel", { agent, name: home.scene.name ?? i18n.t("home:smallRoom"), caption })} handle={handle} onFailure={setFailure} onReady={() => setDrawn(true)} />
         : <div className="motion-wait flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-ui text-muted-foreground" role="status">
             <Mark className="size-10 animate-pulse stroke-[1.5] opacity-40" />

@@ -3,7 +3,7 @@
  * one (cloud and acp from the owner's conversation only), secrets in a brief
  * leaving this machine, open-task limits, and an id no registry session holds.
  */
-import { unsaidQuote } from "../../sessions/owner-said.js";
+import { markPicks, unsaidQuote, type OwnerWords } from "../../sessions/owner-said.js";
 import { log } from "../../logger.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey } from "../../sessions/keys.js";
 import { isProviderModelId } from "../../runtime/model-ref.js";
@@ -18,8 +18,8 @@ import type { ServiceHost } from "./service-host.js";
 export const SECRETS_UNKNOWN = "Tomo can't check the text against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet";
 /** Open tasks one group may hold when it is not the owner's equal (`groupPolicies` `subsessions`); it never takes the last of `maxOpen` either. */
 const GROUP_MAX_OPEN = 2;
-/** Open tasks one project may hold. */
-const PROJECT_MAX_OPEN = 3;
+/** Said to a project's coordinator with a limit it met: the number is the owner's to change, not its own. */
+const OWNER_CAN_RAISE = "The owner can change this limit in the web UI (Study, Settings).";
 /** Of `maxOpen`, what all the projects together never take: the owner's main conversation keeps these. */
 const KEPT_FROM_PROJECTS = 2;
 
@@ -70,7 +70,7 @@ export class SpawnAdmission {
     }
     // A project's coordinator writes `quote` itself, perhaps from notes or pasted text: it counts as the owner's words only when they wrote it there.
     if (input.quote?.length && isSpaceSessionKey(parentKey)) {
-      const missing = this.unsaidQuote(parentKey, input.quote);
+      const missing = unsaidQuote(this.ownerSaid(parentKey), input.quote);
       if (missing !== undefined) return { ok: false, error: `A quote is the owner's own words, verbatim, from one of their last few messages in this project's conversation, and "${missing.length > 80 ? `${missing.slice(0, 80)}…` : missing}" is in none of them. Put what was asked into the brief instead, and keep \`quote\` for their exact words.` };
     }
     if ((input.agent !== undefined || input.cwd !== undefined || input.readOnly !== undefined) && input.backend !== "acp") return { ok: false, error: "agent, cwd and read_only are only for an agent CLI task (backend \"acp\")." };
@@ -123,7 +123,7 @@ export class SpawnAdmission {
       ok: true,
       create: {
         parentKey, title: input.title, brief: input.brief,
-        ...(input.quote ? { quote: input.quote } : {}),
+        ...(input.quote ? { quote: isGroupSessionKey(parentKey) ? input.quote : markPicks(this.ownerSaid(parentKey), input.quote).quotes } : {}),
         ...this.originOf(parentKey),
         ...(input.model ? { model: input.model.trim() } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
@@ -158,26 +158,25 @@ export class SpawnAdmission {
     if (open >= cfg.maxOpen) return `${open} sub-sessions are already open (limit ${cfg.maxOpen}). Finish or cancel one first.`;
     if (!project && !(isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey))) return undefined;
     const own = openTasks.filter((t) => t.parentKey === parentKey).length;
-    const most = project ? PROJECT_MAX_OPEN : GROUP_MAX_OPEN;
-    if (own >= most) return `This ${project ? "project" : "group"} already has ${own} open sub-sessions (at most ${most} for a ${project ? "project" : "group"}). Finish or cancel one first.`;
     if (project) {
+      if (own >= cfg.maxOpenPerProject) return `This project already has ${own} open sub-sessions, and one project holds at most ${cfg.maxOpenPerProject} (subsessions.maxOpenPerProject). Finish or cancel one first. ${OWNER_CAN_RAISE}`;
       const inProjects = openTasks.filter((t) => isSpaceSessionKey(t.parentKey)).length;
       const most = Math.max(0, cfg.maxOpen - KEPT_FROM_PROJECTS);
-      if (inProjects >= most) return `The owner's projects already have ${inProjects} open sub-sessions between them (at most ${most}: ${KEPT_FROM_PROJECTS} of the ${cfg.maxOpen} are kept for the owner's main conversation). Finish or cancel one first.`;
+      if (inProjects >= most) return `The owner's projects already have ${inProjects} open sub-sessions between them, and together they hold at most ${most}: ${KEPT_FROM_PROJECTS} of all ${cfg.maxOpen} (subsessions.maxOpen) are kept for the owner's main conversation. Finish or cancel one first. ${OWNER_CAN_RAISE}`;
+    } else if (own >= GROUP_MAX_OPEN) {
+      return `This group already has ${own} open sub-sessions (at most ${GROUP_MAX_OPEN} for a group). Finish or cancel one first.`;
     } else if (open >= cfg.maxOpen - 1) {
       return `${open} sub-sessions are already open, and the last slot (limit ${cfg.maxOpen}) is kept for the owner. Finish or cancel one first.`;
     }
     return undefined;
   }
 
-  /** The first of `quotes` the owner did not write lately in `parentKey`'s conversation (sessions/owner-said.ts); every one when their messages cannot be read. */
-  private unsaidQuote(parentKey: string, quotes: readonly string[]): string | undefined {
-    let said: string[];
-    try { said = this.deps.ownerSaid?.(parentKey) ?? []; } catch (err) {
-      log.warn({ err, parentKey }, "Could not read what the owner wrote in a project; its task takes no quote");
-      said = [];
+  /** What the owner said lately in `parentKey`'s conversation; nothing when it cannot be read. */
+  private ownerSaid(parentKey: string): OwnerWords[] {
+    try { return this.deps.ownerSaid?.(parentKey) ?? []; } catch (err) {
+      log.warn({ err, parentKey }, "Could not read what the owner said where a task is started");
+      return [];
     }
-    return unsaidQuote(said, quotes);
   }
 
   /** A local task's model at spawn: a `provider/model` id only when OpenCode may run it for `parentKey`. */

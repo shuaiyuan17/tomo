@@ -1,5 +1,6 @@
 import { MAX_UPLOAD_BYTES } from "../uploads.js";
 import { WebError, type WebSync } from "../protocol.js";
+import { listedCatalog } from "./attachment-kinds.js";
 import { json, type FrontContext, type RequestContext, type WebServer } from "./route.js";
 
 /** `/api/v1/pair`, before the login: what a device without the token asks (tailnet-pairing.ts). */
@@ -23,9 +24,10 @@ export async function bootstrap({ server, res, session, rpc }: RequestContext): 
 }
 
 /** What a page learns at login: GET /bootstrap, or the first frame of /events?bootstrap=1. */
-export async function bootstrapInfo({ deps, csrf, homePage, uploadKinds, maxFileBytes, externalOrigin }: WebServer, session: string) {
+export async function bootstrapInfo(server: WebServer, session: string) {
+  const { deps, csrf, homePage, uploadKinds, maxFileBytes, externalOrigin } = server;
   const csrfToken = csrf.bootstrap(session);
-  const { sessions, ownerId, setupRequired, spacesUnreadable } = deps.data.catalog();
+  const { sessions, ownerId, setupRequired, spacesUnreadable } = listedCatalog(server);
   const roomPage = await homePage.read();
   return {
     sessions, ownerId, setupRequired, ...(spacesUnreadable ? { spacesUnreadable } : {}), csrfToken, agentName: deps.data.agentName(), locale: deps.data.locale(), ...(externalOrigin ? { externalOrigin } : {}),

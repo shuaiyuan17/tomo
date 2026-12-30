@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import { isDmSessionKey } from "./keys.js";
 import { SessionStore } from "./store.js";
+import { mainConversationLine } from "./main-conversation-line.js";
 import { summonedGroupLine, type SummonedGroupLine } from "./summoned-group-line.js";
 import type { SaidBlock, SessionMessage } from "./types.js";
 import { readSaid } from "./said-blocks.js";
@@ -31,7 +32,7 @@ export class HistoryReadError extends Error {
  * `groupChat`: that group's session key, for the route to authorize the line's attachments; the route
  * removes it before sending.
  */
-export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: SummonedGroupLine; groupChat?: string }
+export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked"> { id: string; group?: SummonedGroupLine; groupChat?: string }
 /** The record before a page's first (protocol.ts, HistoryPage). */
 export interface PreviousRecord { id: string; role: SessionMessage["role"]; at: number; saidAt?: number }
 interface CandidateRecord {
@@ -49,6 +50,7 @@ interface CandidateRecord {
   said?: SaidBlock[];
   group?: SummonedGroupLine;
   groupChat?: string;
+  fromMain?: true;
 }
 const recordId = ({ fileName, ordinal, line }: Pick<CandidateRecord, "fileName" | "ordinal" | "line">) =>
   createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
@@ -71,7 +73,7 @@ export async function readHistoryPage(
   // archives are skipped once the page is provably full.
   const visit = files.map((file, index) => ({ file, index, mtime: lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Infinity }))
     .sort((a, b) => b.mtime - a.mtime || a.index - b.index);
-  const scan = new HistoryScan(before, isDmSessionKey(key));
+  const scan = new HistoryScan(before, key);
   for (const { file, index } of visit) await scan.read(file, index);
   return scan.page(revision);
 }
@@ -97,14 +99,17 @@ function historyMessage(line: string): SessionMessage | undefined {
 }
 
 /** The fields of `m` a record carries, and where it was read. */
-function candidateRecord(m: SessionMessage, at: { fileName: string; ordinal: number; line: string; order: number }, summonsInto: boolean): CandidateRecord {
+function candidateRecord(m: SessionMessage, at: { fileName: string; ordinal: number; line: string; order: number }, key: string): CandidateRecord {
   const candidate: CandidateRecord = { ...at, role: m.role, content: m.content,
     timestamp: m.timestamp, channel: m.channel, ...(m.requestId ? { requestId: m.requestId } : {}),
     ...(m.turnId ? { turnId: m.turnId } : {}),
     ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
   const said = m.role === "assistant" ? readSaid(m.content, m.timestamp, m.said) : undefined;
   if (said) candidate.said = said;
-  const read = summonsInto ? summonedGroupLine(m) : undefined;
+  // What the main conversation left a project: its text alone, marked, however the record was written.
+  const left = mainConversationLine(key, m);
+  if (left !== undefined) return { ...candidate, content: left, fromMain: true };
+  const read = isDmSessionKey(key) ? summonedGroupLine(m) : undefined;
   if (read) {
     candidate.group = read.line;
     if (read.chat !== undefined) candidate.groupChat = read.chat;
@@ -117,7 +122,7 @@ class HistoryScan {
   private readonly tail: CandidateRecord[] = [];
   private scanned = 0;
 
-  constructor(private readonly before: Cursor | undefined, private readonly summonsInto: boolean) {}
+  constructor(private readonly before: Cursor | undefined, private readonly key: string) {}
 
   async read(file: string, index: number): Promise<void> {
     const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((err: NodeJS.ErrnoException) => {
@@ -158,7 +163,7 @@ class HistoryScan {
     const cutoff = this.tail[100];
     if (cutoff !== undefined
       && (m.timestamp < cutoff.timestamp || (m.timestamp === cutoff.timestamp && at.order <= cutoff.order))) return;
-    this.insert(candidateRecord(m, at, this.summonsInto));
+    this.insert(candidateRecord(m, at, this.key));
   }
 
   private insert(candidate: CandidateRecord): void {

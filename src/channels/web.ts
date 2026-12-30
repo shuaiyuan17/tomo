@@ -39,7 +39,7 @@ import type { PushService } from "../push/service.js";
 import { shelfRefAt } from "../shelf/ask.js";
 import type { ShelfRef } from "../shelf/files.js";
 import { todoRef } from "./todo-ask.js";
-import { audioFiles, filedFiles, hasAttachments, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
+import { audioFiles, filedFiles, hasMoreThanPictures, pictureRefusal, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
 import { canSeeTodo } from "../todos/format.js";
 import { TodoStore, TodoStoreError, type TodoItem } from "../todos/store.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";
@@ -480,7 +480,7 @@ export class WebChannel implements Channel {
     const parsed = messageInputSchema.safeParse(raw);
     if (!parsed.success) throw new WebError(400, "invalid_message");
     const input = parsed.data;
-    const { space, ownerId } = this.admittedTarget(input);
+    const { space, ownerId, picturesOnly } = this.admittedTarget(input);
     const digest = requestDigest(input, space);
     const previous = this.receipts.get(input.requestId);
     if (previous) {
@@ -504,7 +504,7 @@ export class WebChannel implements Channel {
       const todo = input.todo ? this.openTodo(input.todo.id) : undefined;
       // Checked first: nothing is claimed or filed for a message that names a file it may not.
       const refiled = this.refiledFiles(input.refiled ?? []);
-      const uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId, webUploadKey(space && spaceIdFromSessionKey(space))) : undefined;
+      const uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId, webUploadKey(space && spaceIdFromSessionKey(space)), picturesOnly) : undefined;
       // An audio file (a recording from the iOS app, say) is transcribed on
       // this Mac while the id is still held, so a resend cannot race it.
       const audio = audioFiles(refiled, uploads?.notices ?? []);
@@ -562,15 +562,18 @@ export class WebChannel implements Channel {
     } finally { this.handoffs.delete(handoff); }
   }
 
-  /** Whether a message can be taken now, and where it goes: the space it is written in (absent: the owner's DM). */
-  private admittedTarget(input: MessageInput): { space: string | undefined; ownerId: string } {
+  /**
+   * Whether a message can be taken now, and where it goes: the space it is written in (absent: the owner's DM).
+   * `picturesOnly`: a space that is no project, with no tool to read a file; a picture is in the message itself.
+   */
+  private admittedTarget(input: MessageInput): { space: string | undefined; ownerId: string; picturesOnly: boolean } {
     if (this.closed || this.tornDown || !this.handler) throw new WebError(503, "ingress_closed");
     if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
     const space = input.targetId !== undefined && input.targetId !== this.ownerId ? this.writableSpace(input.targetId) : undefined;
-    // A space that is no project has no tool to read a file with.
-    if (space && hasAttachments(input) && !this.isProject(space)) throw new WebError(400, "space_attachments");
+    const picturesOnly = space !== undefined && !this.isProject(space);
+    if (picturesOnly && hasMoreThanPictures(input)) throw new WebError(400, "space_attachments");
     if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
-    return { space, ownerId: this.ownerId };
+    return { space, ownerId: this.ownerId, picturesOnly };
   }
 
   /** Refuses a new request the snapshot has no room for; at the receipt cap, the oldest settled one the owner is not owed goes. */
@@ -616,7 +619,7 @@ export class WebChannel implements Channel {
    * id refuses the message with nothing written. Staged files stay until
    * receive() has a durable receipt; `undo` removes what this filed.
    */
-  private async fileUploads(imageIds: readonly string[], fileRefs: ReadonlyArray<{ id: string; name: string; type: string }>, requestId: string, filedAs: string):
+  private async fileUploads(imageIds: readonly string[], fileRefs: ReadonlyArray<{ id: string; name: string; type: string }>, requestId: string, filedAs: string, picturesOnly: boolean):
     Promise<FiledUploads> {
     if (!this.uploads) throw new WebError(400, "uploads_unavailable");
     // With nothing kept there is no durable copy to record with the receipt:
@@ -626,6 +629,8 @@ export class WebChannel implements Channel {
     if (fileRefs.length && !fileDir) throw new WebError(409, "uploads_disabled");
     const claim = claimUploads(this.uploads.dir, [...imageIds, ...fileRefs.map((file) => file.id)], requestId);
     if (!claim) throw new WebError(409, "upload_missing");
+    const refused = picturesOnly ? pictureRefusal(claim.files) : undefined;
+    if (refused) { claim.release(); throw refused; }
     // Each id must be the kind it was sent as: an image id named as a file (or the reverse) is refused.
     // Except a picture staged as a file for its size, which a client that does not read `kind` names as an image.
     const asSent = claim.files.every((file, at) => (at < imageIds.length ? file.kind === "image" || (file.image && fileDir) : file.kind === "file"));
@@ -1627,6 +1632,11 @@ export class WebChannel implements Channel {
     this.blocks = this.blocks.filter((block) => block.requestId !== requestId);
     this.blockBytes = this.blocks.reduce((sum, block) => sum + Buffer.byteLength(JSON.stringify(block)), 0);
     this.events.publish({ type: "invalidate", sessionId });
+  }
+
+  /** A conversation got a record no turn of its own announces (what the main conversation left a project, a harness notice): an open page reads its history again. */
+  historyChanged(sessionKey: string): void {
+    try { this.events.publish({ type: "invalidate", sessionId: webSessionId(sessionKey) }); } catch { /* best effort: a reload shows it */ }
   }
 
   /** The last 50 per session, for the last 256 sessions. */

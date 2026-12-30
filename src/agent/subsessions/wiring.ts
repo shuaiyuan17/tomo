@@ -68,6 +68,7 @@ export interface SubsessionWiringDeps {
   notifyOwner: (text: OwnerText) => Promise<boolean>;
   queuePendingNote: (key: string, note: string) => boolean;
   runRelayTurn: (body: string, parentKey: string, turnKind: OwnerText, taskId?: string) => Promise<void>;
+  questions: NonNullable<SubsessionServiceDeps["questions"]>;
   hasBackgroundWork: (key: string) => boolean;
   isStopping: () => boolean;
   /** Files a report attachment (SubsessionServiceDeps.fileAttachment). */
@@ -127,6 +128,11 @@ export class SubsessionWiring {
 
   private tellListeners(): void {
     for (const listener of this.listeners) listener();
+  }
+
+  /** A limit on tasks was changed while running: what a higher one lets start, starts now. */
+  limitsChanged(): void {
+    this.service?.schedule();
   }
 
   /** A browser just read the sub-sessions. */
@@ -312,7 +318,7 @@ export class SubsessionWiring {
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       projectOf: (parentKey) => projectOf(parentKey),
       turnOrigin: (key) => this.deps.turnOrigin(key),
-      ownerSaid: (key) => ownerSaidLately(this.deps.sessions.get(key).messages).map((m) => m.text),
+      ownerSaid: (key) => ownerSaidLately(this.deps.sessions.get(key).messages),
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {
@@ -331,6 +337,7 @@ export class SubsessionWiring {
       queuePendingNote: (key, note) => this.deps.queuePendingNote(key, isDmSessionKey(key) ? markOwnerAudience(note) : note),
       queuePendingNoteWith: (key, note, also) => this.deps.pendingNotesQueue.queueNoteWith(key, forKey(key, note), also),
       withdrawPendingNote: (key, match) => this.deps.pendingNotesQueue.withdrawNote(key, match),
+      questions: this.deps.questions,
       hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
       movePendingNotes: (from, to, match, add, also) => {
         return this.deps.pendingNotesQueue.moveNotesWith(from, to, match, (note) => forKey(to, note), (moved) => {

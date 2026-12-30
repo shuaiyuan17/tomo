@@ -29,7 +29,7 @@ import { quoteWords } from "./quote-words.js";
 import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
 import { SuggestionChip } from "./suggestion-chip.js";
-import { canSendWith, hasContent, captureSend, imageFiles, noteText, pastedFiles, trayOwner } from "./uploads.js";
+import { canSendWith, hasContent, captureSend, imageFiles, noteText, pastedFiles, picturesAtMost, trayOwner } from "./uploads.js";
 import { useAttachments } from "./use-attachments.js";
 import { useNow } from "./use-now.js";
 import { useWebSelector, type WebStore } from "./use-web.js";
@@ -182,10 +182,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const attachments = useAttachments(bootstrap, store.refreshBootstrap, trayOwner(session), { images: uploadsOn, files: filesOn });
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  /** Files pasted or dropped: attached where attachments are taken. A space that is no project takes none and says so (the plus button only greys out). */
+  /** Pictures, but not while the config keeps none. */
+  const picturesOff = picturesAtMost(session) && !!session?.writable && !uploadsOn;
+  /** Files pasted or dropped: attached where attachments are taken. */
   const offer = (files: File[]): boolean => {
     if (canAttach) attachments.add(files);
-    else if (session?.kind === "space" && !session.project && session.writable) setFeedback(deferred.t("chat:composer.noAttachmentsInSpace"));
+    else if (picturesOff) setFeedback(deferred.t("chat:composer.imagesOffInSpace"));
     return canAttach;
   };
   /** The draft as the field holds it: an input method can commit text after the last change React saw. */
@@ -548,7 +550,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
       <span role="status" className={cn(missingAttachments(resending) > 0 && "text-destructive")}>{restoring ? i18n.t("chat:composer.restoring")
         : missingAttachments(resending) > 0 ? say(missingNote(missingAttachments(resending))) : i18n.t("chat:composer.resendNote")}</span>
       <Button variant="ghost" size="sm" className="h-6 rounded-md px-2 text-micro" onClick={endResend}>{i18n.t("chat:composer.notResend")}</Button></div>}
-    <AttachmentTray scope={`${sessionId}:${sends}`} items={attachments.items} filesOn={filesOn} onRetry={(key) => { setUnsent(null); attachments.retry(key); }} onRemove={(key) => { setUnsent(null); attachments.remove(key); }} />
+    <AttachmentTray key={sessionId} scope={`${sessionId}:${sends}`} items={attachments.items} filesOn={filesOn} onRetry={(key) => { setUnsent(null); attachments.retry(key); }} onRemove={(key) => { setUnsent(null); attachments.remove(key); }} />
     {attachments.note.length > 0 && <p className="m-0 mb-2 text-meta text-muted-foreground" role="status">{noteText(attachments.note)}</p>}
     {granted && <PermissionGranted granted={granted} onClose={() => setGranted(null)} />}
     {permissionRequests.map((request) => <PermissionCard key={request.id} request={request} bootstrap={bootstrap} refresh={store.refreshBootstrap} onAlways={setGranted} />)}
@@ -575,7 +577,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
       <span ref={frame} aria-hidden="true" data-slot="composer-frame" className="pointer-events-none invisible absolute -inset-px -z-10 rounded-2xl border border-inherit bg-card" />
       <input ref={fileInput} type="file" {...(filesOn ? {} : { accept: IMAGE_ACCEPT })} multiple hidden
         onChange={(e) => { attachments.add(Array.from(e.target.files ?? [])); e.target.value = ""; input.current?.focus(); }} />
-      <Tip label={filesOn ? i18n.t("chat:composer.attachFilesTitle") : uploadsOn ? i18n.t("chat:composer.attachImagesTitle") : i18n.t("chat:composer.uploadsOff")}>
+      <Tip label={filesOn ? i18n.t("chat:composer.attachFilesTitle") : uploadsOn ? i18n.t("chat:composer.attachImagesTitle") : picturesOff ? i18n.t("chat:composer.imagesOffInSpace") : i18n.t("chat:composer.uploadsOff")}>
         <Button type="button" variant="quiet" size="icon" aria-label={filesOn ? i18n.t("chat:composer.attachFiles") : i18n.t("chat:composer.attachImages")}
           disabled={!canAttach}
           onClick={() => fileInput.current?.click()} className="size-9 rounded-[10px] [&_svg:not([class*='size-'])]:size-[20px]"><Plus strokeWidth={2} /></Button>
@@ -587,8 +589,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
           if (!draft.trim() || !e.target.value.trim()) setUnsent(null);
           // Cleared: the resend ends, and so does any restore it still had running.
           if (resending && !resendAfterDraftChange(resending, e.target.value)) endResend(); }} onPaste={(e) => {
-          // In a space that is no project any file is refused aloud, whatever kinds are taken elsewhere.
-          const files = filesOn || (session?.kind === "space" && !session.project) ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
+          // In a space that is no project a file that is no picture is refused aloud.
+          const files = filesOn || picturesAtMost(session) ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
           if (!files.length || !offer(files)) return;
           // A file on the clipboard is attached; text that came with it still pastes.
           if (!Array.from(e.clipboardData.types).includes("text/plain")) e.preventDefault();

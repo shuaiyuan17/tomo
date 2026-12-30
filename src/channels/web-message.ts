@@ -7,7 +7,8 @@ import type { ImageAttachment, IncomingMessage } from "./types.js";
 import { formatShelfMarker, type shelfRefAt } from "../shelf/ask.js";
 import type { TodoItem } from "../todos/store.js";
 import { isAudioAttachment, type TranscribableFile } from "../voice/inbound.js";
-import { WEB_CHAT_ID, type MessageInput, type WebFiledFile } from "../web/protocol.js";
+import { WEB_CHAT_ID, WebError, type MessageInput, type WebFiledFile } from "../web/protocol.js";
+import { MAX_UPLOAD_BYTES, type UploadClaim } from "../web/uploads.js";
 
 /**
  * What a web message turns into once its uploads are filed: the receipt's
@@ -19,9 +20,20 @@ type ShelfAsk = NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>;
 /** The images a message filed: each attachment, and how many are still HEIC. */
 export interface FiledImages { list: ImageAttachment[]; unconverted: number }
 
-/** A space takes no file, Shelf file or todo: it has no tools to read one with. */
-export function hasAttachments(input: MessageInput): boolean {
-  return !!(input.images?.length || input.files?.length || input.refiled?.length || input.shelf || input.todo);
+/** A file, a Shelf file or a todo: a space that is no project takes none, having no tool to read one with. */
+export function hasMoreThanPictures(input: MessageInput): boolean {
+  return !!(input.files?.length || input.refiled?.length || input.shelf || input.todo);
+}
+
+/** Why uploads sent as pictures cannot all be shown to the model as pictures, by their bytes; undefined when they can. */
+export function pictureRefusal(uploads: UploadClaim["files"]): WebError | undefined {
+  for (const upload of uploads) {
+    // Past the size the model is shown, a picture is staged as a file.
+    if (upload.kind === "file") return upload.image && upload.size > MAX_UPLOAD_BYTES ? new WebError(413, "too_large") : new WebError(400, "space_attachments");
+    // Still HEIC: it could not be converted, and the model reads none.
+    if (upload.type === "image/heic") return new WebError(415, "not_image");
+  }
+  return undefined;
 }
 
 /** What a request id was first sent with, so a resend of it is recognised and a different message under it refused. */

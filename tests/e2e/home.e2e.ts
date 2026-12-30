@@ -163,7 +163,8 @@ it("answers a home-look with a PNG inside the limit, re-reads on a home event, a
   publish({ type: "home", revision: "r2" });
   await browserExpect(page.getByText("Tomo's latest change has a problem; showing the last good room.")).toBeVisible();
   await browserExpect(page.getByText("This is the starter room", { exact: false })).toHaveCount(0);
-  await browserExpect.poll(() => served.assets).toEqual(["/api/v1/home/assets/art.svg|image"]);
+  // Read by the page's own request, once: its header is looked at before any <img> is given the bytes (web/src/home/picture-source.ts).
+  await browserExpect.poll(() => served.assets).toEqual(["/api/v1/home/assets/art.svg|fetch"]);
   await page.getByText("Tomo's latest change has a problem").click();
   await browserExpect(page.getByText('objects[3].on: no object "tabel"')).toBeVisible();
 

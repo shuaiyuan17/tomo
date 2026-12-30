@@ -1705,3 +1705,35 @@ it("an earlier report read at the foot stays under its reader when a new one com
   await browserExpect(status.getByText("Second paragraph 1,")).toBeInViewport();
   await browserExpect(offer).toHaveCount(0);
 });
+
+it("a long model name gives way to the task's state: cut in the header, never squeezing the state, in a rail and on a phone's width", async () => {
+  const quiet = { status: "finished", conversation: [entry(1, "owner", "Go on")], report: "All done." };
+  const full = { ...quiet, status: "waiting", waitingOn: "external", waitingReason: "the nightly run to end so that its failures can be read", context: { used: 900_000, max: 1_000_000 } };
+  const names = [{ model: "openrouter/deepseek/deepseek-v4-pro" }, { backend: "acp", agent: "Gemini CLI", model: "gemini-3-pro-preview" }, { backend: "acp", agent: "Codex", model: "gpt-5.5-codex" }];
+  const view = await openTask({ ...quiet, model: "claude-opus-5-6" });
+  const state = rail().getByTestId("subsession-state"), model = rail().getByTestId("subsession-model"), name = model.locator(".truncate");
+  const width = (px: string) => page.locator("#tasks-rail").evaluate((el, w) => { (el as HTMLElement).style.width = w; }, px);
+  const cut = () => name.evaluate((el) => el.scrollWidth > el.clientWidth);
+  for (const px of ["", "280px", "340px"]) {
+    await width(px);
+    await view.show({ ...quiet, model: "claude-opus-5-6" });
+    const line = (await settledBox(state)).height;
+    expect(line).toBeLessThan(25);
+    expect(await cut()).toBe(false);
+    for (const each of names) {
+      // A short state is whole, on its one line.
+      await view.show({ ...quiet, ...each });
+      expect((await settledBox(state)).height).toBe(line);
+      // A long one folds between its words, and the name keeps a readable start.
+      await view.show({ ...full, ...each });
+      const [words, badge, title] = [await settledBox(state), await settledBox(model), await settledBox(rail().locator("#subsession-heading"))];
+      expect(words.width).toBeGreaterThan(120);
+      expect(words.height).toBeLessThan(line * 7);
+      expect(badge.width).toBeGreaterThan(60);
+      expect(badge.x).toBeGreaterThanOrEqual(words.x + words.width);
+      expect(badge.x + badge.width).toBeLessThanOrEqual(title.x + title.width + 1);
+      expect(await cut()).toBe(true);
+    }
+  }
+  await width("");
+});

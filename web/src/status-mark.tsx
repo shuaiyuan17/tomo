@@ -21,7 +21,8 @@ const SUBSESSION_MARKS = {
   working: "running", background: "running", active: "active", queued: "queued", waitingOwner: "needsYou", needsYou: "needsYou",
   waiting: "waiting", finished: "done", cancelled: "stopped", failed: "failed",
 } as const satisfies Record<ReturnType<typeof subsessionState>, MarkStatus>;
-export function subsessionMark(state: ReturnType<typeof subsessionState>): MarkStatus { return SUBSESSION_MARKS[state]; }
+/** A state this page does not know has the mark of one that waits. */
+export function subsessionMark(state: ReturnType<typeof subsessionState>): MarkStatus { return Object.hasOwn(SUBSESSION_MARKS, state) ? SUBSESSION_MARKS[state] : "waiting"; }
 
 const INSIDE = { waiting: "M6.4 5.7v4.6M9.6 5.7v4.6", done: "M5.3 8.3l1.9 1.9 3.6-4", failed: "M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2", stopped: "M5.5 8h5" } as const;
 const TONE: Record<MarkStatus, string> = { running: "text-primary", active: "text-primary", queued: "text-muted-foreground", waiting: "text-muted-foreground", needsYou: "text-warn", done: "text-muted-foreground", failed: "text-destructive", stopped: "text-muted-foreground" };

@@ -56,12 +56,13 @@ const task = (taskId: string, taskType: string, description: string, extra: Reco
 const rail = () => page.getByRole("complementary", { name: "Tasks" });
 const row = (name: RegExp) => rail().locator("li").filter({ has: page.getByRole("button", { name }) });
 
-it("names each task's kind in words under its title, shell tasks by their label; children hang off CSS tree lines", async () => {
+it("names each task's kind in words under its title, shell tasks by their label; the list is one level, and what a task started is in that task's own view", async () => {
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
     task("p1", "local_agent", "Review the release", { subagentType: "Explore" }),
     task("c1", "local_bash", "Rerun the codex review of #539 via stdin", { parentTaskId: "p1" }),
-    task("c2", "local_bash", "cd /Users/alex/repo && npm test", { parentTaskId: "p1" }),
+    task("c2", "local_bash", "cd /Users/alex/repo && git status", { parentTaskId: "p1" }),
     task("m1", "monitor", "Watch the CI run"),
+    task("b1", "local_bash", "cd /Users/alex/repo && npm test"),
   ] });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   // The kind is text in the row's small line, the same for every kind of row: no icon or pill to tell one from another.
@@ -69,21 +70,22 @@ it("names each task's kind in words under its title, shell tasks by their label;
   await browserExpect(row(/npm test/).locator("[data-task-kind]")).toHaveText("shell");
   await browserExpect(row(/Watch the CI run/).locator("[data-task-kind]")).toHaveText("monitor");
   await browserExpect(rail().locator("[data-task-icon]")).toHaveCount(0);
-  // One row style: every row's title starts at the same distance from its own left edge, after its mark.
-  const inset = (name: RegExp) => row(name).evaluate((li) => li.querySelector("[data-row-title]")!.getBoundingClientRect().left - li.getBoundingClientRect().left);
-  expect(new Set(await Promise.all([/Review the release/, /Rerun the codex/, /npm test/, /Watch the CI run/].map(inset))).size).toBe(1);
-  // A description in words is the label, whole; a command line keeps its short name.
-  await browserExpect(row(/Rerun the codex/).locator("[data-shell-label]")).toHaveText("Rerun the codex review of #539 via stdin");
+  // One level: what the subagent started has no row; every row starts at the rail's edge, with no line beside it.
+  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(3);
+  expect(await rail().locator("li").evaluateAll((rows) => [...new Set(rows.map((li) => Math.round(li.getBoundingClientRect().left - li.closest("[role=group]")!.getBoundingClientRect().left)))])).toEqual([0]);
+  await browserExpect(rail().locator("[data-tree-lines], [data-tree-line]")).toHaveCount(0);
+  // A command line keeps its short name.
   await browserExpect(row(/npm test/).locator("[data-shell-label]")).toHaveText("npm test");
-  // Tree lines: the first child's line goes on to its sibling, the last one's stops at its elbow; top-level rows have none.
-  const lines = (name: RegExp) => row(name).locator("[data-tree-lines] [data-tree-line]").evaluateAll((els) => els.map((el) => el.getAttribute("data-tree-line")));
-  expect(await lines(/Rerun the codex/)).toEqual(["stem", "elbow"]);
-  expect(await lines(/npm test/)).toEqual(["elbow"]);
-  await browserExpect(row(/Review the release/).locator("[data-tree-lines]")).toHaveCount(0);
-  await browserExpect(row(/Watch the CI run/).locator("[data-tree-lines]")).toHaveCount(0);
-  await browserExpect(row(/Rerun the codex/).locator("[data-tree-lines]")).toHaveAttribute("aria-hidden", "true");
-  // Drawn, not typed: no box-drawing characters in the list.
-  expect(await rail().textContent()).not.toMatch(/[└├│]/);
+  // Opened, the subagent lists what it started, each a row like any other; one of them opens the same way.
+  await row(/Review the release/).getByRole("button").click();
+  const started = rail().getByRole("region", { name: "Started by this task" });
+  await browserExpect(started.locator("[data-task-row]")).toHaveCount(2);
+  // A description in words is the label, whole.
+  await browserExpect(started.locator("[data-shell-label]").first()).toHaveText("Rerun the codex review of #539 via stdin");
+  await browserExpect(started.locator("[data-task-kind]").first()).toHaveText("shell");
+  await started.getByRole("button", { name: /git status/ }).click();
+  await browserExpect(page.locator("#subagent-heading")).toContainText("git status");
+  await browserExpect(rail().getByRole("region", { name: "Started by this task" })).toHaveCount(0);
 });
 
 it("a subagent that ended while a command it started still runs reads as working, not Done", async () => {
@@ -101,7 +103,7 @@ it("a subagent that ended while a command it started still runs reads as working
 });
 
 it("rows that left do not linger as invisible gaps when the rail re-renders mid-exit", async () => {
-  const kids = (status?: string) => ["k1", "k2"].map((id) => task(id, "local_bash", `git status ${id}`, { parentTaskId: "p1", ...(status ? { status, endedAt: Date.now() } : {}) }));
+  const kids = (status?: string) => ["k1", "k2"].map((id) => task(id, "local_bash", `git status ${id}`, { ...(status ? { status, endedAt: Date.now() } : {}) }));
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", "Ship the attachments"), ...kids()] });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await browserExpect(rail().getByRole("button", { name: /git status/ })).toHaveCount(2);
@@ -142,23 +144,26 @@ it("a row is two lines however long its title and its step: the time ends the ti
   await browserExpect(button.locator("[data-row-time]")).toHaveText(/^\d+s$/);
   // The cut title is whole in the tooltip.
   await browserExpect(button).toHaveAttribute("title", `${long}\n\nExplore`);
-  // A conversation's label is one line however long its name: the name is cut, its "group" tag never.
-  watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "A group's task")] });
-  const label = rail().locator("[data-rail-group]").filter({ hasText: "Test group" });
-  await browserExpect(label).toHaveText("Test group · group");
-  expect(await label.evaluate((el) => { const name = el.firstElementChild as HTMLElement; const style = getComputedStyle(name);
-    return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "none"]);
+  // Another conversation's task has no label over it: its row ends its small line with the conversation's name, whole, and is the height of every row.
+  watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "A group's task", { summary: "Reading every message of the last month, one day at a time, and counting who wrote" })] });
+  const theirs = row(/A group's task/).getByRole("button");
+  await browserExpect(theirs.locator("[data-row-group]")).toHaveText("Test group");
+  await browserExpect(rail().locator("[data-rail-group]")).toHaveText(["Working", "Done"]);
+  // (Polled: the fade is a scroll timeline, which the row has from the frame after it is drawn.)
+  await browserExpect.poll(() => theirs.evaluate(measure)).toEqual({ ...box, titleCut: false, titleFaded: false });
+  expect(await theirs.evaluate((el) => { const place = el.querySelector<HTMLElement>("[data-row-group]")!, p = place.getBoundingClientRect(), meta = el.querySelector("[data-row-meta]")!.getBoundingClientRect();
+    return { whole: place.scrollWidth <= place.clientWidth, end: Math.round(el.getBoundingClientRect().right - p.right), after: meta.right <= p.left + 0.5 }; })).toEqual({ whole: true, end: 10, after: true });
 });
 
 it("an opened task's model badge never takes the title's last word to its line", async () => {
   taskModel = "claude-sonnet-5";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
-    task(id, "local_agent", i === 4 ? "Draft the release notes" : `Level ${i}`, { subagentType: "Explore", startedAt: Date.now() - 3_900_000, ...(i ? { parentTaskId: `t${i - 1}` } : {}) })) });
+    task(id, "local_agent", i === 4 ? "Draft the release notes" : `Level ${i}`, { subagentType: "Explore", startedAt: Date.now() - 3_900_000 })) });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
   const deepest = row(/Draft the release notes/);
   await browserExpect(deepest.locator("[data-row-model]")).toBeVisible();
-  // Nested as deep as rows go, in the narrowest rail, every row is still the two lines of any other.
+  // In the narrowest rail every row is still the two lines of any other.
   expect(new Set(await rail().locator("[data-task-row]").evaluateAll((rows) => rows.map((el) => el.getBoundingClientRect().height)))).toEqual(new Set([53]));
 
   await deepest.getByRole("button").click();
@@ -198,11 +203,11 @@ it("every state says its state in words; the mark is hidden from screen readers"
   }
 });
 
-it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state and the time are whole, and the row keeps its two lines", async () => {
+it("a long kind and a long model in the narrowest rail are cut; the state and the time are whole, and the row keeps its two lines", async () => {
   const kind = "a-subagent-type-with-a-name-of-forty-chr";
   taskModel = "a-custom-model-with-a-very-long-identifier";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
-    task(id, "local_agent", `Level ${i}`, { subagentType: kind, startedAt: Date.now() - 3_900_000, ...(i ? { parentTaskId: `t${i - 1}` } : {}), summary: "Reading a file" })) });
+    task(id, "local_agent", `Level ${i}`, { subagentType: kind, startedAt: Date.now() - 3_900_000, summary: "Reading a file" })) });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const deepest = row(/Level 4/);
   await browserExpect(deepest.locator("[data-task-kind]")).toHaveText(kind);

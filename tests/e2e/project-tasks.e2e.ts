@@ -78,9 +78,9 @@ it.each(CASES)("makes a project, lists its tasks under its name in the one task 
   const listed = [...tasks.map((title) => ({ title, place: name })), { title: own, place: null }];
   await browserExpect.poll(async () => (await rows(rail)).map(({ title, place }) => ({ title, place }))).toEqual(listed);
   for (const row of await rows(rail)) expect(row.words).not.toMatch(/s[123]\b/);
-  // One list under one heading: nothing is named after the conversation that is open, and nothing folds by whose it is.
-  await browserExpect(rail.locator("[data-rail-group]").first()).toHaveText(words.subsession.group);
-  await browserExpect(rail.getByTestId("subsessions").locator("[aria-expanded]")).toHaveCount(0);
+  // One list under its state's name: nothing is named after the conversation that is open, and nothing folds by whose it is.
+  await browserExpect(rail.locator("[data-rail-group]")).toHaveText([words.subsession.working]);
+  await browserExpect(rail.getByTestId("subsessions-working").locator("[aria-expanded]")).toHaveCount(0);
   // The name ends the small line, whole, inside the row.
   expect(await rail.locator("[data-subsession-row]").first().evaluate((row) => { const place = row.querySelector("[data-row-group]")!, p = place.getBoundingClientRect(), r = row.getBoundingClientRect(), meta = row.querySelector("[data-row-meta]")!.getBoundingClientRect();
     return { whole: place.scrollWidth <= place.clientWidth, end: Math.round(r.right - p.right), after: meta.right <= p.left + 0.5 }; })).toEqual({ whole: true, end: 10, after: true });

@@ -185,6 +185,8 @@ export class Agent {
     this.parts.contextNudger.dueDailyRollup = run;
   }
 
+  /** A limit on tasks (`subsessions.max*`) was changed in the running config. */
+  subsessionLimitsChanged(): void { this.parts.subsessionWiring.limitsChanged(); }
   /** A browser just read the sub-sessions. */
   subsessionsViewed(): void { this.parts.subsessionWiring.viewed(); }
   /** Be told whenever the sub-session table changes; returns the unsubscribe. */

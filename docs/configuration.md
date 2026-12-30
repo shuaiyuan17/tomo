@@ -464,13 +464,16 @@ On by default (`"subsessions": { "enabled": false }` turns them off). The owner'
 - With them on, the owner conversation's system prompt gets a short section on when to answer in the turn, use a subagent, or start a sub-session.
 
 ```json
-{ "subsessions": { "enabled": true, "maxRunning": 2, "maxOpen": 5, "maxContextTokens": null, "defaultModel": null,
+{ "subsessions": { "enabled": true, "maxRunning": 2, "maxRunningPerProject": 2, "maxOpen": 5, "maxOpenPerProject": 5, "maxContextTokens": null, "defaultModel": null,
   "mirror": "turn", "maxActiveHours": 24, "quotaPauseAtPct": 85,
   "idleCompact": { "enabled": true, "idleMinutes": 55, "minTokens": 150000 } } }
 ```
 
 - `maxRunning`: tasks working on their own at once; more wait queued. Your message to a task is never queued; a note from the main session to a task waiting on something external waits for a slot like any autonomous start.
+- `maxRunningPerProject`: how many of those one project's tasks may be, so a project cannot take every slot. Its further tasks wait queued (nothing is refused) while other conversations' tasks start past them. Your own message to a task does not wait for this either.
 - `maxOpen`: tasks not finished, cancelled or failed; `task_spawn` refuses beyond it.
+- `maxOpenPerProject`: how many of those one project may hold. All projects together never take the last two of `maxOpen`: those stay your main conversation's.
+- These four limits can be changed in the web UI (Study, Config, **Settings**) and apply at once, without a restart. A lower limit stops or cancels nothing: tasks already working or open stay, and the limit holds for what starts next. The page takes whole numbers from 1 to 99 and refuses a per-project limit above the limit for all tasks (and the reverse); in the file, a larger number is allowed and a per-project limit above the total is simply never reached. A limit you edit in the file while Tomo runs waits for a restart, and the page marks it so.
 - `maxTurns`: **deprecated, ignored** (a warning in the log). Turns are not capped: a turn runs until the model ends it or it goes silent past `liveSessionTimeoutMs`. Between turns, `maxActiveHours`, `quotaPauseAtPct` and the pauses for no progress or failing turns stop a task that keeps going.
 - `maxContextTokens`: a task's auto-compact window (at least 100000). Only the Agent SDK's auto-compaction compacts a task for size; this is passed as `CLAUDE_CODE_AUTO_COMPACT_WINDOW` for task sessions only (capped at the model's window; it compacts a little below). Unset: the SDK default (on current 1M models, near 400K). After an automatic compaction the next turn starts with the task record, as after `task_compact`.
 - `idleCompact`: a task's prompt cache lasts an hour, and a large task woken after that pays to re-read its conversation. When a local (not cloud) task has been idle `idleMinutes` (default 55; above 0, under 60) with nothing running or owed, and its last turn's context reading (never an estimate) was at least `minTokens` (default 150000), the conversation that started it (main or group) gets one note: status, size, idle time, the cache's remaining minutes, last checkpoint or step.

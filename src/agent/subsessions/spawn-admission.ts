@@ -18,8 +18,8 @@ import type { ServiceHost } from "./service-host.js";
 export const SECRETS_UNKNOWN = "Tomo can't check the text against the credentials it holds: the credential broker is off (credentialBroker.enabled) or hasn't loaded them yet";
 /** Open tasks one group may hold when it is not the owner's equal (`groupPolicies` `subsessions`); it never takes the last of `maxOpen` either. */
 const GROUP_MAX_OPEN = 2;
-/** Open tasks one project may hold. */
-const PROJECT_MAX_OPEN = 3;
+/** Said to a project's coordinator with a limit it met: the number is the owner's to change, not its own. */
+const OWNER_CAN_RAISE = "The owner can change this limit in the web UI (Study, Settings).";
 /** Of `maxOpen`, what all the projects together never take: the owner's main conversation keeps these. */
 const KEPT_FROM_PROJECTS = 2;
 
@@ -157,12 +157,13 @@ export class SpawnAdmission {
     if (open >= cfg.maxOpen) return `${open} sub-sessions are already open (limit ${cfg.maxOpen}). Finish or cancel one first.`;
     if (!project && !(isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey))) return undefined;
     const own = openTasks.filter((t) => t.parentKey === parentKey).length;
-    const most = project ? PROJECT_MAX_OPEN : GROUP_MAX_OPEN;
-    if (own >= most) return `This ${project ? "project" : "group"} already has ${own} open sub-sessions (at most ${most} for a ${project ? "project" : "group"}). Finish or cancel one first.`;
     if (project) {
+      if (own >= cfg.maxOpenPerProject) return `This project already has ${own} open sub-sessions, and one project holds at most ${cfg.maxOpenPerProject} (subsessions.maxOpenPerProject). Finish or cancel one first. ${OWNER_CAN_RAISE}`;
       const inProjects = openTasks.filter((t) => isSpaceSessionKey(t.parentKey)).length;
       const most = Math.max(0, cfg.maxOpen - KEPT_FROM_PROJECTS);
-      if (inProjects >= most) return `The owner's projects already have ${inProjects} open sub-sessions between them (at most ${most}: ${KEPT_FROM_PROJECTS} of the ${cfg.maxOpen} are kept for the owner's main conversation). Finish or cancel one first.`;
+      if (inProjects >= most) return `The owner's projects already have ${inProjects} open sub-sessions between them, and together they hold at most ${most}: ${KEPT_FROM_PROJECTS} of all ${cfg.maxOpen} (subsessions.maxOpen) are kept for the owner's main conversation. Finish or cancel one first. ${OWNER_CAN_RAISE}`;
+    } else if (own >= GROUP_MAX_OPEN) {
+      return `This group already has ${own} open sub-sessions (at most ${GROUP_MAX_OPEN} for a group). Finish or cancel one first.`;
     } else if (open >= cfg.maxOpen - 1) {
       return `${open} sub-sessions are already open, and the last slot (limit ${cfg.maxOpen}) is kept for the owner. Finish or cancel one first.`;
     }

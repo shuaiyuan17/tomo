@@ -6,6 +6,7 @@ import { HOME_SKILL_VALUES, renderSkillTemplate } from "../src/home/skill.js";
 import { checkHomeScene, PET_MOODS } from "../src/home/check.js";
 import { CONDITIONS, MAX_DEPTH, MAX_OBJECTS, MAX_SIGN_CHARS, REACTIONS, SHAPES, SIGN_VALUES } from "../src/home/scene.js";
 import { MODEL_EXTENSIONS, MODEL_LIMITS } from "../src/home/model.js";
+import { PICTURE_LIMITS } from "../src/home/model-limits.js";
 import { ROUNDED_BOX_EDGE } from "../src/home/geometry.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 import { syncBundledSkills } from "../src/workspace/bundled-skills.js";
@@ -123,6 +124,8 @@ describe("the tomo-home skill", () => {
     expect(RENDERED).toContain('"window": true');
     expect(RENDERED).toContain("conditions hold only when a city is configured");
     expect(RENDERED).toContain("home/assets/");
+    expect(RENDERED).toContain(`may be at most ${PICTURE_LIMITS.side} pixels on its longer side`);
+    expect(RENDERED).toContain(`at most ${PICTURE_LIMITS.side} pixels on its longer side\n`);
   });
   it("explains models: optional, how to place one, the limits from the constants, and that one that cannot be used costs only itself", () => {
     expect(TEMPLATE).toContain("{{home:model-limits}}");

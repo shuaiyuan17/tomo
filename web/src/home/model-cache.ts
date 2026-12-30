@@ -1,35 +1,19 @@
 import type { LoadedModel } from "./three/resources.js";
+import { VersionedCache } from "./versioned-cache.js";
 
-/**
- * The room's parsed models, kept while the room is open, by file name and
- * version. The room is built again on every read of /home; a model whose
- * file did not change is neither fetched nor parsed again for that. One
- * whose load failed is not kept, so the next build asks again.
- */
+/** The room's parsed models, kept by file name and version (versioned-cache.ts): a scene built again neither fetches nor parses a model whose file did not change. */
 export class ModelCache {
-  private kept = new Map<string, { version: string; model: Promise<LoadedModel> }>();
+  private readonly kept: VersionedCache<LoadedModel>;
 
-  constructor(private readonly load: (name: string, version: string) => Promise<LoadedModel>) {}
+  constructor(load: (name: string, version: string) => Promise<LoadedModel>) { this.kept = new VersionedCache(load, (model) => model.dispose()); }
 
   /** The model for a scene: the scene may dispose what it is handed, the cache keeps the objects. */
   get(name: string, version: string): Promise<LoadedModel> {
-    let entry = this.kept.get(name);
-    if (entry?.version !== version) {
-      if (entry) release(entry.model);
-      const made = { version, model: this.load(name, version) };
-      entry = made;
-      this.kept.set(name, made);
-      made.model.catch(() => { if (this.kept.get(name) === made) this.kept.delete(name); });
-    }
-    return entry.model.then((model) => ({ triangles: model.triangles, instance: () => model.instance(), dispose: () => {} }));
+    return this.kept.get(name, version).then((model) => ({ triangles: model.triangles, instance: () => model.instance(), dispose: () => {} }));
   }
 
   /** Lets go of every model the scene about to be built does not draw. */
-  keepOnly(names: ReadonlySet<string>): void {
-    for (const [name, entry] of this.kept) if (!names.has(name)) { this.kept.delete(name); release(entry.model); }
-  }
+  keepOnly(names: ReadonlySet<string>): void { this.kept.keepOnly(names); }
 
-  clear(): void { this.keepOnly(new Set()); }
+  clear(): void { this.kept.clear(); }
 }
-
-function release(model: Promise<LoadedModel>): void { model.then((loaded) => loaded.dispose(), () => {}); }

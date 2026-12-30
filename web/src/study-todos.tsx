@@ -159,18 +159,18 @@ function focusPast(id: string): void {
 function Summary({ summary, agent }: { summary: TodoSummary; agent: string }) {
   const { t } = useTranslation("todos");
   const left = summary.max - summary.open;
-  return <section aria-label={t("summary.label")} className={cn(gutter, "flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5 text-muted-foreground")}>
+  return <section aria-label={t("summary.label")} className={cn(gutter, "flex flex-wrap items-center gap-x-4 gap-y-1 text-ui text-muted-foreground")}>
     <p className="m-0 flex flex-wrap items-baseline gap-x-1.5">
       <span className="text-foreground tabular-nums" data-testid="todo-waiting">{t("summary.waiting", { count: summary.waiting.owner })}</span>
       <span aria-hidden="true">·</span>
       <span className={cn("tabular-nums", summary.due > 0 && "text-warn")} data-testid="todo-due">{summary.due ? t("summary.due", { count: summary.due }) : t("summary.dueNone")}</span>
     </p>
-    <div className="ml-auto flex items-center gap-2.5 text-[12px] tabular-nums">
+    <div className="ml-auto flex items-center gap-2.5 text-meta tabular-nums">
       <span data-testid="todo-open">{t("summary.open", { open: summary.open, max: summary.max })}</span>
       <Progress value={summary.percent} aria-label={t("summary.progress", { open: summary.open, max: summary.max })}
-        className={cn("h-[3px] w-24 bg-foreground/[0.13]", summary.cap !== "ok" && "[&>[data-slot=progress-indicator]]:bg-warn", summary.cap === "full" && "[&>[data-slot=progress-indicator]]:bg-destructive")} />
+        className={cn("h-[3px] w-24 bg-track", summary.cap !== "ok" && "[&>[data-slot=progress-indicator]]:bg-warn", summary.cap === "full" && "[&>[data-slot=progress-indicator]]:bg-destructive")} />
     </div>
-    {summary.cap !== "ok" && <p className={cn("m-0 basis-full text-[12px]", summary.cap === "full" ? "text-destructive" : "text-warn")}>{summary.cap === "full" ? t("summary.full", { agent }) : t("summary.near", { count: left, agent })}</p>}
+    {summary.cap !== "ok" && <p className={cn("m-0 basis-full text-meta", summary.cap === "full" ? "text-destructive" : "text-warn")}>{summary.cap === "full" ? t("summary.full", { agent }) : t("summary.near", { count: left, agent })}</p>}
   </section>;
 }
 
@@ -194,15 +194,15 @@ function TodoRow({ item, now, maxSnoozes, actions, exiting, motion }: { item: We
   const canAct = !!actions.close || !!actions.ask;
   const press = useLongPress(() => setMenu(true));
   return <li ref={exiting ? measureExit : undefined} inert={exiting} data-todo={item.id} data-due={due || undefined} {...(canAct ? press : {})}
-    className={cn(row, "grid grid-cols-[18px_minmax(0,1fr)_auto_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-foreground/[0.04] max-phone:grid-cols-[18px_minmax(0,1fr)_auto] pointer-coarse:select-none [-webkit-touch-callout:none]", motion)}>
+    className={cn(row, "grid grid-cols-[18px_minmax(0,1fr)_auto_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-hover max-phone:grid-cols-[18px_minmax(0,1fr)_auto] pointer-coarse:select-none [-webkit-touch-callout:none]", motion)}>
     {actions.close ? <DoneButton item={item} close={actions.close} />
       : <span aria-hidden="true" className="mt-[7px] size-1.5 justify-self-center rounded-full bg-muted-foreground/50" />}
     <div className="min-w-0">
-      <p className="m-0 text-sm leading-5 font-medium [overflow-wrap:anywhere]">{item.title}</p>
-      {item.next !== item.title && <p className="mt-0.5 mb-0 flex gap-1.5 text-[13px] leading-[19px] text-foreground/85 [overflow-wrap:anywhere]">
+      <p className="m-0 text-body font-medium [overflow-wrap:anywhere]">{item.title}</p>
+      {item.next !== item.title && <p className="mt-0.5 mb-0 flex gap-1.5 text-ui text-foreground/85 [overflow-wrap:anywhere]">
         <CornerDownRight className="mt-[3px] size-[13px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" /><span className="sr-only">{t("next")}</span><span className="min-w-0">{item.next}</span></p>}
       <MetaLine className="mt-1 gap-y-0.5">
-        <span className="font-mono text-[11.5px] tabular-nums">{item.id}</span>
+        <span className="font-mono text-meta tabular-nums">{item.id}</span>
         {item.ref && <Ref value={item.ref} />}
         {snooze && <span className={cn(snooze.last && "text-warn")}>{snooze.last ? t("snoozeLast", { snooze: snooze.text }) : snooze.text}{item.snoozeReason ? t("snoozeReason", { reason: item.snoozeReason }) : ""}</span>}
         {item.group && <span>{t("inGroup", { group: item.group })}</span>}
@@ -210,7 +210,7 @@ function TodoRow({ item, now, maxSnoozes, actions, exiting, motion }: { item: We
       </MetaLine>
     </div>
     <time dateTime={review.toISOString()} title={formatDate(review, { dateStyle: "medium", timeStyle: "short" })} className="max-phone:col-start-2 max-phone:row-start-2 max-phone:mt-1.5 max-phone:justify-self-start">
-      {due ? <span className="inline-block rounded-md bg-warn/[0.13] px-2 text-[11.5px] leading-5 font-medium whitespace-nowrap text-warn">{reviewLabel(item.reviewAt, now)}</span>
+      {due ? <span className="inline-block rounded-md bg-warn/[0.13] px-2 text-meta leading-5 font-medium whitespace-nowrap text-warn">{reviewLabel(item.reviewAt, now)}</span>
         : <span className={cn(meta, "leading-5 whitespace-nowrap")}>{reviewLabel(item.reviewAt, now)}</span>}
     </time>
     {canAct && <TodoMenu item={item} actions={actions} open={menu} onOpen={setMenu} />}
@@ -246,7 +246,7 @@ function TodoMenu({ item, actions, open, onOpen }: { item: WebTodoItem; actions:
 function Recent({ recent, more, now, agent }: { recent: WebTodoResolution[]; more: boolean; now: number; agent: string }) {
   const { t } = useTranslation(["todos", "common", "study"]);
   return <Collapsible asChild><section aria-label={t("recent.heading")}>
-    <CollapsibleTrigger data-press="control" className="group mb-0.5 flex cursor-pointer items-center gap-1.5 rounded-md px-3 text-[12px] leading-[18px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-offset-0">
+    <CollapsibleTrigger data-press="control" className="group mb-0.5 flex cursor-pointer items-center gap-1.5 rounded-md px-3 text-meta font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-offset-0">
       <ChevronRight className="-ml-0.5 size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />
       {t("recent.heading")}
       <span className="ml-0.5 font-normal tabular-nums">{more ? t("recent.latest", { count: recent.length }) : recent.length}</span>
@@ -258,9 +258,9 @@ function Recent({ recent, more, now, agent }: { recent: WebTodoResolution[]; mor
         return <li key={item.id} data-todo={item.id} className="grid grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-[7px] max-phone:grid-cols-[18px_minmax(0,1fr)]">
           {done ? <Check className="mt-[3px] size-3.5 justify-self-center text-primary" strokeWidth={2.25} aria-hidden="true" /> : <Minus className="mt-[3px] size-3.5 justify-self-center text-muted-foreground" strokeWidth={2.25} aria-hidden="true" />}
           <div className="min-w-0">
-            <p className={cn("m-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]", !done && "text-muted-foreground line-through decoration-muted-foreground/50")}>{item.title}</p>
+            <p className={cn("m-0 text-ui [overflow-wrap:anywhere]", !done && "text-muted-foreground line-through decoration-muted-foreground/50")}>{item.title}</p>
             <MetaLine className="mt-1 gap-y-0.5">
-              <span className="font-mono text-[11.5px] tabular-nums">{item.id}</span>
+              <span className="font-mono text-meta tabular-nums">{item.id}</span>
               {item.reason && <span className="[overflow-wrap:anywhere]">{item.reason}</span>}
               {item.evidence && <Ref value={item.evidence} />}
               {item.group && <span>{t("inGroup", { group: item.group })}</span>}

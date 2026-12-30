@@ -44,11 +44,11 @@ const MCP_RESTART_ERROR: Record<string, string> = {
 };
 /** A chip: a server's transport and what is not the default about it (`warn`: it waits for a restart), a tool's marks. */
 function Chip({ tone, children }: { tone?: "warn" | "destructive"; children: ReactNode }) {
-  return <span data-chip="" className={cn("shrink-0 rounded-md px-1.5 text-[11.5px] leading-5 whitespace-nowrap",
-    tone === "warn" ? "bg-warn/[0.13] text-warn" : tone === "destructive" ? "bg-destructive/[0.1] text-destructive" : "bg-foreground/[0.07] text-muted-foreground")}>{children}</span>;
+  return <span data-chip="" className={cn("shrink-0 rounded-md px-1.5 text-meta leading-5 whitespace-nowrap",
+    tone === "warn" ? "bg-warn/[0.13] text-warn" : tone === "destructive" ? "bg-destructive/[0.1] text-destructive" : "bg-fill text-muted-foreground")}>{children}</span>;
 }
 /** A small button that is not the row's main thing to do: one step of fill, no edge. */
-const quietButton = "h-8 rounded-lg bg-foreground/[0.07] px-3 text-[12px] hover:bg-foreground/[0.11] dark:hover:bg-foreground/[0.11] pointer-coarse:h-9";
+const quietButton = "text-meta pointer-coarse:h-9";
 
 function pluginServer(name: string): { plugin: string; server: string } | null {
   const match = /^plugin:([^:]+):(.+)$/.exec(name);
@@ -103,8 +103,8 @@ export function McpRestartNotice({ mutator, started, onRestarted, notice, classN
   };
   return <div role="alert" data-restart-notice="" className={cn(panel, "flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3", className)}>
     <RotateCw className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-    <p className="m-0 min-w-0 flex-1 basis-60 text-[13px] leading-5">{started ? t("mcp.restart.started") : notice ?? t("mcp.restart.notice")}</p>
-    {!started && <Button size="sm" className="ml-auto h-8 rounded-lg px-3 text-[12px] pointer-coarse:h-9" disabled={!mutator.bootstrap || !mutator.live} onClick={() => { setError(null); setOpen(true); }}>
+    <p className="m-0 min-w-0 flex-1 basis-60 text-ui">{started ? t("mcp.restart.started") : notice ?? t("mcp.restart.notice")}</p>
+    {!started && <Button size="sm" className="ml-auto text-meta pointer-coarse:h-9" disabled={!mutator.bootstrap || !mutator.live} onClick={() => { setError(null); setOpen(true); }}>
       {t("mcp.restart.action")}</Button>}
     <AlertDialog open={open} busy={busy} onOpenChange={(next) => { if (!next && !busy) { setOpen(false); setError(null); } }}>
       <AlertDialogContent>
@@ -172,7 +172,7 @@ function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mu
   };
   return <div className="mt-2 space-y-2">
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-      <Button size="sm" className="h-7 rounded-lg px-2.5 text-[12px] pointer-coarse:h-9" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void start()}>
+      <Button size="xs" className="pointer-coarse:h-9" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void start()}>
         <LogIn className="size-3" />{busy && !url ? t("mcp.login.starting") : url ? t("mcp.login.again") : t("mcp.login.action")}</Button>
       {url && <a href={url} target="_blank" rel="noopener noreferrer" className={cn(meta, "inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground")}>
         {t("mcp.login.open")}<ExternalLink className="size-3" /></a>}
@@ -181,9 +181,9 @@ function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mu
     {url && <>
       <p className={cn(meta, "m-0 max-w-xl")}>{t("mcp.login.waiting")}</p>
       <form className="flex max-w-xl gap-2" onSubmit={(event) => { event.preventDefault(); void paste(); }}>
-        <Input value={redirect} onChange={(event) => setRedirect(event.target.value)} className="h-8 rounded-lg text-[12px] md:text-[12px] pointer-coarse:h-9" spellCheck={false} autoComplete="off"
+        <Input value={redirect} onChange={(event) => setRedirect(event.target.value)} className="h-8 rounded-lg text-meta md:text-meta pointer-coarse:h-9" spellCheck={false} autoComplete="off"
           placeholder={t("mcp.login.pastePlaceholder")} aria-label={t("mcp.login.pasteLabel")} />
-        <Button type="submit" variant="ghost" size="sm" className={quietButton} disabled={busy || !redirect.trim()}>{t("mcp.login.pasteAction")}</Button>
+        <Button type="submit" variant="soft" size="sm" className={quietButton} disabled={busy || !redirect.trim()}>{t("mcp.login.pasteAction")}</Button>
       </form>
     </>}
   </div>;
@@ -195,17 +195,17 @@ function McpTools({ server, tools }: { server: string; tools: WebMcpTool[] }) {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" data-press="control" data-mcp-tools={server} aria-haspopup="dialog" onClick={() => setOpen(true)}
-      className="relative -mx-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5">
+      className="relative -mx-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-meta text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5">
       <Wrench className="size-3" strokeWidth={1.75} aria-hidden="true" />{t("mcp.tools.count", { count: tools.length })}</button>
-    <Dialog open={open} onOpenChange={setOpen} closeLabel={t("common:action.close")} title={<span className="font-mono text-[15px]">{server}</span>}>
+    <Dialog open={open} onOpenChange={setOpen} closeLabel={t("common:action.close")} title={<span className="font-mono text-prose">{server}</span>}>
       <div data-mcp-tools-dialog={server}>
         <p className={cn(meta, "m-0 mb-1.5")}>{t("mcp.tools.count", { count: tools.length })}</p>
         {/* One list to read down: a line between its rows. */}
         <ul className="m-0 list-none divide-y p-0">{tools.map((tool) => <li key={tool.name} className="py-2.5 last:pb-0">
-          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-mono text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">{tool.name}</span>
+          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-mono text-ui font-medium [overflow-wrap:anywhere]">{tool.name}</span>
             {tool.readOnly && <Chip>{t("mcp.tools.readOnly")}</Chip>}
             {tool.destructive && <Chip tone="destructive">{t("mcp.tools.destructive")}</Chip>}</p>
-          {tool.description && <p className="mt-0.5 mb-0 text-[13px] leading-[19px] text-muted-foreground [overflow-wrap:anywhere]">{tool.description}</p>}
+          {tool.description && <p className="mt-0.5 mb-0 text-ui text-muted-foreground [overflow-wrap:anywhere]">{tool.description}</p>}
         </li>)}</ul>
       </div>
     </Dialog>
@@ -244,12 +244,12 @@ function McpRow({ item: { name, server, removed }, value, ownerId, tools, mutato
   const worst = MCP_STATE.find(([status]) => live.some((item) => item.status === status))?.[1];
   const mark: MarkStatus = server?.problem ? "failed" : removed || !enabled ? "stopped" : server?.pending === "added" ? "queued"
     : worst === "failed" ? "failed" : worst === "needsYou" || oauth === "login-required" || oauth === "auth-failed" ? "needsYou" : worst ?? "queued";
-  const caption = "mb-0 text-[12px] leading-[17px] [overflow-wrap:anywhere]";
+  const caption = "mb-0 text-meta [overflow-wrap:anywhere]";
   return <li ref={exiting ? measureExit : undefined} inert={exiting || undefined} data-mcp-server={name} className={cn("rounded-[10px]", motion)}>
-    <div className={cn(row, "grid grid-cols-[14px_minmax(0,1fr)_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-foreground/[0.04]")}>
+    <div className={cn(row, "grid grid-cols-[14px_minmax(0,1fr)_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-hover")}>
       <StatusMark status={mark} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <h3 className={cn("m-0 min-w-0 font-mono text-[13px] leading-5 font-medium [overflow-wrap:anywhere]", (!enabled || removed) && "text-muted-foreground")}>{plugin ? plugin.server : name}</h3>
+        <h3 className={cn("m-0 min-w-0 font-mono text-ui font-medium [overflow-wrap:anywhere]", (!enabled || removed) && "text-muted-foreground")}>{plugin ? plugin.server : name}</h3>
         {server ? <>
           <Chip>{server.type}</Chip>
           {!server.enabled && <Chip>{t("mcp.disabled")}</Chip>}
@@ -266,12 +266,12 @@ function McpRow({ item: { name, server, removed }, value, ownerId, tools, mutato
       </div>
       <div className="col-start-2 row-start-2 min-w-0 @max-[640px]/study:col-end-4">
         {server && <p className={cn(meta, "mt-0.5 mb-0 flex flex-wrap items-center gap-x-1.5")}>
-          {server.target && <span className="font-mono text-[11.5px] [overflow-wrap:anywhere]">{server.target}</span>}
+          {server.target && <span className="font-mono text-meta [overflow-wrap:anywhere]">{server.target}</span>}
           {/* The dot goes with what follows it, so a line never ends on one. */}
           <span className="inline-flex min-w-0 items-baseline gap-x-1.5">{server.target && <span aria-hidden="true">·</span>}
             {server.configured.length > 0 && <Lock className="size-3 shrink-0 self-center" aria-hidden="true" />}
             <span className="min-w-0">{server.configured.length ? t("mcp.configured", { names: server.configured.join(" · ") }) : t("mcp.noSettings")}{server.timeout !== null && t("mcp.timeout", { seconds: server.timeout })}</span></span></p>}
-        <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-[13px] leading-5">
+        <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-ui">
           {notLive ? <span className="text-muted-foreground">{notLive}</span>
             : <ul className="m-0 flex list-none flex-wrap gap-x-3.5 gap-y-0.5 p-0">{live.map((item) => {
               const session = item.sessionId === ownerId ? (live.length > 1 ? t("mcp.yourConversation") : "") : item.sessionId.slice(0, 6);
@@ -336,7 +336,7 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
   const none = !groups.config.length && !groups.live.length;
   const restartNeeded = !!value && (value.restartNeeded ?? (value.servers.some((server) => server.pending) || (value.removed?.length ?? 0) > 0));
   const tools = useMemo(() => new Map((value?.live.tools ?? []).map((entry) => [entry.server, entry.tools])), [value]);
-  const note = cn(gutter, "mt-0 mb-[18px] text-[13px] leading-5 text-muted-foreground");
+  const note = cn(gutter, "mt-0 mb-[18px] text-ui text-muted-foreground");
   return <>{value && <McpAdd mutator={mutator} onAdded={refetch} />}<Status resource={resource}>
     {value && <>
       {!none && (restartNeeded || restarting) && <McpRestartNotice mutator={mutator} started={restarting} onRestarted={onRestarted} />}

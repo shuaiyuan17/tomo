@@ -43,9 +43,9 @@ function Quote({ text, lines }: { text: string; lines: 2 | 3 }) {
   }, [text, open]);
   useToggleHeight(ref, open, { clamp: true });
   return <div className="mt-1">
-    <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-muted-foreground", !open && (lines === 2 ? "line-clamp-2" : "line-clamp-3"))}>{text}</p>
+    <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-meta leading-relaxed text-muted-foreground", !open && (lines === 2 ? "line-clamp-2" : "line-clamp-3"))}>{text}</p>
     {long && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-      className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
+      className="mt-1 rounded px-1 text-meta text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
   </div>;
 }
 
@@ -61,29 +61,29 @@ function Card({ row, state, head, children, footer, rawOpen, onRawOpen }: {
   return <section role="group" aria-labelledby={headId} data-activity-card={row.activity?.kind} data-state={state}
     className={cn("group/card w-[min(560px,100%)] min-w-0 overflow-hidden rounded-lg border bg-card font-sans", state === "error" && "border-destructive/35")}>
     <div className="px-3.5 pt-2.5 pb-3">
-      <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
         <span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center [&_svg]:size-3.5", state === "error" && "text-destructive")}><Icon /></span>
         <span id={headId} className={cn("min-w-0 flex-1 truncate", state === "error" && "text-destructive", state === "running" && "shimmer")}>{head}</span>
         {state === "running" && <span className="sr-only">{t("chat:trace.running")}</span>}
         {state === "error" && <span className="sr-only">{t("chat:trace.failed")}</span>}
         {time && <span className="shrink-0 tabular-nums">{time}</span>}
         <button type="button" data-press="icon" aria-label={t("card.raw")} title={rawOpen ? t("card.rawHide") : t("card.raw")} aria-expanded={rawOpen} onClick={() => onRawOpen(!rawOpen)}
-          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[--fade,scale] hover:bg-foreground/[0.06] hover:text-foreground",
+          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[--fade,scale] hover:bg-hover hover:text-foreground",
             "focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:size-9 pointer-coarse:-my-2.5",
             "fade-0 group-hover/card:fade-100 hover:fade-100 focus-visible:fade-100 pointer-coarse:fade-100 [@media(hover:none)]:fade-100",
-            rawOpen && "bg-foreground/[0.06] fade-100")}>
+            rawOpen && "bg-fill fade-100")}>
           <BracesIcon className="size-3.5" aria-hidden="true" /></button>
       </div>
       {children}
-      {state === "unknown" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.unknown")}</p>}
+      {state === "unknown" && <p className="m-0 mt-2 text-meta text-muted-foreground">{t("card.unknown")}</p>}
     </div>
-    {footer && state === "done" && <div className="flex min-w-0 items-center gap-2 border-t px-3.5 py-2 text-[12px] text-muted-foreground">{footer}</div>}
+    {footer && state === "done" && <div className="flex min-w-0 items-center gap-2 border-t px-3.5 py-2 text-meta text-muted-foreground">{footer}</div>}
     <Collapsible open={rawOpen}><CollapsibleContent><RawPanel rows={[row]} framed /></CollapsibleContent></Collapsible>
   </section>;
 }
 
 function Reason({ row }: { row: ToolRow }) {
-  return row.result?.reason ? <p className="m-0 mt-1.5 text-[12.5px] text-destructive [overflow-wrap:anywhere]">{row.result.reason}</p> : null;
+  return row.result?.reason ? <p className="m-0 mt-1.5 text-meta text-destructive [overflow-wrap:anywhere]">{row.result.reason}</p> : null;
 }
 const CHANNELS = ["telegram", "imessage", "web"] as const;
 
@@ -93,9 +93,9 @@ function PermissionCard({ row, state, raw }: CardProps & { row: ToolRow & { acti
   const status = row.result?.outcome?.status;
   const footer = status === "pending" ? <span>{t("card.permissionPending")}</span> : status === "already_allowed" ? <span>{t("card.permissionAllowed")}</span> : undefined;
   return <Card row={row} state={state} head={t(HEADS.permission[state])} {...raw} footer={footer}>
-    <p className="m-0 mt-1.5 flex min-w-0 items-center gap-1.5 text-[13px] text-foreground">
-      <span className="shrink-0 rounded-md border px-1.5 text-[11px] text-muted-foreground">{t(ACCESS[activity.access])}</span>
-      <span className="min-w-0 truncate font-mono text-[12.5px]" title={activity.path}>{activity.path}</span></p>
+    <p className="m-0 mt-1.5 flex min-w-0 items-center gap-1.5 text-ui text-foreground">
+      <span className="shrink-0 rounded-md border px-1.5 text-micro text-muted-foreground">{t(ACCESS[activity.access])}</span>
+      <span className="min-w-0 truncate font-mono text-meta" title={activity.path}>{activity.path}</span></p>
     {state === "error" ? <Reason row={row} /> : <Quote text={`“${activity.reason}”`} lines={3} />}
   </Card>;
 }
@@ -107,7 +107,7 @@ function CredentialCard({ row, state, raw }: CardProps & { row: ToolRow & { acti
   const named = channel && (CHANNELS as readonly string[]).includes(channel) ? t(`card.via.${channel as (typeof CHANNELS)[number]}`) : channel;
   const footer = state === "done" ? <span>{named ? `${t("card.askedOn", { channel: named })} · ` : ""}{t("card.credentialNote")}</span> : undefined;
   return <Card row={row} state={state} head={t(HEADS.credential[state])} {...raw} footer={footer}>
-    <p className="m-0 mt-1.5 font-mono text-[13px] text-foreground [overflow-wrap:anywhere]">{activity.name}</p>
+    <p className="m-0 mt-1.5 font-mono text-ui text-foreground [overflow-wrap:anywhere]">{activity.name}</p>
     {state === "error" ? <Reason row={row} /> : <Quote text={activity.purpose} lines={2} />}
   </Card>;
 }

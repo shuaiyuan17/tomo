@@ -96,7 +96,7 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
           pickedByPointer.current = false;
         }}>
         <DropdownMenuRadioGroup value={view.language} onValueChange={(value) => { void pick(value); }}>
-          {options.map((locale) => <DropdownMenuRadioItem key={locale} value={locale} className="rounded-lg py-2 text-[13px]">{voiceLocaleLabel(locale, i18n.language)}</DropdownMenuRadioItem>)}
+          {options.map((locale) => <DropdownMenuRadioItem key={locale} value={locale} className="rounded-lg py-2 text-ui">{voiceLocaleLabel(locale, i18n.language)}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>}
     </DropdownMenu>}>

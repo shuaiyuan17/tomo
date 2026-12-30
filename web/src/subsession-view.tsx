@@ -132,26 +132,26 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const report = shown.reportSeq ?? answers;
   return <ShelfLinksInline value={true}><section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
-      <Button variant="ghost" size="sm" onClick={onBack} aria-label={t("back")}
-        className="h-8 shrink-0 gap-1 rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground">
+      <Button variant="quiet" size="sm" onClick={onBack} aria-label={t("back")}
+        className="gap-1 px-2">
         <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
     </div>
     <SplitPage id={id} task={current} detail={detail} asks={asks} running={running} sending={sending} pending={pending}
-      note={!detail && <p className="m-0 text-[13px] text-muted-foreground" role="status">{status === "loading" ? t("note.loading") : status === "gone" ? t("subsession.gone") : t("note.error")}</p>}
+      note={!detail && <p className="m-0 text-ui text-muted-foreground" role="status">{status === "loading" ? t("note.loading") : status === "gone" ? t("subsession.gone") : t("note.error")}</p>}
       button={markDone && report !== undefined && <MarkDone onClick={() => markDone(report)} />}
       tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} /></li>)}
-        {waits && <li role="status" data-testid="subsession-answering" className="flex items-center gap-1.5 text-[12px] leading-[19.5px] text-muted-foreground">{current.answering === true ? <><StatusMark status="running" />{t("subsession.looking")}</> : t("subsession.sent")}</li>}</>}>
+        {waits && <li role="status" data-testid="subsession-answering" className="flex items-center gap-1.5 text-meta text-muted-foreground">{current.answering === true ? <><StatusMark status="running" />{t("subsession.looking")}</> : t("subsession.sent")}</li>}</>}>
       <div className="mb-3 px-2.5">
-        <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere] short:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
+        <h2 id="subsession-heading" className="m-0 text-prose leading-snug font-semibold text-wrap [overflow-wrap:anywhere] short:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
         {/* In a short window the state and the pull requests share a line: the state keeps its word, and the pull requests scroll sideways in what is left. */}
         <div className="short:flex short:items-center short:gap-2"><div className="mt-1 flex min-w-0 items-start gap-1.5 short:max-w-[65%] short:shrink-0">
           <StatusMark status={subsessionMark(state)} {...(running && shown.progress ? { progress: shown.progress } : {})} />
-          <p className="m-0 min-w-0 text-[12px] leading-[19.5px] text-muted-foreground [overflow-wrap:anywhere] short:truncate" data-testid="subsession-state">
+          <p className="m-0 min-w-0 text-meta text-muted-foreground [overflow-wrap:anywhere] short:truncate" data-testid="subsession-state">
             <span className={cn("font-medium", asksOwner(state) ? "text-warn" : running && "text-primary")}>{subsessionStateLabel(shown)}</span>
             {/* A group's task: which group started it (its words and report go back there). */}
             {place ? <> · <span data-testid="subsession-group">{place.label}</span></> : null}
             {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
-            {showableTime(shown.lastActivityAt) ? <> · <When at={shown.lastActivityAt} className="text-[12px]" /></> : null}
+            {showableTime(shown.lastActivityAt) ? <> · <When at={shown.lastActivityAt} className="text-meta" /></> : null}
             {/* Only when it is filling up: what the task is now has it always. */}
             {context && contextIsHigh(context) ? <> · <span data-testid="subsession-context" className="font-medium tabular-nums text-warn">{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>
         </div>
@@ -159,8 +159,8 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       </div>
     </SplitPage>
     {work && <WorkDock {...work} />}
-    {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-[11.5px] text-muted-foreground">{t("subsession.gone")}</p>}
-    {marking?.error && asks !== undefined && sameAsk(marking.answers, asked) && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-[11.5px] text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
+    {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-meta text-muted-foreground">{t("subsession.gone")}</p>}
+    {marking?.error && asks !== undefined && sameAsk(marking.answers, asked) && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-meta text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section></ShelfLinksInline>;
 }
@@ -172,10 +172,10 @@ function WorkDock({ running, latest, rows }: SubsessionWork) {
   return <section aria-label={t("subsession.work.heading")} data-testid="subsession-work" className="mx-2.5 mb-0.5 border-t">
     <Reveal open={open}><div className="-mx-2.5 max-h-[32vh] overflow-y-auto pt-1">{rows}</div></Reveal>
     <button type="button" data-press="row" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-      className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-1.5 text-left text-[12px] text-muted-foreground transition-colors hover:text-foreground">
+      className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-1.5 text-left text-meta text-muted-foreground transition-colors hover:text-foreground">
       <StatusMark status="running" /><span className="shrink-0">{t("subsession.work.running", { count: running })}</span>
       <span className="min-w-0 flex-1 truncate opacity-80">{!open && latest ? isShellTask(latest.taskType) ? shellLabel(latest.description) : latest.description : null}</span>
-      <ChevronUp aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-200", open && "rotate-180")} /></button>
+      <ChevronUp aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-(--motion-move)", open && "rotate-180")} /></button>
   </section>;
 }
 
@@ -185,7 +185,7 @@ function PendingBubble({ message, onRetry }: { message: PendingSubsessionMessage
   const retry = failed && canRetrySend(message.error);
   return <div data-from="owner" data-pending={message.state} className="flex flex-col items-end">
     <div className={cn(OWNER_BUBBLE, "opacity-70")}><Text breaks>{message.text}</Text></div>
-    <p role="status" className="m-0 mt-1 text-right text-[10.5px] text-muted-foreground">
+    <p role="status" className="m-0 mt-1 text-right text-micro text-muted-foreground">
       {message.state === "sent" ? t("subsession.sent") : failed ? <>{i18n.t(ERRORS[(message.error ?? "network") as keyof typeof ERRORS])}{retry && <> · <button type="button" onClick={onRetry} className="underline underline-offset-2 hover:text-foreground">{t("subsession.retry")}</button></>}</> : t("subsession.sending")}</p>
   </div>;
 }
@@ -229,13 +229,13 @@ function SubsessionComposer({ id, writable, ended, group, onSend }: { id: string
     input.current?.focus();
   };
   return <div className="px-2.5 pt-1">
-    {ended && <p role="status" className="m-0 mb-1.5 text-[11px] text-muted-foreground">{t("subsession.ended")}</p>}
-    {!ended && group !== undefined && <p id={`subsession-group-note-${id}`} data-testid="subsession-group-note" className="m-0 mb-1.5 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{t("subsession.groupSees", { group })}</p>}
+    {ended && <p role="status" className="m-0 mb-1.5 text-micro text-muted-foreground">{t("subsession.ended")}</p>}
+    {!ended && group !== undefined && <p id={`subsession-group-note-${id}`} data-testid="subsession-group-note" className="m-0 mb-1.5 text-micro text-muted-foreground [overflow-wrap:anywhere]">{t("subsession.groupSees", { group })}</p>}
     <form onSubmit={submit} className={COMPOSER_FORM}>
       <label className="sr-only" htmlFor={`subsession-message-${id}`}>{t("subsession.label", { id })}</label>
       <Textarea ref={input} id={`subsession-message-${id}`} data-testid="subsession-input" aria-describedby={!ended && group !== undefined ? `subsession-group-note-${id}` : undefined} value={draft} maxLength={16_000} rows={1} disabled={!writable}
         placeholder={t("subsession.placeholder", { id })}
-        className={cn(COMPOSER_FIELD, "max-h-40 pr-2 py-[7px] text-[13.5px] leading-[22px] disabled:opacity-70 md:text-[13.5px]")}
+        className={cn(COMPOSER_FIELD, "max-h-40 pr-2 py-[7px] text-ui leading-[22px] disabled:opacity-70 md:text-ui")}
         onChange={(e) => setDraft(e.target.value)} onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()} onKeyUp={() => ime.current.keyUp()}
         onKeyDown={(e) => { if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
       <Button type="submit" size="icon" aria-label={t("subsession.send", { id })} disabled={!canSend}
@@ -251,6 +251,6 @@ function SubsessionComposer({ id, writable, ended, group, onSend }: { id: string
  */
 function MarkDone({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation("tasks");
-  return <Button type="button" size="sm" data-testid="subsession-done" onClick={onClick} title={t("subsession.markDone.title")}
-    className="h-7 gap-1 rounded-lg px-2 text-[12px]"><Check className="size-3.5" aria-hidden="true" />{t("subsession.markDone.label")}</Button>;
+  return <Button type="button" size="xs" data-testid="subsession-done" onClick={onClick} title={t("subsession.markDone.title")}
+    className="px-2"><Check className="size-3.5" aria-hidden="true" />{t("subsession.markDone.label")}</Button>;
 }

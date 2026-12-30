@@ -13,8 +13,8 @@ import { i18n } from "./i18n/index.js";
  */
 export function ShellPill({ command, className }: { command: string; className?: string }) {
   const prose = isProseDescription(command);
-  return <span data-shell-label className={cn("inline-flex max-w-full min-w-0 items-center gap-1 rounded-[6px] bg-foreground/[0.06] px-1.5 py-0.5 align-middle leading-[18px] font-normal",
-    prose ? "items-start text-[12px]" : "font-mono text-[11.5px]", className)}>
+  return <span data-shell-label className={cn("inline-flex max-w-full min-w-0 items-center gap-1 rounded-[6px] bg-fill px-1.5 py-0.5 align-middle leading-[18px] font-normal",
+    prose ? "items-start text-meta" : "font-mono text-meta", className)}>
     <TerminalIcon data-task-icon="shell" className={cn("size-3 shrink-0 text-muted-foreground", prose && "mt-[3px]")} aria-hidden="true" /><span className={prose ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{shellLabel(command)}</span></span>;
 }
 
@@ -35,11 +35,11 @@ export function CommandBrief({ base, fallback }: { base: string; fallback: strin
   const text = command?.text ?? fallback;
   return <section aria-label={i18n.t("tasks:command.heading")} className="mx-2.5 mb-2.5 rounded-lg bg-card/70 px-2.5 py-2">
     <div className="mb-1 flex items-center justify-between gap-2">
-      <p className="m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{i18n.t("tasks:command.heading")}</p>
+      <p className="m-0 text-micro font-medium tracking-caps text-muted-foreground uppercase">{i18n.t("tasks:command.heading")}</p>
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? i18n.t("tasks:brief.less") : i18n.t("tasks:brief.more")}</button>
+        className="rounded px-1 text-micro text-muted-foreground transition-colors hover:text-foreground">{open ? i18n.t("tasks:brief.less") : i18n.t("tasks:brief.more")}</button>
     </div>
-    <pre ref={pre} className={cn("m-0 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", open ? "max-h-[40vh] overflow-y-auto" : "line-clamp-2")}>
+    <pre ref={pre} className={cn("m-0 font-mono text-meta leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", open ? "max-h-[40vh] overflow-y-auto" : "line-clamp-2")}>
       {open ? text : shortenPaths(text)}{open && command?.truncated ? i18n.t("tasks:command.truncated") : ""}</pre>
   </section>;
 }

@@ -71,19 +71,19 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
   // A page switched to fades in (`view-fade`); the one the Study opened on comes with the view's own fade or the entrance.
   const [arrivingPage, settlePage] = useArrival(page);
   const indexIntro = useIntro(true, INTRO_TITLE_AT, "title");
-  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1160px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4 max-phone:pt-1">
+  return <main id="study" tabIndex={-1} inert={inert} className="mx-auto flex min-h-0 w-full max-w-[1160px] min-w-0 flex-1 flex-col px-10 pt-2 max-overlay:px-6 max-compact:px-5 max-phone:px-4 max-phone:pt-1">
     <Tabs orientation="vertical" value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 flex-row gap-10">
       {/* The index: every page by name, in groups. Below the width that pins the Tasks rail it is the title's menu instead. */}
       <TabsList variant="index" aria-label={t("sections")} {...indexIntro}
         className={cn("isolate w-[176px] shrink-0 max-h-full gap-[18px] self-start overflow-y-auto pt-[9px] pb-10 [scrollbar-width:none] max-overlay:hidden", indexIntro.className)}>
         {STUDY_GROUPS.map((group) => <div key={group.key} role="presentation" className="flex flex-col gap-px">
-          <p className="m-0 mb-[3px] truncate px-2.5 text-[12px] leading-[18px] font-medium text-muted-foreground">{heading(group.key)}</p>
+          <p className="m-0 mb-[3px] truncate px-2.5 text-meta font-medium text-muted-foreground">{heading(group.key)}</p>
           {group.pages.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="right">
             <span className="flex">
               <TabsTrigger value={value} data-press="row" className="pointer-coarse:h-9">
-                {value === page && <SelectionPill layoutId={pill} selected={value} radius={9} className="bg-foreground/[0.08]" />}
+                {value === page && <SelectionPill layoutId={pill} selected={value} radius={9} className="bg-selected" />}
                 <span className={cn(selectionContent, "truncate")}>{studyLabel(value)}</span>
-                {notes[value] && <span className={cn(selectionContent, "ml-auto pl-2 text-[12px] font-normal text-muted-foreground tabular-nums")}>{notes[value]}</span>}
+                {notes[value] && <span className={cn(selectionContent, "ml-auto pl-2 text-meta font-normal text-muted-foreground tabular-nums")}>{notes[value]}</span>}
               </TabsTrigger>
             </span>
           </Tip>)}
@@ -92,27 +92,27 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* The page's name, its own actions, and Refresh. The name is the page menu where the index is not shown. */}
         <div data-study-header="" className="flex h-9 shrink-0 items-center gap-1 pr-1 pl-3 max-overlay:pl-1">
-          <h1 className="m-0 min-w-0 truncate text-[15px] leading-9 font-semibold max-overlay:sr-only">{studyLabel(page)}</h1>
+          <h1 className="m-0 min-w-0 truncate text-prose leading-9 font-semibold max-overlay:sr-only">{studyLabel(page)}</h1>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <button type="button" data-press="control" data-study-pages="" aria-label={t("choosePage", { page: studyLabel(page) })}
-                className="flex h-9 min-w-0 items-center gap-1 rounded-lg px-2 text-[15px] font-semibold outline-none transition-[background-color,scale] hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-foreground/[0.06] min-overlay:hidden max-phone:h-10 max-phone:text-[16px]">
+                className="flex h-9 min-w-0 items-center gap-1 rounded-lg px-2 text-prose font-semibold outline-none transition-[background-color,scale] hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-hover min-overlay:hidden max-phone:h-10 max-phone:text-title">
                 <span className="truncate">{studyLabel(page)}</span><ChevronDown className="size-4 shrink-0 text-muted-foreground" strokeWidth={2} aria-hidden="true" /></button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56 rounded-xl p-1">
               {STUDY_GROUPS.map((group, index) => <Fragment key={group.key}>
                 {index > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuLabel className="px-2 py-1.5 text-[12px] font-medium text-muted-foreground">{heading(group.key)}</DropdownMenuLabel>
+                <DropdownMenuLabel className="px-2 py-1.5 text-meta font-medium text-muted-foreground">{heading(group.key)}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={page} onValueChange={(value) => onPage(value as StudyPage)}>
-                  {group.pages.map((value) => <DropdownMenuRadioItem key={value} value={value} data-study-page={value} className="rounded-lg py-1.5 text-[13px] max-phone:py-2 max-phone:text-[14px]">
-                    {studyLabel(value)}{notes[value] && <span className="ml-auto pl-3 text-[12px] text-muted-foreground tabular-nums">{notes[value]}</span>}</DropdownMenuRadioItem>)}
+                  {group.pages.map((value) => <DropdownMenuRadioItem key={value} value={value} data-study-page={value} className="rounded-lg py-1.5 text-ui max-phone:py-2 max-phone:text-body">
+                    {studyLabel(value)}{notes[value] && <span className="ml-auto pl-3 text-meta text-muted-foreground tabular-nums">{notes[value]}</span>}</DropdownMenuRadioItem>)}
                 </DropdownMenuRadioGroup>
               </Fragment>)}
             </DropdownMenuContent>
           </DropdownMenu>
           <div ref={setActions} className="ml-auto flex min-w-0 items-center gap-1" />
           <Tip label={t("refresh")} side="bottom">
-            <Button variant="ghost" size="icon" className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
+            <Button variant="quiet" size="icon-sm" className="max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-4" aria-label={t("refresh")} onClick={triggerRefresh}><RefreshCw strokeWidth={1.75} className={cn(refreshing && "animate-spin")} onAnimationIteration={() => { if (spinAgain.current) spinAgain.current = false; else setRefreshing(false); }} /></Button>
           </Tip>
         </div>
         <div className="relative flex min-h-0 flex-1 flex-col">

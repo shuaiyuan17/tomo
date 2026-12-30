@@ -65,35 +65,35 @@ export function PermissionCard({ request, bootstrap, refresh, onAlways }: { requ
     className="motion-enter mb-2 rounded-2xl border bg-card px-4 py-3 shadow-sm">
     <div className="flex items-center gap-2">
       <ShieldQuestion className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-      <h2 id={titleId} className="m-0 min-w-0 truncate text-[13px] font-medium">{request.group}</h2>
-      <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums" aria-label={t("card.timeLeft")}>{timeLeft(request.expiresAt, now)}</span>
+      <h2 id={titleId} className="m-0 min-w-0 truncate text-ui font-medium">{request.group}</h2>
+      <span className="ml-auto shrink-0 text-micro text-muted-foreground tabular-nums" aria-label={t("card.timeLeft")}>{timeLeft(request.expiresAt, now)}</span>
     </div>
     {action ? <div className="mt-2 flex items-start gap-2">
-      <Badge variant="outline" className="mt-px rounded-md px-1.5 font-mono text-[11px] font-medium text-muted-foreground">{action.tool}</Badge>
-      <p className="m-0 min-w-0 flex-1 text-[12.5px] leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-action">{action.summary}</p>
+      <Badge variant="label" className="mt-px px-1.5 font-mono font-medium">{action.tool}</Badge>
+      <p className="m-0 min-w-0 flex-1 text-meta leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-action">{action.summary}</p>
     </div> : <>
       <div className="mt-2 flex items-start gap-2">
-        <Badge variant="outline" className={cn("mt-px rounded-md px-1.5 text-[11px] font-medium",
-          write ? "border-warn/40 bg-warn/10 text-warn" : "text-muted-foreground")}>{write ? t("permission.write") : t("permission.read")}</Badge>
-        <code className="min-w-0 flex-1 font-mono text-[12.5px] leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-path">{request.path}</code>
+        <Badge variant="label" className={cn("mt-px px-1.5 font-medium",
+          write && "border-warn/40 bg-warn/10 text-warn")}>{write ? t("permission.write") : t("permission.read")}</Badge>
+        <code className="min-w-0 flex-1 font-mono text-meta leading-snug text-foreground [overflow-wrap:anywhere]" data-testid="permission-path">{request.path}</code>
       </div>
-      <p className="mt-1.5 mb-0 text-[12.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+      <p className="mt-1.5 mb-0 text-meta leading-snug text-muted-foreground [overflow-wrap:anywhere]">
         <span className="text-foreground/80">{request.reason}</span> <span className="whitespace-nowrap">{t("permission.unverified", { agent })}</span></p>
     </>}
     {request.command && <Collapsible>
-      <CollapsibleTrigger className="group mt-2 flex cursor-pointer items-center gap-1 rounded text-[11.5px] text-muted-foreground hover:text-foreground">
+      <CollapsibleTrigger className="group mt-2 flex cursor-pointer items-center gap-1 rounded text-meta text-muted-foreground hover:text-foreground">
         <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" aria-hidden="true" />{action ? t("permission.detail") : t("permission.call")}</CollapsibleTrigger>
       <CollapsibleContent>
-        <pre className="m-0 mt-1.5 max-h-40 overflow-y-auto rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{request.command}</pre>
+        <pre className="m-0 mt-1.5 max-h-40 overflow-y-auto rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-meta leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{request.command}</pre>
       </CollapsibleContent>
     </Collapsible>}
-    <div className="mt-3 grid grid-cols-3 gap-2 min-[480px]:flex">
+    <div className="mt-3 grid grid-cols-3 gap-2 min-phone:flex">
       {DECISIONS.filter(({ decision }) => !action || decision !== "always").map(({ decision, label, variant }) => <Button key={decision} type="button" size="sm" variant={variant} disabled={busy}
-        className={cn("h-8 rounded-lg", decision === "deny" && "text-muted-foreground hover:text-foreground min-[480px]:ml-auto")}
+        className={cn(decision === "deny" && "text-muted-foreground hover:text-foreground min-phone:ml-auto")}
         onClick={() => void answer(decision)}>{t(label)}</Button>)}
     </div>
-    <p className="m-0 mt-2 text-[11.5px] leading-snug text-muted-foreground">{action ? t("permission.actionHint") : t("permission.hint")}</p>
-    {error !== null && <p role="status" className="m-0 mt-2 text-[12px] text-destructive">{permissionError(error)}</p>}
+    <p className="m-0 mt-2 text-meta leading-snug text-muted-foreground">{action ? t("permission.actionHint") : t("permission.hint")}</p>
+    {error !== null && <p role="status" className="m-0 mt-2 text-meta text-destructive">{permissionError(error)}</p>}
   </section>;
 }
 
@@ -114,13 +114,13 @@ export function PermissionGranted({ granted, onClose }: { granted: GrantedPermis
     className="motion-enter mb-2 flex items-center gap-2.5 rounded-2xl border bg-card py-2 pr-1.5 pl-4 shadow-sm">
     <ShieldCheck className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
     <div className="min-w-0 flex-1">
-      <p className="m-0 text-[13px] font-medium"><Trans t={t} ns="chat" i18nKey="permission.grantedId" values={{ id: granted.grantId }} components={{ id: <code className="font-mono select-all" data-testid="permission-grant-id" /> }} /></p>
-      <p className="m-0 truncate text-[11.5px] text-muted-foreground" title={granted.path}>{granted.group} · {granted.path}</p>
+      <p className="m-0 text-ui font-medium"><Trans t={t} ns="chat" i18nKey="permission.grantedId" values={{ id: granted.grantId }} components={{ id: <code className="font-mono select-all" data-testid="permission-grant-id" /> }} /></p>
+      <p className="m-0 truncate text-meta text-muted-foreground" title={granted.path}>{granted.group} · {granted.path}</p>
     </div>
-    <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+    <Button type="button" variant="quiet" size="icon-sm" className="rounded-full"
       aria-label={copied ? t("actions.copied") : t("permission.copyId")} title={t("permission.copyId")} onClick={copy}>
       {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}</Button>
-    <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+    <Button type="button" variant="quiet" size="icon-sm" className="rounded-full"
       aria-label={t("card.close")} onClick={onClose}><X className="size-3.5" /></Button>
   </section>;
 }

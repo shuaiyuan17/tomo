@@ -216,14 +216,14 @@ function CommandPaletteDialog({
               else if (e.key === "ArrowUp" && filtered.length) { e.preventDefault(); setSelectedIndex((i) => (i - 1 + filtered.length) % filtered.length); }
               else if (clampedIndex >= 0 && ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); filtered[clampedIndex]!.onSelect(); }
             }}
-            className="h-7 min-w-0 flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground focus:outline-none max-phone:text-base" />
+            className="h-7 min-w-0 flex-1 bg-transparent text-body text-foreground placeholder:text-muted-foreground focus:outline-none max-phone:text-title" />
           {query && <button type="button" data-press="icon" aria-label={t("command.closeLabel")} onClick={() => setQuery("")}
-            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.07] hover:text-foreground">
+            className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[color,background-color,scale] hover:bg-hover hover:text-foreground">
             <X className="size-3.5" strokeWidth={1.75} /></button>}
         </div>
         <div ref={listRef} id={listId} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5 pb-2.5 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin]">
           {grouped.length === 0 ? (
-            <p className="py-8 text-center text-[13px] text-muted-foreground">{t("command.empty")}</p>
+            <p className="py-8 text-center text-ui text-muted-foreground">{t("command.empty")}</p>
           ) : grouped.map(({ key, entries }, groupIdx) => (
             <div key={key} role="group" aria-label={t(`command.group.${key}`)} className={cn(groupIdx > 0 && "mt-1.5 border-t pt-1.5")}>
               <p className="eyebrow px-2.5 py-1.5">{t(`command.group.${key}`)}</p>
@@ -232,18 +232,18 @@ function CommandPaletteDialog({
                 return <button key={item.id} id={`${listId}-opt-${item.id}`} type="button" data-press="row" role="option" aria-selected={selected} data-selected={selected || undefined}
                   onMouseEnter={() => setSelectedIndex(flatIndex)}
                   onClick={item.onSelect}
-                  className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                  className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-ui transition-colors",
                     selected ? "bg-accent text-accent-foreground" : "text-foreground/85 hover:bg-accent/60")}>
                   <span className={cn("flex size-5 shrink-0 items-center justify-center transition-colors", selected ? "text-foreground" : "text-muted-foreground")} aria-hidden="true">{item.icon}</span>
                   <span className="min-w-0 flex-1 truncate">{highlightMatch(item.label, query)}</span>
-                  {item.badge && <Badge variant="outline" className="rounded-md text-[11px] font-normal text-muted-foreground">{item.badge}</Badge>}
+                  {item.badge && <Badge variant="label">{item.badge}</Badge>}
                   {item.active && <Check className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />}
                 </button>;
               })}
             </div>
           ))}
         </div>
-        <div aria-hidden="true" className="flex items-center justify-between border-t bg-muted/35 px-3.5 py-2 text-[11px] text-muted-foreground">
+        <div aria-hidden="true" className="flex items-center justify-between border-t bg-muted/35 px-3.5 py-2 text-micro text-muted-foreground">
           <span className="inline-flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd><span className="ml-1">{t("command.hintMove")}</span></span>
           <span className="inline-flex items-center gap-3">
             <span className="inline-flex items-center gap-1"><Kbd>↵</Kbd><span className="ml-1">{t("command.hintOpen")}</span></span>

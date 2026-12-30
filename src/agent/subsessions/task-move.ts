@@ -90,6 +90,7 @@ export class TaskMove {
       };
     }, () => {
       // The options it put to the owner are taken back where it was, in this write: an answer that came first stands, one that comes after finds nothing to pick.
+      // A pick is of a question that was shown, and only the main conversation shows one (ask_owner), for a task of its own: the task is here, and task_message reaches it.
       if (ask && this.deps.questions?.taskMoved(record.id, ask.at) === "picked") {
         answered = true;
         throw new Error("the owner picked an option that is not passed on yet");

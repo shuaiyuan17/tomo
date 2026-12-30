@@ -405,7 +405,14 @@ describe("a task's question when the task is moved (task_move)", () => {
   it.each(["a digit", "a button"] as const)("out of a project is void there and asked again by the main conversation as it stands: %s picks it", async (how) => {
     await withProject();
     const task = await waitingTask(PROJECT);
-    // Kept with the project's name, and never shown: a project has no ask_owner.
+    // Kept with the project's name, and never shown: a project has no ask_owner, and the main conversation's does not reach its task.
+    expect(states()).toMatchObject([{ state: "open" }]);
+    expect(toolsOf(PROJECT).map((t) => t.name)).not.toContain("ask_owner");
+    expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: true, text: expect.stringContaining("is no sub-session of yours") });
+    expect(web.decisionsFor()).toEqual([]);
+    // So no digit picks it: the "pass the answer on first" refusal is the main conversation's own tasks' only.
+    await say("1");
+    expect(picks()).toEqual([]);
     expect(states()).toMatchObject([{ state: "open" }]);
     expect((await move(task, "main")).isError).toBe(false);
     expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["ended"]);

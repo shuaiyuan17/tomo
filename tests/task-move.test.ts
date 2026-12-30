@@ -8,6 +8,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { INTERRUPTED_NOTE_MARKER } from "../src/agent/pending-notes-queue.js";
 import { WebChannel } from "../src/channels/web.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
@@ -309,6 +310,21 @@ describe("moving a task back to the main conversation", () => {
     expect((await move("s2", "main")).isError).toBe(false);
     await waitFor(() => expect(seen().match(/Sub-session s2 \("Compare venues"\) asks you \(task_ask\)/g)?.length).toBe(1));
     expect(notes(OTHER, "s2").join("\n")).not.toContain("asks you");
+  });
+
+  it("keeps the mark of a cut-short turn on a question that goes along: the main conversation is told the owner may have been asked already", async () => {
+    await busy(PROJECT);
+    await idleTask(PROJECT, asks, "waiting");
+    // As the queue leaves a note whose turn took it and did not finish.
+    const queued = (agentInternals(agent).pendingNotesQueue as unknown as { notes: Map<string, Array<{ text: string }>> }).notes.get(PROJECT)!;
+    const mine = queued.find((n) => n.text.includes("Mill or barn?"))!;
+    mine.text = `${INTERRUPTED_NOTE_MARKER}\n${mine.text}`;
+    expect((await move("s1", "main")).isError).toBe(false);
+    const seen = () => [...peekPendingNotes(agent, DM), ...promptsOf(DM)].join("\n");
+    await waitFor(() => expect(seen()).toContain("Mill or barn?"));
+    // Marked, and still the owner's alone in the main conversation's queue.
+    expect(seen()).toMatch(new RegExp(`${INTERRUPTED_NOTE_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n<tomo-event type="subsession-message" name="s1:ask:[^"]*"[^>]* audience="owner">`));
+    expect(seen().match(/asks you \(task_ask\)/g)).toHaveLength(1);
   });
 
   it("clears who else hears of its end: back under the main conversation, its report is all that is said", async () => {

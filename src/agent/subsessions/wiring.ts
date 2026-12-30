@@ -27,7 +27,7 @@ import { createTaskBridgeHost } from "../acp/task-bridge-wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "../acp/wiring.js";
 import type { LiveSessionManager } from "../live-session-manager.js";
 import { createManagedBackend } from "../managed/wiring.js";
-import type { PendingNotesQueue } from "../pending-notes-queue.js";
+import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "../pending-notes-queue.js";
 import { profileQuotaReading } from "../profile-usage.js";
 import type { SessionContext } from "../sdk-options.js";
 import type { createSessionRuntime } from "../session-runtime.js";
@@ -340,7 +340,12 @@ export class SubsessionWiring {
       questions: this.deps.questions,
       hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
       movePendingNotes: (from, to, match, rewrite, add, also) => {
-        return this.deps.pendingNotesQueue.moveNotesWith(from, to, match, (note) => forKey(to, rewrite(note)), (moved) => {
+        // A note a cut-short turn had taken keeps saying so where it goes: the owner may have been asked already.
+        const carried = (note: string): string => {
+          if (!note.startsWith(INTERRUPTED_NOTE_MARKER)) return forKey(to, rewrite(note));
+          return `${INTERRUPTED_NOTE_MARKER}\n${forKey(to, rewrite(note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "")))}`;
+        };
+        return this.deps.pendingNotesQueue.moveNotesWith(from, to, match, carried, (moved) => {
           const added = add(moved);
           return { from: added.from.map((n) => forKey(from, n)), to: added.to.map((n) => forKey(to, n)) };
         }, also);

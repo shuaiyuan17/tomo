@@ -321,6 +321,8 @@ export class SubsessionService {
    */
   ownerScopeOf(record: Pick<SubsessionRecord, "parentKey">, ownerKey: string): string | undefined {
     if (record.parentKey === ownerKey) return ownerKey;
+    // A project's tasks are the owner's to reach from their own conversation, and from nowhere else: not a group that asks.
+    if (this.deps.ownerKey?.() !== ownerKey) return undefined;
     return this.deps.projectOf?.(record.parentKey) ? record.parentKey : undefined;
   }
 
@@ -503,6 +505,9 @@ export class SubsessionService {
   reopen(key: string): TransitionOutcome {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
+    // Back among the open tasks: held to what its owner may have open, as a new one is.
+    const full = record.status === "finished" && !isDmSessionKey(record.parentKey) ? this.admission.slotProblem(record.parentKey) : undefined;
+    if (full) return { ok: false, from: record.status, record, refused: full };
     const outcome = this.transition(record.id, "reopen", { patch: (r) => {
       r.turnsWithoutProgress = 0;
       r.stepsDone = 0;

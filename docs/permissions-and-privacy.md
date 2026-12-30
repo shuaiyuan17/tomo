@@ -154,7 +154,7 @@ The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `t
 - **Is local only.** Cloud tasks (billed to your API key, repository work with your token) and agent CLI tasks (outside every guard here) stay yours and a preset `owner` group's.
 - **Never takes members' words as yours.** `task_spawn` refuses a `quote` there, and the task is told its brief may carry what members asked. A `task_message` from the group answers its task's `task_ask` the way your main conversation answers yours: the task can do no more than the group's own access allows either way. A spend cap or a self-restart is lifted only by your own message to the task.
 - **One turn, one group**: a turn another group has a part in (a delegate, a mixed batch) cannot use the tools.
-- **Leaves your slots**: at most 2 open per group, never the last of `subsessions.maxOpen`.
+- **Leaves your slots**: at most 2 open per group, never the last of `subsessions.maxOpen`; taking a finished task back to work counts as opening one.
 - **Is seen from the group only**: not in your task list, the web Tasks panel or `/s`; ask Tomo in the group.
 
 **When it counts.** On: from the group's next message (its conversation resumes with the new tool list). Off: every call refused from the next one; running tasks go on to their report with the stricter limits below.

@@ -84,6 +84,9 @@ describe("the Tasks rail", () => {
     act(() => root.render(<TasksPanel tasks={[]} sessions={sessions} subsessions={{ tasks, revision: 1 }} project="p1" />));
     expect(rowsIn("subsessions")).toEqual(["s2"]);
     expect(host.querySelector("[data-testid=subsessions] [data-rail-group]")!.textContent).toBe("Sub-sessions of Launch");
+    // The heading names the project already; a row names only another place.
+    expect(host.querySelector("[data-subsession-row=s2] [data-row-group]")).toBeNull();
+    expect(host.querySelector("[data-subsession-row=s4] [data-row-group]")!.textContent).toBe("Garden");
     expect(rowsIn("subsessions-asking")).toEqual(["s4"]);
     const toggle = host.querySelector<HTMLElement>("[data-testid=subsessions-elsewhere-toggle]")!;
     expect(toggle.textContent).toBe("In other conversations · 2");
@@ -106,7 +109,11 @@ describe("deleting a project that still has tasks", () => {
     store.setState((old) => ({ ...old, connection: "live", bootstrap }));
     store.refreshBootstrap = async () => bootstrap;
     const space = { id: "p1", kind: "space", title: "Launch", project: true } as unknown as WebSession;
-    await act(async () => { root.render(createElement(TooltipProvider, null, createElement(SpacesSection, { store, sessions: [space], current: undefined, pill: "p", onOpen: () => undefined }))); });
+    await act(async () => { root.render(createElement(TooltipProvider, null, createElement(SpacesSection, { store, sessions: [space, { id: "c2", kind: "space", title: "Notes" } as unknown as WebSession], current: undefined, pill: "p", onOpen: () => undefined }))); });
+    // Told apart from a space in the sidebar, for the eye and for a screen reader.
+    expect(host.querySelector("[data-project-mark]")!.getAttribute("title")).toBe("Project");
+    expect([...host.querySelectorAll("[data-press=row]")].map((el) => el.getAttribute("aria-label"))).toEqual(["Launch, project", null]);
+    expect(host.querySelectorAll("[data-project-mark]").length).toBe(1);
     const more = host.querySelector<HTMLElement>("button[aria-label='Actions for Launch']") ?? host.querySelector<HTMLElement>("button[aria-haspopup=menu]")!;
     await act(async () => {
       more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
@@ -118,8 +125,13 @@ describe("deleting a project that still has tasks", () => {
     await click(confirm);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(asked.filter((line) => !line.startsWith("GET "))).toEqual(["DELETE /spaces/p1"]);
-    expect(document.querySelector("[role=alertdialog] [role=alert]")!.textContent).toBe("It still has 3 tasks that are open or need you. Cancel them, or do what they ask and mark them done, then delete.");
+    expect(document.querySelector("[role=alertdialog] [role=alert]")!.textContent).toBe("It still has 3 sub-sessions that are open or need you. Cancel them, or do what they ask and mark them done, then delete.");
     // Still open: nothing was deleted.
     expect(document.querySelector("[role=alertdialog]")).not.toBeNull();
+    // Asking again would only be refused again, until the tasks change.
+    const again = () => [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((el) => el.textContent === "Delete")!;
+    expect(again().disabled).toBe(true);
+    act(() => store.setState((old) => ({ ...old, subsessionRevision: old.subsessionRevision + 1 })));
+    expect(again().disabled).toBe(false);
   });
 });

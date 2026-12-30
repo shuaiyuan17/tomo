@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
+import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2, Wrench } from "lucide-react";
 import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
 import { formatNumber } from "./i18n/format.js";
@@ -97,9 +97,10 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
         <PopoverAnchor asChild>
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
-              <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} onClick={() => onOpen(space.id)}>
+              <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
                 {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-foreground/[0.08]" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
+                {space.project && <span data-project-mark aria-hidden className={cn(selectionContent, "shrink-0 text-muted-foreground")} title={t("spaces.projectMark")}><Wrench strokeWidth={1.75} className="size-3" /></span>}
               </Button>
             </ContextMenuTrigger>
             <DropdownMenu modal={false} onOpenChange={onMenu}>
@@ -303,13 +304,18 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
   const [busy, setBusy] = useState(false);
   /** A number: the tasks that keep it (409 space_has_tasks). */
   const [error, setError] = useState<boolean | number>(false);
+  // Refused for its tasks: asking again is pointless until the task list has changed.
+  const tasksRevision = useWebSelector(store, (s) => s.subsessionRevision);
+  const [refusedAt, setRefusedAt] = useState<number>();
+  const held = typeof error === "number" && refusedAt === tasksRevision;
   const confirm = async () => {
     if (!bootstrap || busy) return;
     setBusy(true); setError(false);
     try { await deleteSpace(space.id, bootstrap, store.refreshBootstrap); onOpenChange(false); }
     catch (err) {
-      const held = err instanceof ApiError && err.code === "space_has_tasks" ? Number(err.detail.open) + Number(err.detail.needsOwner) : NaN;
-      setError(Number.isFinite(held) && held > 0 ? held : true);
+      const count = err instanceof ApiError && err.code === "space_has_tasks" ? Number(err.detail.open) + Number(err.detail.needsOwner) : NaN;
+      setError(Number.isFinite(count) && count > 0 ? count : true);
+      setRefusedAt(tasksRevision);
     } finally { setBusy(false); }
   };
   return <AlertDialog open={open} busy={busy} onOpenChange={(next) => { if (!busy) { onOpenChange(next); setError(false); } }}>
@@ -321,7 +327,7 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
       {error !== false && <p role="alert" className="m-0 text-[13px] text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error) }) : t("spaces.deleteFailed")}</p>}
       <AlertDialogFooter>
         <AlertDialogCancel>{t("spaces.cancel")}</AlertDialogCancel>
-        <AlertDialogAction disabled={busy} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>
+        <AlertDialogAction disabled={busy || held} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

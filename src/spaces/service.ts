@@ -1,5 +1,5 @@
 import { log } from "../logger.js";
-import { spaceSessionKey } from "../sessions/keys.js";
+import { spaceIdFromSessionKey, spaceSessionKey } from "../sessions/keys.js";
 import type { WebSpaceAccess } from "../channels/web.js";
 import { instructionsRevision, SpaceError, type SpaceStore } from "./store.js";
 
@@ -15,6 +15,25 @@ export interface SpaceServiceDeps {
   tasksHeld(key: string): { open: number; needsOwner: number };
   /** Remove every schedule that runs in the key's conversation. */
   removeSchedules(key: string): void;
+}
+
+/**
+ * At start: the schedules of spaces that are gone. A delete removes them, but
+ * one that failed part-way left jobs that fire into a conversation which
+ * refuses them, for good. Only for a space the index holds as deleted: one it
+ * cannot read, or does not know, keeps its schedules. Never throws.
+ */
+export function removeSchedulesOfDeletedSpaces(deps: { store: Pick<SpaceStore, "wasDeleted">; scheduledKeys(): string[]; removeSchedules(key: string): void }): void {
+  try {
+    for (const key of deps.scheduledKeys()) {
+      const id = spaceIdFromSessionKey(key);
+      if (id === undefined || !deps.store.wasDeleted(id)) continue;
+      deps.removeSchedules(key);
+      log.info({ key }, "Removed the schedules of a deleted space");
+    }
+  } catch (err) {
+    log.warn({ err }, "Could not look for schedules of deleted spaces");
+  }
 }
 
 /**

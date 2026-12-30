@@ -74,23 +74,29 @@ it.each(CASES)("makes a project, lists its tasks on its page and under its name 
   for (const title of tasks) await browserExpect(rail.getByText(title)).toBeVisible();
   // The owner's own task is folded away on a project's page.
   await browserExpect(rail.getByText(own)).toHaveCount(0);
+  // The heading names the project; its rows do not say it again.
+  await browserExpect(rail.getByRole("button", { name: new RegExp(tasks[0]) }).first()).not.toContainText(name);
   await shot("2-project-page-tasks");
 
   // 3. The main conversation's task list names the project on each.
   await page.goto(url);
   await browserExpect(page.getByText(c.connection.live, { exact: true })).toBeVisible();
-  if (!(await page.getByText(own).first().isVisible().catch(() => false))) await page.getByRole("button", { name: new RegExp(`^${c.header.tasks}`) }).click();
-  await browserExpect(page.getByText(own).first()).toBeVisible();
-  for (const title of tasks) await browserExpect(page.getByRole("complementary", { name: c.header.tasks }).getByRole("button", { name: new RegExp(title) }).first()).toContainText(name);
+  const list = page.getByRole("complementary", { name: c.header.tasks });
+  // The panel stays open across a reload once the page has settled; open it when it did not.
+  if (!(await list.waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false))) await page.getByRole("button", { name: new RegExp(`^${c.header.tasks}`) }).click();
+  await browserExpect(list.getByText(own)).toBeVisible();
+  for (const title of tasks) await browserExpect(list.getByRole("button", { name: new RegExp(title) }).first()).toContainText(name);
   await shot("3-task-list-project-label");
 
   // 4. Delete is refused while it has tasks.
-  await page.getByRole("region", { name: c.spaces.heading }).getByRole("button", { name, exact: true }).click({ button: "right" });
+  await page.getByRole("region", { name: c.spaces.heading }).getByRole("button", { name: c.spaces.projectNamed.replace("{{title}}", name), exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: c.spaces.delete }).click();
   await page.getByRole("button", { name: c.spaces.deleteConfirm, exact: true }).click();
-  await browserExpect(page.getByRole("alertdialog")).toContainText(tag === "en" ? "It still has 2 tasks" : "2 个任务");
+  await browserExpect(page.getByRole("alertdialog")).toContainText(tag === "en" ? "It still has 2 sub-sessions" : "2 个子会话");
+  // Asking again would only be refused again.
+  await browserExpect(page.getByRole("button", { name: c.spaces.deleteConfirm, exact: true })).toBeDisabled();
   await shot("4-delete-refused");
   // Still there, with its tasks.
   expect(agent.subsessions!.heldBy("space:c1")).toEqual({ open: 2, needsOwner: 0 });
-  await browserExpect(page.getByRole("region", { name: c.spaces.heading }).getByRole("button", { name, exact: true })).toBeVisible();
+  await browserExpect(page.getByRole("region", { name: c.spaces.heading }).getByRole("button", { name: c.spaces.projectNamed.replace("{{title}}", name), exact: true })).toBeVisible();
 }, 120_000);

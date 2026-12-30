@@ -28,7 +28,7 @@ import type { CronTurnOptions } from "./agent/agent-turn-types.js";
 import { buildAgentParts, type AgentParts, type AgentState } from "./agent/agent-parts.js";
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
-import { spaceService } from "./spaces/service.js";
+import { removeSchedulesOfDeletedSpaces, spaceService } from "./spaces/service.js";
 import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import type { SubsessionService } from "./agent/subsessions/service.js";
 import {
@@ -442,6 +442,8 @@ export class Agent {
     // not at the first note: damage is found at start, and the owner hears
     // about it below rather than at some later turn.
     this.parts.sessions.preparePendingNotes();
+    const schedules = createTaskCronLink(config.dbPath);
+    removeSchedulesOfDeletedSpaces({ store: this.spaces, scheduledKeys: () => schedules.keys(), removeSchedules: (key) => schedules.removeAll(key) });
     try {
       // Sub-session restart recovery runs before any channel ingests, so no
       // input can reach a task recovery has not looked at yet. It schedules

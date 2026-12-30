@@ -46,7 +46,7 @@ import type { SubsessionRecord } from "./types.js";
 import type { SubsessionWakes } from "./wakes.js";
 
 export interface SubsessionWiringDeps {
-  sessions: Pick<SessionStore, "registryReadable" | "hasSessionLink" | "ensureEntry" | "clearSdkSessionId" | "listActiveEntries" | "getEntry">;
+  sessions: Pick<SessionStore, "registryReadable" | "hasSessionLink" | "ensureEntry" | "clearSdkSessionId" | "listActiveEntries" | "getEntry" | "get">;
   router: Pick<OwnerRouter, "ownerSessionKey">;
   usageLedger: UsageLedger;
   quotaGate: QuotaGateReader;
@@ -306,6 +306,7 @@ export class SubsessionWiring {
       acpPlace: (agent, cwd, readOnly) => acpPlaceNow(agent, cwd, readOnly),
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       projectOf: (parentKey) => projectOf(parentKey),
+      ownerSaid: (key) => this.deps.sessions.get(key).messages.filter((m) => m.role === "user").map((m) => m.content),
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {

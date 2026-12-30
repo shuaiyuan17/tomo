@@ -190,7 +190,8 @@ export function formatStartEvent(record: SubsessionRecord, ts?: Date, project?: 
     lines.push("", "This task was started from a group chat, not the owner's private conversation: what the brief says was asked can come from members of the group (only a quote below is the owner's own words). Your messages and your report go to that group.");
   }
   if (record.quote && record.quote.length > 0) {
-    lines.push("", "The owner's own words, quoted verbatim from the main conversation:");
+    const where = typeof record.parentKey === "string" && isSpaceSessionKey(record.parentKey) ? "the project's conversation" : "the main conversation";
+    lines.push("", `The owner's own words, quoted verbatim from ${where}:`);
     for (const q of record.quote) lines.push(`> ${q.replace(/\n/g, "\n> ")}`);
   }
   const repo = record.backend === "managed" ? record.remote?.repo : undefined;

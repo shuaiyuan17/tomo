@@ -101,6 +101,11 @@ export class SpaceStore {
     return this.list().find((s) => s.id === id);
   }
 
+  /** Was this space deleted? Only what the index holds as deleted: an id it does not know is not that. */
+  wasDeleted(id: string): boolean {
+    return this.readIndex().spaces.some((s) => s.id === id && !live(s));
+  }
+
   /** `coordinator`: make it a project. Only `true` does; this is the one place the mark is set. */
   create(title: unknown, icon?: unknown, instructions = "", coordinator: unknown = false): Space {
     const clean = normalizeSpaceTitle(title);

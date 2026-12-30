@@ -133,19 +133,19 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
             {answered.length > 0 && <div className="mb-4" data-testid="subsessions-asking">
               <GroupHeading>{t("subsession.asking")}</GroupHeading>
               <ul className="m-0 list-none space-y-0.5 p-0">
-                {answered.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, arrived)} onOpen={() => setOpenedSub(task.id)} />)}
+                {answered.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} here={project} motion={subMotion(task.id, exiting, arrived)} onOpen={() => setOpenedSub(task.id)} />)}
               </ul>
             </div>}
             {sections.map((group) => group === "subsessions" ? <Fragment key="subsessions">{(leaving.length > 0 || subs.earlier.length > 0) && <div className="[&+&]:mt-4" data-testid="subsessions">
             <GroupHeading>{projectTitle !== undefined ? t("subsession.groupOf", { project: projectTitle }) : t("subsession.group")}</GroupHeading>
             <ul className="m-0 list-none space-y-0.5 p-0">
-              {leaving.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, settled)} onOpen={() => setOpenedSub(task.id)} />)}
+              {leaving.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} here={project} motion={subMotion(task.id, exiting, settled)} onOpen={() => setOpenedSub(task.id)} />)}
               {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                 className={FOLD_ROW}>
                 <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
                 <Collapsible open={showEarlier}><CollapsibleContent>
                   <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
-                    {subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+                    {subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} here={project} onOpen={() => setOpenedSub(task.id)} />)}
                   </ul>
                 </CollapsibleContent></Collapsible></li>}
             </ul>
@@ -156,7 +156,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
               <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showElsewhere && "rotate-90")} />{t("subsession.elsewhere", { count: elsewhere.length, n: formatNumber(elsewhere.length) })}</button>
             <Collapsible open={showElsewhere}><CollapsibleContent>
               <ul className="m-0 list-none space-y-0.5 p-0">
-                {elsewhere.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+                {elsewhere.map((task) => <SubsessionCard key={task.id} task={task} here={project} onOpen={() => setOpenedSub(task.id)} />)}
               </ul>
             </CollapsibleContent></Collapsible>
           </div>}
@@ -166,7 +166,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
               <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showGroups && "rotate-90")} />{t("subsession.inGroups", { count: inGroups.length, n: formatNumber(inGroups.length) })}</button>
             <Collapsible open={showGroups}><CollapsibleContent>
               <ul className="m-0 list-none space-y-0.5 p-0">
-                {inGroups.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+                {inGroups.map((task) => <SubsessionCard key={task.id} task={task} here={project} onOpen={() => setOpenedSub(task.id)} />)}
               </ul>
             </CollapsibleContent></Collapsible>
           </div>}</Fragment> : <div className="[&+&]:mt-4" key={group.sessionId}>
@@ -308,6 +308,11 @@ function useRowFocusKept(groups: string) {
   }, [groups]);
 }
 
+/** The place a row names: none for a task of the project whose page this is. */
+function placeNamed(task: WebSubsession, here: string | undefined): string | undefined {
+  return here !== undefined && task.parent?.sessionId === here ? undefined : subsessionPlace(task)?.name;
+}
+
 /**
  * A sub-session's row: its title with how long ago it was last active at the end of the line, and
  * the small line: its state in a word, where it runs when that is not here (a cloud, an agent CLI's
@@ -321,7 +326,8 @@ function useRowFocusKept(groups: string) {
  * sentence. Where no pointer can hover for the rest (a touch screen) the ask has two lines.
  * A group's task names its group before all else. Opens as a chat.
  */
-export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion }: { task: WebSubsession; onOpen: () => void;
+export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion, here }: { task: WebSubsession; onOpen: () => void;
+  /** The project whose page the rail is on (its session id): its own tasks do not name it again under its heading. */ here?: string;
   /** The entrance or exit it plays (the rail's lists set it). */ motion?: string }) {
   const { t } = useTranslation("tasks");
   const state = subsessionState(task);
@@ -331,7 +337,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
     : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
   // A group's task names its group (its chat's name), a project's its project, cut short, and shorter before an ask, which needs the room; whole in the row's card.
-  const groupName = subsessionPlace(task)?.name;
+  const groupName = placeNamed(task, here);
   const group = groupName !== undefined ? <span data-row-group className={cn("inline-block truncate align-bottom font-medium", asks ? "max-w-[5em]" : "max-w-[9em]")}>{groupName}</span> : null;
   // The long name of a state is the opened task's; the row has a word.
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>

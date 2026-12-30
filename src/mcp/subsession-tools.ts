@@ -313,7 +313,10 @@ function taskReopenTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
       const r = service("task_reopen");
       if (!r.ok) return r.error;
       const outcome = r.s.reopen(deps.key);
-      return outcome.ok ? ok("Reopened.") : fail("task_reopen", `this task is ${outcome.from ?? "unknown"}; only a finished task can be reopened.`);
+      if (outcome.ok) return ok("Reopened.");
+      return fail("task_reopen", outcome.refused
+        ? `${outcome.refused} This task stays finished: say so in a task_reply, and do no more work on it until it can be reopened.`
+        : `this task is ${outcome.from ?? "unknown"}; only a finished task can be reopened.`);
     },
     { alwaysLoad: true, searchHint: "task reopen more work" },
   );

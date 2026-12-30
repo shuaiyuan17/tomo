@@ -29,7 +29,7 @@ export const common = {
     heading: "Spaces", new: "New space", empty: "Make a space for a kind of work you come back to.",
     nameLabel: "Name", namePlaceholder: "Rewrite", create: "Create", cancel: "Cancel", close: "Close", save: "Save",
     newNote: "A conversation of its own, with a memory of its own. Right-click it later for its instructions.",
-    project: "Make it a project",
+    project: "Make it a project", projectMark: "Project", projectNamed: "{{title}}, project",
     projectNote: "A project works with tools, like your main conversation: it can read and change files, run commands and use your connected services. This is set now and cannot be changed later.",
     actions: "{{title}}: more", instructions: "Edit instructions…", instructionsLabel: "Instructions for {{title}}",
     instructionsPlaceholder: "What this space is for, and how to answer here.",
@@ -45,7 +45,7 @@ export const common = {
     },
     deleteTitle: "Delete {{title}}?", deleteBody: "It leaves the sidebar and can no longer be opened. Its conversation, instructions and memory stay on this Mac; nothing is erased.",
     deleteConfirm: "Delete", deleteFailed: "Couldn't delete it. Try again.",
-    deleteHasTasks_one: "It still has {{n}} task that is open or needs you. Cancel it, or do what it asks and mark it done, then delete.", deleteHasTasks_other: "It still has {{n}} tasks that are open or need you. Cancel them, or do what they ask and mark them done, then delete.",
+    deleteHasTasks_one: "It still has {{n}} sub-session that is open or needs you. Cancel it, or do what it asks and mark it done, then delete.", deleteHasTasks_other: "It still has {{n}} sub-sessions that are open or need you. Cancel them, or do what they ask and mark them done, then delete.",
     error: {
       space_title_invalid: "Give it a name of up to 60 characters.", space_icon_invalid: "Pick an icon, or type one emoji.", space_limit: "You have as many spaces as Tomo keeps.",
       space_changed: "The instructions changed elsewhere. Close and open them again.", space_instructions_too_large: "That is longer than a space's instructions can be.",

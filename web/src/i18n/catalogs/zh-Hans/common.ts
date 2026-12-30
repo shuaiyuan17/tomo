@@ -30,7 +30,7 @@ export const common = {
     heading: "空间", new: "新建空间", empty: "给常做的一类事建一个空间。",
     nameLabel: "名字", namePlaceholder: "改写", create: "创建", cancel: "取消", close: "关闭", save: "保存",
     newNote: "一个独立的对话，有自己的记忆。之后右键它可以写说明。",
-    project: "设为项目",
+    project: "设为项目", projectMark: "项目", projectNamed: "{{title}}，项目",
     projectNote: "项目和主对话一样能用工具：读写文件、运行命令、使用你接入的服务。现在定下，之后不能改。",
     actions: "{{title}}：更多", instructions: "编辑说明…", instructionsLabel: "{{title}} 的说明",
     instructionsPlaceholder: "这个空间用来做什么，在这里怎么回答。",
@@ -46,7 +46,7 @@ export const common = {
     },
     deleteTitle: "删除 {{title}}？", deleteBody: "它会从侧栏消失，之后打不开。对话、说明和记忆都留在这台 Mac 上，不会被抹掉。",
     deleteConfirm: "删除", deleteFailed: "没删掉，请再试一次。",
-    deleteHasTasks_other: "它还有 {{n}} 个任务没结束或在等你处理。先取消，或者处理完点「完成」，再删。",
+    deleteHasTasks_other: "它还有 {{n}} 个子会话没结束或在等你处理。先把这些子会话取消，或者处理完点「完成」，再删。",
     error: {
       space_title_invalid: "名字要写，最多 60 个字。", space_icon_invalid: "选一个图标，或者输入一个 emoji。", space_limit: "空间数量已经到上限了。",
       space_changed: "说明在别处改过了。关掉再打开一次。", space_instructions_too_large: "说明太长了。",

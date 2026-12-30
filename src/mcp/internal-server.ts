@@ -28,7 +28,7 @@ import { readTaskTranscript } from "../agent/subsessions/task-transcript.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools, postTool } from "./message-tools.js";
 import { callIdOf, callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
-import { buildProjectTools } from "./project-tools.js";
+import { buildProjectTools, mainNotifyTool } from "./project-tools.js";
 import { buildQuestionTools } from "./question-tools.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
@@ -146,6 +146,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
   const ownSpaceDir = spaceMemoryDir(id);
   return [
     postTool(ports.send, callerSessionKey),
+    mainNotifyTool(ports.projectNotes, callerSessionKey),
     ...buildCronTools(undefined, callerSessionKey),
     ...buildMemoryTools({
       store: memoryStore,
@@ -161,6 +162,12 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
       providerModels: [],
       ...(config.subsessions.defaultModel ? { defaultModel: config.subsessions.defaultModel } : {}),
     }) : []),
+    // Its own conversation and no other: every turn here is the owner's alone, and there is no wider scope to ask for.
+    ...buildRecallTools({
+      ...(({ search, recall }) => ({ search, recall }))(storeRecallSource(ports.sessions, callerSessionKey)),
+      onSearch: ({ matched, stopped }) => watchBus.publish({ type: "recall", sessionKey: callerSessionKey, matched, stopped }),
+      ownOnly: true,
+    }),
   ];
 }
 

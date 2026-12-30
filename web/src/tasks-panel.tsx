@@ -34,13 +34,16 @@ const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }
 
 /** The list offers nothing to act on; an opened task of the owner conversation can be stopped or backgrounded (`control`). */
-export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
+export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub, onShowAmbient }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
   /** When the page keeps it (a card's "Open task"); otherwise the rail keeps its own. */
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
   /** Asking again for the one already open still brings it to the front. */
-  openSubRequest?: number }) {
+  openSubRequest?: number;
+  /** Told whether watchers are listed, for the topbar's count; false again once the rail closes. */
+  onShowAmbient?: (shown: boolean) => void }) {
   const { t, i18n: { language } } = useTranslation("tasks");
   const [showAmbient, setShowAmbient] = useState(false);
+  useEffect(() => { onShowAmbient?.(showAmbient); return () => onShowAmbient?.(false); }, [showAmbient, onShowAmbient]);
   const listGutter = useScrollbarInPadding<HTMLDivElement>();
   const [openFolds, setOpenFolds] = useState<Record<string, boolean>>({});
   const [opened, setOpened] = useState<{ sessionId: string; taskId: string }>();
@@ -78,19 +81,36 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const membership = [askingIds, workingIds, doneIds].map((ids) => ids.join(" ")).join("|");
   const fresh = { asking: useAppeared(askingIds, "asking", listed, { anywhere: true }), working: useAppeared(workingIds, "working", listed, { anywhere: true }), done: useAppeared(doneIds, "done", listed, { anywhere: true }) };
   // A row that changed group is not also left behind to close up where it was.
-  const grouped = useMemo(() => new Set([...askingIds, ...workingIds, ...doneIds]), [askingIds, workingIds, doneIds]);
-  const kept = (rows: Array<{ item: WebSubsession; exiting: boolean }>) => rows.filter(({ item, exiting }) => !(exiting && grouped.has(item.id)));
+  const drawnElsewhere = useMemo(() => new Set([...askingIds, ...workingIds, ...doneIds, ...(showEarlier ? earlier.map(subsessionKey) : [])]), [askingIds, workingIds, doneIds, earlier, showEarlier]);
+  const kept = (rows: Array<{ item: WebSubsession; exiting: boolean }>) => rows.filter(({ item, exiting }) => !(exiting && drawnElsewhere.has(item.id)));
   const shown = { asking: kept(useExiting(asking, subsessionKey)), working: kept(useExiting(working, subsessionKey)), done: kept(useExiting(done, subsessionKey)) };
   const { working: workingRows, done: doneRows } = useMemo(() => railTaskRows(view.groups), [view.groups]);
   const workingLines = useShownRows(workingRows, "rail-working", doneRows);
   const doneLines = useShownRows(doneRows, "rail-done", workingRows);
-  useRowFocusKept(`${membership}|${workingRows.map((row) => row.key).join(" ")}|${doneRows.map((row) => row.key).join(" ")}`);
+  /** Where a row is drawn now: its own button, or the fold it is in ("N earlier" too). */
+  const findRow = (id: string) => {
+    const button = (attribute: string, value: string) => document.querySelector<HTMLElement>(`:not(.motion-exit) > button[${attribute}="${CSS.escape(value)}"]`);
+    const commands = doneRows.find((row) => row.folded?.some((task) => railKey(task) === id));
+    const fold = commands ? foldIdOf(commands) : earlier.some((task) => subRailKey(task) === id) ? EARLIER : undefined;
+    return button("data-rail-row", id) ?? (fold === undefined ? null : button("data-rail-fold", fold));
+  };
+  useRowFocusKept(`${membership}|${workingRows.map((row) => row.key).join(" ")}|${doneRows.map((row) => row.key).join(" ")}`, findRow);
   const subMotion = (id: string, exiting: boolean, fresh: Set<string>) => exiting ? "motion-exit pointer-events-none" : fresh.has(id) ? "motion-drop" : undefined;
   const cards = (rows: Array<{ item: WebSubsession; exiting: boolean }>, appeared: Set<string>) => rows.map(({ item: task, exiting }) => card(task, subMotion(task.id, exiting, appeared)));
   const nothing = shown.asking.length + shown.working.length + shown.done.length + workingLines.length + doneLines.length + earlier.length === 0;
   const overNow = useRef<string | undefined>(undefined);
-  const handleBackFromTask = useCallback(() => { setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
-  const handleBackFromSub = useCallback(() => { setCameBack(true); setBackToSub(undefined); setOpenedSub(undefined); }, [setOpenedSub]);
+  /** The row whose view Back closes: the keyboard was on Back, which goes away with it. */
+  const backTo = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (backTo.current === undefined) return;
+    // Back on a sub-session's page there is no list: the page's own Back, its first button.
+    const row = findRow(backTo.current) ?? document.querySelector<HTMLElement>("[data-rail-list], [data-subsession] button");
+    backTo.current = undefined;
+    // Not from anywhere else it is: only from the page, or a box round the list (Safari focuses no button it clicks).
+    if (row && (!document.activeElement || document.activeElement.contains(row))) row.focus();
+  });
+  const handleBackFromTask = useCallback(() => { backTo.current = lastOpened.current && railKey(lastOpened.current); setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
+  const handleBackFromSub = useCallback(() => { backTo.current = lastSub.current && subRailKey(lastSub.current); setCameBack(true); setBackToSub(undefined); setOpenedSub(undefined); }, [setOpenedSub]);
   const handleOpenTask = useCallback((task: WebTask) => setOpened({ sessionId: task.sessionId, taskId: task.taskId }), []);
   const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon-sm" aria-label={t("close")} onClick={onClose}
     className="max-phone:size-10 active:bg-pressed [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
@@ -127,7 +147,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
       <span>{view.hiddenAmbient ? t("watchersCount", { count: view.hiddenAmbient }) : t("watchers")}</span>
       <Switch size="sm" checked={showAmbient} onCheckedChange={setShowAmbient} /></label>}
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={listGutter} className={cn("min-h-0 flex-1 overflow-y-auto pt-1 focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
+      <div ref={listGutter} data-rail-list className={cn("min-h-0 flex-1 overflow-y-auto pt-1 focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
         {nothing ? <Empty className="mx-1 my-2 border-0 bg-transparent px-4 py-6 shadow-none">
           <EmptyHeader>
             <EmptyMedia variant="icon" className="size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4"><ListChecks strokeWidth={1.75} /></EmptyMedia>
@@ -140,7 +160,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
               after={<TaskRows lines={workingLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />}>{cards(shown.working, fresh.working)}</RailGroup>
             <RailGroup id="done" label={t("subsession.done")} shown={shown.done.length + doneLines.length + earlier.length > 0}
               after={<><TaskRows lines={doneLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />
-                {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
+                {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-rail-fold={EARLIER} data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                   className={FOLD_ROW}>
                   <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: earlier.length, n: formatNumber(earlier.length) })}</button>
                   <Collapsible open={showEarlier}><CollapsibleContent>
@@ -253,18 +273,21 @@ const TaskCard = memo(function TaskCard({ task, onOpen, motion, childrenRunning,
 /**
  * A row is drawn in another list once it changes group (a task asks the owner something, is answered,
  * ends; a subagent ends), so the row the keyboard was on is taken away and focus would fall to the page.
- * This puts it on the row's new place. `groups`: changes whenever a row changes group.
+ * This puts it on the row's new place (`find`). `groups`: changes whenever a row changes group.
  */
-function useRowFocusKept(groups: string) {
+function useRowFocusKept(groups: string, find: (id: string) => HTMLElement | null) {
   // The row the keyboard is on as this render begins, before its element is taken away: read anew each
   // time, so a row that had focus once and lost it since (to the page, or anywhere else) is never called back.
   const focused = useRef<string | undefined>(undefined);
+  const findNow = useRef(find); findNow.current = find;
   const active = typeof document === "undefined" ? undefined : document.activeElement as HTMLElement | null;
   focused.current = active?.dataset?.railRow;
   useLayoutEffect(() => {
     const id = focused.current;
-    if (id === undefined || (document.activeElement && document.activeElement !== document.body)) return;
-    document.querySelector<HTMLElement>(`button[data-rail-row="${CSS.escape(id)}"]`)?.focus();
+    const now = document.activeElement;
+    // A row that is closing up still has it, for the moment that takes.
+    if (id === undefined || (now && now !== document.body && !now.closest(".motion-exit"))) return;
+    findNow.current(id)?.focus();
   }, [groups]);
 }
 
@@ -301,7 +324,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const [beside, setBeside] = useState(true);
   const [shown, setShown] = useCardOpen(task.id);
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined} className={motion}>
-    <HoverCard open={shown} onOpenChange={(next) => { if (next && button.current) setBeside(hasRoomBeside(button.current)); setShown(next); }}><HoverCardTrigger asChild><button ref={button} type="button" data-press="row" data-rail-row={`task/${task.id}`} onClick={onOpen} className={ROW}>
+    <HoverCard open={shown} onOpenChange={(next) => { if (next && button.current) setBeside(hasRoomBeside(button.current)); setShown(next); }}><HoverCardTrigger asChild><button ref={button} type="button" data-press="row" data-rail-row={subRailKey(task)} onClick={onOpen} className={ROW}>
       <StatusMark status={subsessionMark(state)} progress={task.progress} />
       <span className="block min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
@@ -339,9 +362,9 @@ function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: numbe
 }
 
 /** Two or more finished shell commands one task started, folded into one row; its end says whose they are when not the owner's own. Opened, the commands follow it. */
-function FoldedShells({ count, open, onToggle, motion, place }: { count: number; open: boolean; onToggle: () => void; motion?: string; place?: string }) {
+function FoldedShells({ id, count, open, onToggle, motion, place }: { id: string; count: number; open: boolean; onToggle: () => void; motion?: string; place?: string }) {
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} className={motion}>
-    <button type="button" data-press="row" aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
+    <button type="button" data-press="row" data-rail-fold={id} aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
       <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} /><span className="min-w-0 flex-1 truncate">{i18n.t("tasks:foldedShells", { count })}</span>
       {place !== undefined ? <>{" "}<span data-row-group className={cn(PLACE, "text-micro")}>{place}</span></> : null}</button>
   </li>;
@@ -354,6 +377,11 @@ interface Line { key: string; motion?: string; task?: WebTask; place?: string; f
 const subsessionKey = (task: WebSubsession) => task.id;
 /** A subagent or a command among every conversation's: ids are only unique within one. */
 const railKey = (task: WebTask) => `${task.sessionId}/${task.subsessionId ?? ""}/${task.taskId}`;
+const subRailKey = (task: WebSubsession) => `task/${task.id}`;
+/** The fold of earlier days, among the folds (`foldIdOf`, which always has a "/"). */
+const EARLIER = "earlier";
+/** A fold among every conversation's. */
+const foldIdOf = (row: TaskRow) => `${row.task.sessionId}/${row.task.subsessionId ?? ""}/${row.foldKey}`;
 const lineKey = (row: TaskRow) => `${row.task.sessionId}/${rowKey(row)}`;
 type ListedRow = TaskRow & { place?: string };
 type ShownRow = { item: ListedRow; exiting: boolean; motion?: string };
@@ -382,14 +410,14 @@ function TaskRows({ lines: shown, openFolds, setOpenFolds, onOpen }: {
   const lines = shown.flatMap(({ item: row, motion }): Line[] => {
     const key = lineKey(row);
     if (!row.folded) return [{ key, task: row.task, motion, childrenRunning: row.childrenRunning, settledAt: row.settledAt, place: row.place }];
-    const foldId = `${row.task.sessionId}/${row.task.subsessionId ?? ""}/${row.foldKey}`;
+    const foldId = foldIdOf(row);
     const open = !!openFolds[foldId];
     return [{ key, fold: { count: row.folded.length, open, id: foldId }, motion, place: row.place },
       ...(open ? row.folded.map((task) => ({ key: railKey(task), task, place: row.place })) : [])];
   });
   if (!lines.length) return null;
   return <ul className="m-0 list-none space-y-0.5 p-0 [ul+&]:mt-0.5">{lines.map((line) => line.fold
-    ? <FoldedShells key={line.key} motion={line.motion} count={line.fold.count} open={line.fold.open} place={line.place}
+    ? <FoldedShells key={line.key} id={line.fold.id} motion={line.motion} count={line.fold.count} open={line.fold.open} place={line.place}
         onToggle={() => { const id = line.fold!.id; setOpenFolds((old) => ({ ...old, [id]: !old[id] })); }} />
     : <TaskCard key={line.key} motion={line.motion} task={line.task!} childrenRunning={line.childrenRunning} settledAt={line.settledAt} place={line.place} onOpen={onOpen} />)}</ul>;
 }

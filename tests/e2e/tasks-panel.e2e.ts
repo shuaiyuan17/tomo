@@ -116,6 +116,42 @@ it("rows that left do not linger as invisible gaps when the rail re-renders mid-
   await browserExpect(rail().locator("li.motion-exit")).toHaveCount(0);
 });
 
+it("the keyboard is never dropped on the page: Back puts it on the row that was opened, a command that joins the fold gives it to the fold", async () => {
+  const commands = (status?: string) => [task("b1", "local_bash", "npm test", { status: "completed", endedAt: Date.now() }), task("b2", "local_bash", "npm run lint", status ? { status, endedAt: Date.now() } : {})];
+  // Enough rows that the opened one is below the fold of the list, which is drawn anew from its top.
+  const agents = Array.from({ length: 24 }, (_, i) => task(`p${i}`, "local_agent", `Agent number ${i}.`, { startedAt: Date.now() - 60_000 + i }));
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [...agents, ...commands()] });
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const opened = rail().getByRole("button", { name: /Agent number 22\./ });
+  await opened.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(page.locator("#subagent-heading")).toContainText("Agent number 22.");
+  await rail().getByRole("button", { name: "Back to tasks" }).focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(opened).toBeFocused();
+  await browserExpect(opened).toBeInViewport();
+  await rail().locator('[data-task-row="b2"]').focus();
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [...agents, ...commands("completed")] });
+  const fold = rail().getByRole("button", { name: "2 shell commands done" });
+  await browserExpect(fold).toBeFocused();
+  await browserExpect(rail().locator("li.motion-exit")).toHaveCount(0);
+  await browserExpect(fold).toBeFocused();
+});
+
+it("the topbar's number is the rows at work, with watchers shown and without", async () => {
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("w1", "monitor", "Watch the CI run", { ambient: true }),
+    task("p1", "local_agent", "Read the log", { parentTaskId: "w1" }), task("p2", "local_agent", "Rerun the job", { parentTaskId: "w1" })] });
+  const button = page.locator("header").getByRole("button", { name: /^Tasks/ });
+  await browserExpect(button).toHaveAccessibleName("Tasks, 2 running");
+  await button.click();
+  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(2);
+  await rail().getByRole("switch").click();
+  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(1);
+  await browserExpect(button).toHaveAccessibleName("Tasks, 1 running");
+  await rail().getByRole("button", { name: "Close tasks" }).click();
+  await browserExpect(button).toHaveAccessibleName("Tasks, 2 running");
+});
+
 it("a row is two lines however long its title and its step: the time ends the title's line, and what does not fit fades out", async () => {
   const long = "Audit the rename paths and find every place a live transcript could be clobbered by a second writer during a restart";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", long, { subagentType: "Explore", summary: "Reading src/sessions/store.ts, then every caller of rename() under src/, one directory at a time" }),

@@ -1,4 +1,5 @@
 import type { WebSubsessionAttachment, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
+import { DONE_STEPS_KEEP } from "../../src/agent/subsessions/types.js";
 import { plainWords } from "./left-facts.js";
 
 /**
@@ -14,8 +15,13 @@ export type StoryLine = { kind: "entry"; key: string; entry: StoryEntry } | { ki
 /** A place in the conversation where something of the other part happened. */
 export type Marker = { kind: "report"; report: StoryReport } | { kind: "plan"; at: number; reason: string } | { kind: "reopened"; at: number };
 export type TalkLine = Extract<StoryLine, { kind: "entry" }> | { kind: "marker"; key: string; marker: Marker };
-/** The plan of the round under way: the steps done in it and those ahead. The server lists only the latest steps done, so `doneCount` can be more than `done` holds. */
-export interface Plan { done: WebSubsessionDoneStep[]; doneCount: number; ahead: WebSubsessionPlanStep[] }
+/**
+ * The task's plan. `live`: a round of it is under way. `done`: the steps done in this round (an ended task's last
+ * one). The server lists only the latest steps done, over all rounds: `doneCount` is how many this round has, or
+ * undefined when that is not known (an ended task whose whole list is this round's). `earlier`: the rounds before,
+ * with what they left undone, unless the task has ended: then `left` is what it left itself.
+ */
+export interface Plan { live: boolean; done: WebSubsessionDoneStep[]; doneCount: number | undefined; ahead: WebSubsessionPlanStep[]; left: string[]; earlier: { done: WebSubsessionDoneStep[]; left: string[] } }
 
 const ENDED = new Set<string>(["finished", "failed", "cancelled"]);
 export const storyEnded = (detail: Pick<WebSubsessionDetail, "status">): boolean => ENDED.has(detail.status);
@@ -87,19 +93,16 @@ export function talkLines(detail: WebSubsessionDetail): TalkLine[] {
   return lines;
 }
 
-/** The plan of the round under way; none once the task has ended, or with no step done or ahead. */
-export function livePlan(detail: WebSubsessionDetail): Plan | undefined {
-  if (storyEnded(detail)) return undefined;
-  const done = (detail.doneSteps ?? []).filter((step) => !step.earlier);
-  const ahead = (detail.plan ?? []).filter((step) => step.status !== "left");
-  return done.length + ahead.length > 0 ? { done, doneCount: Math.max(detail.progress?.done ?? 0, done.length), ahead } : undefined;
-}
-
-/** The steps the live plan does not show: earlier rounds', and all of an ended task's, with those it left undone. */
-export function pastSteps(detail: WebSubsessionDetail): { done: WebSubsessionDoneStep[]; left: string[] } {
-  const live = livePlan(detail);
-  return { done: (detail.doneSteps ?? []).filter((step) => !live || step.earlier),
-    left: (detail.plan ?? []).filter((step) => !live || step.status === "left").map((step) => step.text) };
+/** None when it never had a step. */
+export function planOf(detail: WebSubsessionDetail): Plan | undefined {
+  const ended = storyEnded(detail), steps = detail.doneSteps ?? [];
+  const done = steps.filter((step) => !step.earlier), before = steps.filter((step) => step.earlier);
+  const ahead = ended ? [] : (detail.plan ?? []).filter((step) => step.status !== "left");
+  const left = (detail.plan ?? []).filter((step) => ended || step.status === "left").map((step) => step.text);
+  if (steps.length + ahead.length + left.length === 0) return undefined;
+  return { live: !ended && done.length + ahead.length > 0, done, ahead,
+    doneCount: detail.progress ? Math.max(detail.progress.done, done.length) : done.length >= DONE_STEPS_KEEP ? undefined : done.length,
+    left: ended ? left : [], earlier: { done: before, left: ended ? [] : left } };
 }
 
 /** The first line with a word in it (a rule has none), as it reads. */
@@ -114,9 +117,9 @@ export function nowOf(detail: WebSubsessionDetail, asks: string | undefined): No
   const question = endsWithQuestion(detail) ? firstLine(detail.conversation.at(-1)!.text) : undefined;
   if (question) return { kind: "question", text: question };
   if (asks !== undefined) return { kind: "ask", text: asks };
-  const plan = livePlan(detail);
+  const plan = planOf(detail);
   const step = plan?.ahead.find((each) => each.status === "in_progress") ?? plan?.ahead[0];
-  if (plan && step) return { kind: "step", at: plan.doneCount + 1, total: plan.doneCount + plan.ahead.length, text: step.text };
+  if (plan && step) { const done = plan.doneCount ?? plan.done.length; return { kind: "step", at: done + 1, total: done + plan.ahead.length, text: step.text }; }
   const report = reportsOf(detail)[0];
   const first = report && firstLine(report.text);
   return report && first ? { kind: "report", report, text: first } : undefined;

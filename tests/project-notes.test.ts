@@ -94,6 +94,7 @@ describe("a note from a project to the main conversation", () => {
     expect(note!.match(/<\/tomo-event>/g)).toHaveLength(1);
     expect(note).toContain(`reply_to "c1#1"`);
     // Nobody is woken for it, now or at the next start.
+    expect(agent.subsessions!.hasWakeNote(DM)).toBe(false);
     agentInternals(agent).wakes.wakeUnread();
     await new Promise((r) => setTimeout(r, 40));
     expect(promptsOf(DM)).toEqual([]);

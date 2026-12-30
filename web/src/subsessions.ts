@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useState } from "react";
 import type { WebSubsession, WebSubsessionCompaction, WebSubsessionList, WebSubsessionMilestone, WebSubsessionPlanStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { api, SUBSESSION_GROUPS } from "./api.js";
 import { i18n } from "./i18n/index.js";
@@ -56,36 +56,46 @@ export function railSubsessionGroups<T extends ShownTask>(tasks: readonly T[]): 
   const asks = (task: T) => asksOwner(subsessionState(task));
   return { asking: tasks.filter(asks), rest: tasks.filter((task) => !asks(task)) };
 }
-type GroupedTask = ShownTask & Pick<WebSubsession, "group" | "parent" | "lastActivityAt" | "endedAt">;
+type ListedTask = ShownTask & Pick<WebSubsession, "id" | "createdAt" | "lastActivityAt" | "endedAt">;
 /**
- * The rail's split of the list: the owner's own tasks, their projects' among them (`own`, for the
- * day split and their section), every task that asks the owner something, theirs first, then the
- * groups' (`asking`: one place to look, the topbar's count), and the groups' others (`inGroups`,
- * folded under the owner's). `project` (the project whose conversation is open): `own` is that
- * project's tasks alone, and the owner's others are `elsewhere`, folded too; what asks the owner
- * something is listed wherever it is.
+ * The rail's one list, the same whichever conversation is open: every task the owner can see (their main
+ * conversation's, their projects', the groups'), by state. What asks the owner something (`asking`); then
+ * the rest (`rest`): those still open, oldest first, then those that ended today, the latest first; ended
+ * ones from an earlier day are `earlier`, folded.
  */
-export function railSubsessionSplit<T extends GroupedTask>(tasks: readonly T[], today: number, project?: string): { own: { shown: T[]; earlier: T[] }; asking: T[]; rest: T[]; elsewhere: T[]; inGroups: T[] } {
-  const owners = tasks.filter((task) => !task.group);
-  const here = (task: T) => project === undefined || task.parent?.sessionId === project;
-  const own = todaysSubsessions(owners.filter(here), today);
-  const mine = railSubsessionGroups(own.shown);
-  const others = railSubsessionGroups(owners.filter((task) => !here(task)));
-  const theirs = railSubsessionGroups(tasks.filter((task) => !!task.group));
-  return { own, asking: [...mine.asking, ...others.asking, ...theirs.asking], rest: mine.rest, elsewhere: others.rest, inGroups: theirs.rest };
+export function railSubsessionSplit<T extends ListedTask>(tasks: readonly T[], today: number): { asking: T[]; rest: T[]; earlier: T[] } {
+  const { shown, earlier } = todaysSubsessions(tasks, today);
+  const { asking, rest } = railSubsessionGroups(shown);
+  const open = rest.filter(isOpenSubsession).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const ended = rest.filter((task) => !isOpenSubsession(task)).sort((a, b) => lastActive(b) - lastActive(a));
+  return { asking, rest: [...open, ...ended], earlier: [...earlier].sort((a, b) => lastActive(b) - lastActive(a)) };
 }
+/**
+ * Whose a task is, as its row says it: its project's name or its group's, nothing for the main
+ * conversation's. `titles`: the conversations as the sidebar names them now (a project renamed is named
+ * anew at once). A project with no name known is not named by a placeholder.
+ */
+export function rowPlace(task: Pick<WebSubsession, "group" | "parent">, titles: PlaceTitles): string | undefined {
+  if (task.group) return subsessionGroupName(task.group);
+  return task.parent ? titles.get(task.parent.sessionId) || task.parent.title || undefined : undefined;
+}
+/** The conversations by id, as the sidebar names them now. */
+type PlaceTitles = ReadonlyMap<string, string>;
+const NO_TITLES: PlaceTitles = new Map();
+/** Given by the Tasks rail to its rows' cards and its opened task: a project renamed is named anew there too. */
+export const PlaceTitlesContext = createContext<PlaceTitles>(NO_TITLES);
 /** The group a group's task belongs to, by its chat's name; one with no name known is "a group conversation". */
 export function subsessionGroupName(group: NonNullable<WebSubsession["group"]>): string {
   return group.title || i18n.t("tasks:subsession.groupUntitled");
 }
 /** Where a task belongs when not to the owner's main conversation, by name: its group's chat, or its project. */
-export function subsessionPlace(task: Pick<WebSubsession, "group" | "parent">): { name: string; label: string } | undefined {
+export function subsessionPlace(task: Pick<WebSubsession, "group" | "parent">, titles: PlaceTitles = NO_TITLES): { name: string; label: string } | undefined {
   if (task.group) {
     const name = subsessionGroupName(task.group);
     return { name, label: i18n.t("tasks:subsession.inGroup", { group: name }) };
   }
   if (!task.parent) return undefined;
-  const name = task.parent.title || i18n.t("tasks:subsession.projectUntitled");
+  const name = titles.get(task.parent.sessionId) || task.parent.title || i18n.t("tasks:subsession.projectUntitled");
   return { name, label: i18n.t("tasks:subsession.inProject", { project: name }) };
 }
 export function askingSubsessions(tasks: readonly ShownTask[]): number {
@@ -196,9 +206,9 @@ export function useToday(): number {
   return today;
 }
 
-/** The owner's own at work, for the topbar: a group's task is its group's work (one that asks the owner counts as asking). */
+/** Those at work, for the topbar: every one the rail lists, a group's too, so the number is the list's. */
 export function activeSubsessions(tasks: readonly WebSubsession[]): number {
-  return tasks.filter((task) => !task.group && (task.status === "active" || (task.status === "waiting" && task.background === true))).length;
+  return tasks.filter((task) => (task.status === "active" || (task.status === "waiting" && task.background === true))).length;
 }
 
 /** What a report asked: its number, and the words, as the same report can ask again. */

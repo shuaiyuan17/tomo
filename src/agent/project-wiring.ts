@@ -56,7 +56,7 @@ export function createProjectParts(parts: {
   sessions: Pick<SessionStore, "get">;
   pendingNotesQueue: Pick<PendingNotesQueue, "queueNote">;
   getChannel: (name: string) => Channel | undefined;
-  spaceFeed: Pick<SpaceFeed, "note">;
+  spaceFeed: Pick<SpaceFeed, "fromMain">;
   wake: (key: string) => void;
   heldBy: (key: string) => { open: number; needsOwner: number } | undefined;
 }): { turnOrigins: TurnOrigins; projectMessages: ProjectMessages; projectNotes: ProjectNotes } {
@@ -64,7 +64,7 @@ export function createProjectParts(parts: {
   const projectMessages = new ProjectMessages({
     spaces: () => spaces.list(),
     ownerSaid: (key) => ownerSaidLately(sessions.get(key).messages),
-    record: (key, text) => parts.spaceFeed.note(key, text),
+    record: (key, text) => parts.spaceFeed.fromMain(key, text),
     queueNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     wake: parts.wake,
     heldBy: parts.heldBy,

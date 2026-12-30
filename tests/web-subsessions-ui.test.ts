@@ -92,24 +92,23 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(isOpenSubsession(task({ status: "cancelled" }))).toBe(false);
   });
 
-  it("splits the groups' tasks from the owner's: one that asks the owner joins Needs you, the rest fold away, and none counts as the owner's work", () => {
+  it("lists the groups' tasks with the owner's, by state: what asks the owner under Needs you, old ended ones folded; the topbar counts those at work as the list has them", () => {
     const group = { sessionId: "g" };
     const tasks = [
       task({ id: "s1" }),
       task({ id: "s2", group }),
       task({ id: "s3", group, status: "waiting", waitingOn: "owner", ask: "Which?" }),
       task({ id: "s4", status: "finished", ownerAction: "Merge it", reportSeq: 1 }),
-      // Ended long ago: the owner's own fold under "earlier"; a group's stays in its fold.
+      // Ended long ago: under "earlier", whoever's.
       task({ id: "s5", status: "finished", endedAt: 1, lastActivityAt: 1 }),
       task({ id: "s6", group, status: "finished", endedAt: 1, lastActivityAt: 1 }),
     ];
     const split = railSubsessionSplit(tasks, Date.now());
     const ids = (list: WebSubsession[]) => list.map((t) => t.id);
-    expect(ids(split.asking)).toEqual(["s4", "s3"]);
-    expect(ids(split.rest)).toEqual(["s1"]);
-    expect(ids(split.own.earlier)).toEqual(["s5"]);
-    expect(ids(split.inGroups)).toEqual(["s2", "s6"]);
-    expect(activeSubsessions(tasks)).toBe(1);
+    expect(ids(split.asking)).toEqual(["s3", "s4"]);
+    expect(ids(split.rest)).toEqual(["s1", "s2"]);
+    expect(ids(split.earlier)).toEqual(["s5", "s6"]);
+    expect(activeSubsessions(tasks)).toBe(2);
     expect(askingSubsessions(tasks)).toBe(2);
   });
 

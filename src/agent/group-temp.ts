@@ -72,7 +72,10 @@ export const TOOL_TEMP_FILES = `^/private/tmp/(${TOOL_TEMP_NAMES.map(([before, r
  * - `TMPPREFIX`: zsh's here-documents (`/tmp/zsh` otherwise);
  * - `DIRHELPER_USER_DIR_SUFFIX`: what asks macOS for the directory and not the
  *   environment (`mktemp`, Apple's tools) gets `<user temp>/<suffix>`, which is
- *   `dir` as long as Tomo's own TMPDIR is the user's temp directory.
+ *   `dir` as long as Tomo's own TMPDIR is the user's temp directory. Not for a
+ *   program whose environment macOS restricts (Apple's own, on 27.3.1): the
+ *   sandbox profile closes the lookup (`SANDBOX_MACH_DENY`), and macOS then
+ *   answers with `TMPDIR`.
  */
 export function groupTempEnv(dir: string): Record<string, string> {
   return { TMPDIR: `${dir}/`, TMPPREFIX: `${dir}/zsh`, DIRHELPER_USER_DIR_SUFFIX: basename(dir) };

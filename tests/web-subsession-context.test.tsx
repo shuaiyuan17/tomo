@@ -215,6 +215,15 @@ describe("an opened task's page", () => {
     await press(plan.querySelector("button"));
     expect(plan.textContent).toContain("Read the README");
   });
+  it("the plan counts every step done, and says when it lists only the latest of them", async () => {
+    await open(task({ progress: { done: 27, total: 28 } }), { doneSteps: [{ at: 1, text: "Read the README" }], plan: [{ text: "Send it", status: "in_progress" }] });
+    const plan = q("subsession-status")!.querySelector<HTMLElement>("[data-testid=subsession-plan]")!;
+    expect(plan.textContent).toContain("27 steps done");
+    expect(plan.textContent).toContain("27/28");
+    expect(plan.textContent).not.toContain("Latest");
+    await press(plan.querySelector("button"));
+    expect(plan.textContent).toContain("Latest 1");
+  });
   it("with nothing said yet, opens on what it is now: the brief is all there is, and the conversation says it is empty", async () => {
     await open(task());
     expect(tab()).toBe("Now");

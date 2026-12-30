@@ -425,6 +425,9 @@ describe("formatRecallResults", () => {
 
     expect(text).toContain("#7 user (Alice): hi");
     expect(text).toContain("#8 assistant: hello");
+    // What the main conversation left a project is not the assistant of the conversation recalled.
+    expect(formatRecallResults([{ role: "assistant", content: "Compare the venues.", channel: "app", timestamp: T0, seq: 9, fromMain: true }], 20))
+      .toContain("#9 the main conversation (Tomo there, not the owner): Compare the venues.");
   });
 
   it("formats invalid timestamps as unknown-time", () => {

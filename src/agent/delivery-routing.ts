@@ -26,7 +26,7 @@ export interface DeliveryRoutingDeps {
   doorbell: Doorbell;
   /** The owner's spaces: only one that is there has a feed to deliver to. */
   spaces: Pick<SpaceStore, "get">;
-  spaceFeed: Pick<SpaceFeed, "target" | "recorded" | "unrecorded">;
+  spaceFeed: Pick<SpaceFeed, "target" | "recorded" | "unrecorded" | "saidSince">;
   getChannel: (name: string) => Channel | undefined;
   ownerPrivateChat: () => { channel: Channel; chatId: string } | undefined;
   hasUserTurnInFlight: (key: string, answeredOn?: string) => boolean;
@@ -127,6 +127,11 @@ export class DeliveryRouting {
           .catch((sendErr: unknown) => log.error({ err: sendErr, sessionKey }, "Doorbell: the chat fallback failed too; the message is lost"));
       }
     }
+  }
+
+  /** {@link SpaceFeed.saidSince}: is `text` on the space's page already, said there at or after `since`? */
+  saidOnSpacePage(spaceKey: string, text: string, since: number): boolean {
+    return this.deps.spaceFeed.saidSince(spaceKey, text, since);
   }
 
   /** Where a turn on `sessionKey` that answers no message delivers: its chat, or for a space, its own feed. */

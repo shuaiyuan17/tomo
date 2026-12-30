@@ -65,15 +65,15 @@ const DoneSteps = ({ steps }: { steps: readonly WebSubsessionDoneStep[] }) => <>
 export const PlanCard = memo(function PlanCard({ plan, running }: { plan: Plan; running: boolean }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
-  const count = { done: plan.done.length, total: plan.done.length + plan.ahead.length };
+  const count = { done: plan.doneCount, total: plan.doneCount + plan.ahead.length };
   return <section aria-label={t("subsession.plan.heading")} data-testid="subsession-plan" className={cn(CARD, "px-3 py-2.5")}>
     <div data-line="" className="mb-2 flex justify-between gap-2"><p className={heading}>{t("subsession.plan.heading")}</p>
       <span className="text-micro tabular-nums text-muted-foreground"><span aria-hidden="true">{count.done}/{count.total}</span><span className="sr-only">{t("subsession.plan.count", count)}</span></span></div>
     {plan.done.length > 0 && <><button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
       className="group mb-1.5 flex w-full cursor-pointer items-center gap-2 rounded text-left text-meta leading-snug text-muted-foreground transition-colors last:mb-0 hover:text-foreground">
-      <Check aria-hidden="true" className="size-3 shrink-0" /><span className="min-w-0 flex-1">{t("subsession.plan.doneSteps", { count: plan.done.length })}</span>
+      <Check aria-hidden="true" className="size-3 shrink-0" /><span className="min-w-0 flex-1">{t("subsession.plan.doneSteps", { count: plan.doneCount })}</span>
       <ChevronDown aria-hidden="true" className={cn(chevron, !open && "-rotate-90")} /></button>
-      <Reveal open={open}><ol className={cn(list, "mb-1.5")}><DoneSteps steps={plan.done} /></ol></Reveal></>}
+      <Reveal open={open}>{plan.doneCount > plan.done.length && <p className="mb-1 pl-5 text-micro text-muted-foreground">{t("subsession.plan.latest", { count: plan.done.length })}</p>}<ol className={cn(list, "mb-1.5")}><DoneSteps steps={plan.done} /></ol></Reveal></>}
     {plan.ahead.length > 0 && <ol className={list}>{plan.ahead.map((step, i) => <Step key={`${step.text}\n${plan.ahead.slice(0, i).filter((other) => other.text === step.text).length}`} look={planStepLook(step.status, running)} text={step.text} />)}</ol>}
   </section>;
 });

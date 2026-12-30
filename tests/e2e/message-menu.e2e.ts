@@ -42,8 +42,9 @@ afterEach(async () => { await Promise.all(browser?.contexts().map((context) => c
 const say = (...lines: Array<["user" | "assistant", string]>) => lines.forEach(([role, content], i) =>
   store.append("dm:owner", { role, channel: "web", content, timestamp: Date.now() - (lines.length - i) * 60_000 }));
 
-async function open(options: BrowserContextOptions = IPHONE_14): Promise<Page> {
+async function open(options: BrowserContextOptions = IPHONE_14, prepare?: (page: Page) => Promise<void>): Promise<Page> {
   const page = await browser.newPage({ reducedMotion: "reduce", ...options });
+  await prepare?.(page);
   await page.addInitScript(() => {
     const w = window as typeof window & { copied: string[]; opened: string[] }; w.copied = []; w.opened = [];
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { w.copied.push(text); } } });
@@ -445,7 +446,7 @@ it("the keyboard still reaches the three buttons on a touch screen, and sees the
 
 it.skipIf(safari)("a real touch: held, it opens the menu and selects nothing, and letting go chooses nothing; dragged, it scrolls; one that stops the glide opens nothing", async () => {
   say(...Array.from({ length: 40 }, (_, i): ["user" | "assistant", string] => [i % 2 ? "user" : "assistant", `Line ${i}\n\n${"and some more words ".repeat(8)}`]));
-  const page = await open({ ...IPHONE_14, reducedMotion: "no-preference" });
+  const page = await open({ ...IPHONE_14, reducedMotion: "no-preference" }, (page) => page.clock.install());
   const cdp = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", y = 0) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 120, y }] });
   const list = page.locator('[data-slot="message-scroller-viewport"]'), top = () => list.evaluate((el) => el.scrollTop);
@@ -462,13 +463,20 @@ it.skipIf(safari)("a real touch: held, it opens the menu and selects nothing, an
   await touch("touchStart", 60);
   await browserExpect(menu(page)).toHaveCount(0);
   await touch("touchEnd"); await page.waitForTimeout(500);
+  // A glide and a long press are timed on the page's clock (web/src/long-press.ts), held still from here: the touch
+  // that stops the glide lands on its last moment. With the clock running it came a round trip of the test's after
+  // the drag, and this drag's glide is short (a quarter of a second, or none when its last move came late): on a
+  // loaded runner it found the list still, where a held finger rightly opens the menu.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
+  // Time passes for the page (past its long press, 450 ms), then for the browser, whose own long press is on its time.
+  const pass = async (ms: number) => { await page.clock.runFor(ms); await page.waitForTimeout(ms); }; // wait-ok: the gesture itself: a touch held past the long press, or a window in which no menu may open
   await touch("touchStart", 200);
   for (let y = 210; y <= 420; y += 15) { await touch("touchMove", y); await page.waitForTimeout(8); } // wait-ok: the gesture itself: the pace of a finger moving
   await touch("touchEnd");
   expect(await top()).toBeLessThan(before - 100);
-  await touch("touchStart", 300); await page.waitForTimeout(700); await touch("touchEnd"); // wait-ok: the gesture itself: a touch held past the long press
+  await touch("touchStart", 300); await pass(700); await touch("touchEnd");
   await browserExpect(menu(page)).toHaveCount(0);
-  await page.waitForTimeout(300);
-  await touch("touchStart", 300); await page.waitForTimeout(700); await touch("touchEnd"); // wait-ok: the gesture itself: a touch held past the long press
+  await pass(300);
+  await touch("touchStart", 300); await pass(700); await touch("touchEnd");
   await browserExpect(menu(page)).toBeVisible();
 });

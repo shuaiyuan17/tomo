@@ -137,7 +137,9 @@ function excerptAround(content: string, matchIndex: number): string {
 function formatMessage(msg: SessionMessage, hit?: { score: number; matchIndex: number }): string {
   // A legacy or hand-edited record with non-string content must not break recall.
   const content = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
-  const who = msg.role === "user" && msg.senderName ? `user (${msg.senderName})` : msg.role;
+  const who = msg.role === "user" && msg.senderName ? `user (${msg.senderName})`
+    // Left a project by the owner's main conversation: not this conversation's assistant, and not the owner.
+    : msg.fromMain === true ? "the main conversation (Tomo there, not the owner)" : msg.role;
   const seq = msg.seq != null ? ` #${msg.seq}` : "";
   const score = hit ? ` (score ${hit.score.toFixed(2)})` : "";
   return `[${formatTimestamp(msg.timestamp)}]${seq} ${who}${score}: ${excerptAround(content, hit?.matchIndex ?? 0)}`;

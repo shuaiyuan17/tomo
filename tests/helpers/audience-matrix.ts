@@ -138,7 +138,7 @@ const TOOL_ROWS: MatrixRow[] = [
   tool("memory_str_replace", MEMORY_WRITE_SPACE),
   ...["memory_move", "memory_delete"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["memory_check_list", "memory_check_resolve"].map((name) => tool(name, OWNER_TURN_ONLY)),
-  ...["project_list", "project_read"].map((name) => tool(name, OWNER_TURN_ONLY)),
+  ...["project_list", "project_read", "task_move"].map((name) => tool(name, OWNER_TURN_ONLY)),
   // Only on the owner's own message: a turn nobody sent makes no project.
   tool("project_create", CREDENTIAL_REQUEST),
   ...["task_spawn", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),

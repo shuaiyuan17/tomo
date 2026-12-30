@@ -148,11 +148,12 @@ export class SpawnAdmission {
    * A group that is not the owner's equal, and the projects, must not fill
    * the slots the owner's own conversation needs.
    */
-  slotProblem(parentKey: string): string | undefined {
+  slotProblem(parentKey: string, except?: string): string | undefined {
     const cfg = this.deps.config();
     const project = isSpaceSessionKey(parentKey);
     if (project && !this.deps.projectOf?.(parentKey)) return "This conversation is not a project (or the project was deleted), so it starts no sub-sessions.";
-    const openTasks = this.store.list().filter((t) => OPEN_STATUSES.has(t.status));
+    // A task moving in (`except`) is open already: it takes no new slot of the whole, only one of where it goes.
+    const openTasks = this.store.list().filter((t) => OPEN_STATUSES.has(t.status) && t.id !== except);
     const open = openTasks.length;
     if (open >= cfg.maxOpen) return `${open} sub-sessions are already open (limit ${cfg.maxOpen}). Finish or cancel one first.`;
     if (!project && !(isGroupSessionKey(parentKey) && !this.deps.ownerEquivalentScope?.(parentKey))) return undefined;

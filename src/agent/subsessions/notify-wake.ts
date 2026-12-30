@@ -88,6 +88,12 @@ export class NotifyWakeLimiter {
     return false;
   }
 
+  /** The task answers to `parentKey` now (task_move): its held wake, and the notes it is for, are that conversation's. */
+  moved(id: string, parentKey: string): void {
+    const held = this.held.get(id);
+    if (held) held.parentKey = parentKey;
+  }
+
   /**
    * Drops every timer and window (the service is stopping). Held news stays
    * on the queue: the next start's unread-note wake reads it.

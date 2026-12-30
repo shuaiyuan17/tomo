@@ -14,6 +14,7 @@ import { SelectionPill, selectionContent } from "@/components/ui/selection-pill"
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tip } from "@/components/ui/tooltip";
+import { useAgentName } from "./agent-name.js";
 import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { useTranslation } from "./i18n/index.js";
@@ -302,6 +303,7 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
   const { t } = useTranslation();
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
   const [busy, setBusy] = useState(false);
+  const agent = useAgentName();
   /** A number: the tasks that keep it (409 space_has_tasks). */
   const [error, setError] = useState<boolean | number>(false);
   // Refused for its tasks: asking again is pointless until the task list has changed.
@@ -324,7 +326,7 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
         <AlertDialogTitle>{t("spaces.deleteTitle", { title: space.title })}</AlertDialogTitle>
         <AlertDialogDescription>{t("spaces.deleteBody")}</AlertDialogDescription>
       </AlertDialogHeader>
-      {error !== false && <p role="alert" className="m-0 text-[13px] text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error) }) : t("spaces.deleteFailed")}</p>}
+      {error !== false && <p role="alert" className="m-0 text-[13px] text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error), agent }) : t("spaces.deleteFailed")}</p>}
       <AlertDialogFooter>
         <AlertDialogCancel>{t("spaces.cancel")}</AlertDialogCancel>
         <AlertDialogAction disabled={busy || held} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>

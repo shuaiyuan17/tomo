@@ -46,7 +46,7 @@ export const common = {
     },
     deleteTitle: "删除 {{title}}？", deleteBody: "它会从侧栏消失，之后打不开。对话、说明和记忆都留在这台 Mac 上，不会被抹掉。",
     deleteConfirm: "删除", deleteFailed: "没删掉，请再试一次。",
-    deleteHasTasks_other: "它还有 {{n}} 个子会话没结束或在等你处理。先把这些子会话取消，或者处理完点「完成」，再删。",
+    deleteHasTasks_other: "它还有 {{n}} 个子会话没结束或在等你处理。先把这些子会话取消，或者在主会话里让 {{agent}} 把它们移过去，或者处理完点「完成」，再删。",
     error: {
       space_title_invalid: "名字要写，最多 60 个字。", space_icon_invalid: "选一个图标，或者输入一个 emoji。", space_limit: "空间数量已经到上限了。",
       space_changed: "说明在别处改过了。关掉再打开一次。", space_instructions_too_large: "说明太长了。",

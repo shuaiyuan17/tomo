@@ -125,7 +125,7 @@ describe("deleting a project that still has tasks", () => {
     await click(confirm);
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(asked.filter((line) => !line.startsWith("GET "))).toEqual(["DELETE /spaces/p1"]);
-    expect(document.querySelector("[role=alertdialog] [role=alert]")!.textContent).toBe("It still has 3 sub-sessions that are open or need you. Cancel them, or do what they ask and mark them done, then delete.");
+    expect(document.querySelector("[role=alertdialog] [role=alert]")!.textContent).toBe("It still has 3 sub-sessions that are open or need you. Cancel them, ask Tomo in your main chat to move them there, or do what they ask and mark them done, then delete.");
     // Still open: nothing was deleted.
     expect(document.querySelector("[role=alertdialog]")).not.toBeNull();
     // Asking again would only be refused again, until the tasks change.

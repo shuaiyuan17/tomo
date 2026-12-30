@@ -112,6 +112,23 @@ No task turn has a tool-round cap (no SDK `maxTurns`, no "turn budget" reminders
 
 That is 45 invariants. 44 have at least one unit test; S3 is checked by the model test only. 28 are checked by the model test (some only in part, as said in their rows). 17 are unit only: L5, S4, S6, I6, I7, I10, G2, G3, D3, D6, D9, D10, R1, R3, R4, R5, R6.
 
+### Moving a task (`task_move`)
+
+The owner's main conversation moves a task between itself and a project, or between projects (`task-move.ts`, `docs/spaces-design.md#a-project-and-the-main-conversation`). Not counted above; unit-tested only (`tests/task-move.test.ts`, `tests/pending-notes-db.test.ts`, `tests/subsessions-notify-wake.test.ts`).
+
+| # | Invariant | Kept by | Tests | If it broke |
+|---|---|---|---|---|
+| V1 | Only the owner's main conversation moves a task, on a turn no group has a part in; a project's coordinator, a group and a task have no such tool. | `buildProjectTools` (`scope.ownerSession`, `isOwnAudienceTurn`), `TaskMove.move` (`ownerKey`) | "is refused for…" | A group moves the owner's work, or a coordinator pulls a task to itself. |
+| V2 | A group's task is never moved, and is not told apart from a task that does not exist. Both ends are the owner's main conversation or a live project. | `TaskMove.move` | "is refused for…" | A group's task reaches the owner's DM (the rule in `AGENTS.md`), or lands in a sandbox space that can run none. |
+| V3 | A cloud or agent CLI task is not moved. | `TaskMove.move` (`record.backend`) | "is refused for…" | It fails its next turn in a project, which runs local tasks only. |
+| V4 | A task in the middle of a turn is not moved (as `setModel`); after a move its live session is closed, so its next turn is built for the conversation it answers to now. | `TaskMoveHost.busy`, `close` | "is refused for…", "makes the project the one it answers to…" (a project's task has no `memory_write`) | Half a turn runs with one conversation's reach and half with the other's. |
+| V5 | The record's `parentKey`, the task's unread notes (question, messages, report) leaving one queue for the other, and the notes that tell each side commit in one write, or nothing changes. A note a turn already took stays with that turn. | `PendingNotesQueue.moveNotesWith`, `PendingNotesStore.setBothWith` | "brings along what its project had not read…", "changes nothing when the write fails…", pending-notes-db "moving some of one session's notes…" (3 tests) | Both conversations tell the owner the same report, or neither has the question. |
+| V6 | What the conversation it leaves had already read is not handed over as if new: a read report is named to the new one (`task_status` shows it), a read question is put to the new one again and the old one is told to drop it. | `TaskMove.move` (`reportRead`, `askRead`), `leftNote`, `arrivedNote` | "tells the main conversation what the project had already read…" | The owner is asked the same question by two conversations, or a finished task looks unreported. |
+| V7 | A held wake for the task's unprompted messages follows it. | `NotifyWakeLimiter.moved` | notify-wake "a held wake follows a task that moved…" | The old conversation is woken for notes it no longer has, the new one never. |
+| V8 | A task moved into a project tells the main conversation of its end once (`origin`), as a task started there on its message does; moved back, `origin` is cleared, so its report is all that is said. | `TaskMove.move`, `OriginReport.ended` (`origin === parentKey`) | "makes the project the one it answers to…", "clears who else hears of its end…" | The main conversation hears nothing of work it handed over, or hears of one end twice. |
+| V9 | A move takes no new slot of the whole (the task is open already) and keeps the limits of where it goes: a project's three, and the projects' share. | `SpawnAdmission.slotProblem(parentKey, except)` | "takes no new slot of the whole…", "is refused for…" | A full table blocks every move, or moves pile more on a project than it may start. |
+| V10 | The task is told that the conversation it answers to, and with it its reach in memory, changed: as harness input, held for its next wake when it waits. | `TaskMove.move` (`appendInput` / `holdInput`) | "makes the project the one it answers to…", "clears who else hears…" (no turn starts for it) | A task goes on writing as if for the conversation it left. |
+
 ## Behaviour the tables do not carry
 
 Rules that cross several invariants. Same standing as the tables.

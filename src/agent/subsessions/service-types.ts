@@ -78,6 +78,13 @@ export interface SubsessionServiceDeps {
   /** Take back a just-queued note whose write failed, so it cannot reach a turn from memory. */
   withdrawPendingNote?(key: string, match: (note: string) => boolean): boolean;
   hasPendingNote(key: string, predicate: (note: string) => boolean): boolean;
+  /**
+   * `from`'s unread notes that `match` go to `to`'s queue, with the notes `add`
+   * makes of them on each queue, and `also` in the same write: all or nothing.
+   * The notes moved; undefined when nothing committed. Absent: no task moves.
+   */
+  movePendingNotes?(from: string, to: string, match: (note: string) => boolean,
+    add: (moved: readonly string[]) => { from: readonly string[]; to: readonly string[] }, also: () => void): string[] | undefined;
   /** Write the session's pending notes again (one whose first write failed is only in memory). False on failure. */
   persistPendingNotes?(key: string): boolean;
   /** A harness notice to the owner's own chat (no task to attribute it to). `false`: it could not be sent (no reachable DM). */

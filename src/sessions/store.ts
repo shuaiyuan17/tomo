@@ -327,6 +327,11 @@ export class SessionStore {
     this.pendingNotes.setWith(key, notes, also);
   }
 
+  /** Two sessions' queues and `also` in one database transaction (see PendingNotesStore.setBothWith). */
+  setPendingNotesBothWith(a: string, aNotes: string[], b: string, bNotes: string[], also: () => void): void {
+    this.pendingNotes.setBothWith(a, aNotes, b, bNotes, also);
+  }
+
   // --- SDK Session Registry ---
 
   /** Claude links only: callers open the SDK's files under this id. Runtime-neutral: `getSessionLink`, `hasSessionLink`. */

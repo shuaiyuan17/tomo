@@ -5,6 +5,7 @@ import type { CallerScope } from "./caller-scope.js";
 import { defineTool, textResult } from "./define-tool.js";
 
 export const PROJECT_CREATE_REFUSAL = "A project is made only from the owner's main conversation, on a turn the owner's own message started and no group has a part in. Nothing was made.";
+export const TASK_MOVE_REFUSAL = "A sub-session is moved only from the owner's main conversation, on a turn that is the owner's own: a group has a part in this one. Nothing was moved.";
 export const PROJECT_TOOL_REFUSAL = "The owner's projects are looked at only from the owner's main conversation, on a turn that is the owner's own: a group has a part in this one. Nothing was read.";
 
 /**
@@ -69,6 +70,33 @@ export function buildProjectTools(scope: CallerScope): RuntimeTool[] {
         return read.ok ? textResult(read.text) : textResult(`project_read failed: ${read.error}`, true);
       },
       { searchHint: "read project conversation recent messages coordinator" },
+    ),
+    defineTool(
+      "task_move",
+      [
+        "Move a sub-session between this conversation and one of the owner's projects (or from one project to another), when the owner wants its work to go on there. From then on it answers to that conversation: its messages, questions and report go there, it reads and writes memory as that conversation's tasks do, and what it had handed over unread goes with it.",
+        "",
+        "Moved into a project, its end is told to you once, in one line, as for a task the project started on your message. Refused while the task is in the middle of a turn (try again when it is done), for a cloud or agent CLI task, and when the project has no slot for it. A group's sub-session is never moved.",
+      ].join("\n"),
+      {
+        id: z.string().min(1).describe("The sub-session, e.g. `s3`: one of this conversation's, or one of a project's (project_list counts them; the owner's task list names them)."),
+        to: z.string().min(1).describe("Where it goes: a project's key from project_list (`space:c2`), or `main` for this conversation."),
+      },
+      async ({ id, to }) => {
+        if (!scope.turns.isOwnAudienceTurn(scope.key)) return textResult(TASK_MOVE_REFUSAL, true);
+        const service = scope.subsessions;
+        if (!service?.available()) return textResult("task_move failed: sub-sessions are not enabled.", true);
+        const target = to.trim() === "main" ? scope.key : to.trim();
+        const moved = service.move(scope.key, id.trim(), target);
+        if (!moved.ok) return textResult(`task_move failed: ${moved.error}`, true);
+        return textResult([
+          `Moved ${moved.record.id} to ${target === scope.key ? "this conversation" : target}. It is ${moved.record.status}.`,
+          ...(moved.notes > 0 ? [`${moved.notes} unread note${moved.notes === 1 ? "" : "s"} of it went along${target === scope.key ? ": you get them on your next turn" : ""}.`] : []),
+          ...(moved.report !== undefined ? [target === scope.key ? `Its report #${moved.report} was read in the project already and is not handed over again: task_status ${moved.record.id} shows it.` : `Its report #${moved.report}, which you have read, is not handed over again there.`] : []),
+          ...(moved.ask !== undefined ? [target === scope.key ? "Its open question comes to you in a note on your next turn." : "Its open question is the project's to answer now: don't put it to the owner yourself. If you already did, tell them their answer goes to the project."] : []),
+        ].join("\n"));
+      },
+      { searchHint: "move sub-session task to project or back to main conversation" },
     ),
   ];
 }

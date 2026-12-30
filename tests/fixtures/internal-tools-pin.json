@@ -35,6 +35,7 @@
       "project_create",
       "project_list",
       "project_read",
+      "task_move",
       "pet_status",
       "pet_hatch",
       "pet_feed",
@@ -74,6 +75,7 @@
       "project_create",
       "project_list",
       "project_read",
+      "task_move",
       "pet_status",
       "pet_hatch",
       "pet_feed",
@@ -406,6 +408,7 @@
       "project_create",
       "project_list",
       "project_read",
+      "task_move",
       "pet_status",
       "pet_hatch",
       "pet_feed",
@@ -1713,6 +1716,40 @@
         },
         "required": [
           "project"
+        ]
+      }
+    },
+    "task_move": {
+      "name": "task_move",
+      "keys": [
+        "name",
+        "description",
+        "inputSchema",
+        "handler",
+        "searchHint"
+      ],
+      "description": "Move a sub-session between this conversation and one of the owner's projects (or from one project to another), when the owner wants its work to go on there. From then on it answers to that conversation: its messages, questions and report go there, it reads and writes memory as that conversation's tasks do, and what it had handed over unread goes with it.\n\nMoved into a project, its end is told to you once, in one line, as for a task the project started on your message. Refused while the task is in the middle of a turn (try again when it is done), for a cloud or agent CLI task, and when the project has no slot for it. A group's sub-session is never moved.",
+      "alwaysLoad": "[unset]",
+      "searchHint": "move sub-session task to project or back to main conversation",
+      "annotations": "[unset]",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The sub-session, e.g. `s3`: one of this conversation's, or one of a project's (project_list counts them; the owner's task list names them)."
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where it goes: a project's key from project_list (`space:c2`), or `main` for this conversation."
+          }
+        },
+        "required": [
+          "id",
+          "to"
         ]
       }
     },

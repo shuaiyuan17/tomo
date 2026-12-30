@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import type { WebSubsession, WebSubsessionDetail } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { api, SUBSESSION_GROUPS } from "./api.js";
@@ -7,7 +7,7 @@ import { formatAge, formatDate } from "./i18n/format.js";
 import { plainWords } from "./left-facts.js";
 import { agentModelLabel } from "./model-badge.js";
 import { PullRequestLines } from "./pull-requests.js";
-import { isWorkingState, planStepLook, subsessionAsk, subsessionPlace, subsessionState, subsessionStateLabel } from "./subsessions.js";
+import { isWorkingState, planStepLook, PlaceTitlesContext, subsessionAsk, subsessionPlace, subsessionState, subsessionStateLabel } from "./subsessions.js";
 import { Step } from "./task-story-view.js";
 import { modelLabel } from "./tasks.js";
 import { useMinutesSince } from "./use-now.js";
@@ -97,7 +97,7 @@ export function RowCard({ task, tone }: { task: WebSubsession; tone: string }) {
   const minutes = useMinutesSince(task.lastActivityAt);
   const working = subsessionState(task) === "working";
   const DOT = <span aria-hidden="true"> · </span>;
-  const place = subsessionPlace(task);
+  const place = subsessionPlace(task, useContext(PlaceTitlesContext));
   return <div data-testid="row-card" data-row-card={task.id} className="space-y-3">
     <div>
       <p data-card-title className="m-0 font-serif text-prose leading-snug font-medium [overflow-wrap:anywhere]">{task.title}</p>

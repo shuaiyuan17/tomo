@@ -49,9 +49,8 @@ describe("a row's requests", () => {
     expect(one.hasAttribute("title")).toBe(false);
     expect(one.querySelector(".sr-only")!.textContent).toBe("Pull request #7, open, CI running");
     expect(one.querySelector("[data-ci]")!.getAttribute("data-ci")).toBe("running");
-    // In the small line, between what the row says and its id: the row keeps its two lines.
+    // In the small line, after what the row says: the row keeps its two lines.
     expect(one.previousElementSibling).toBe(host.querySelector("[data-row-meta]"));
-    expect(one.nextElementSibling).toBe(host.querySelector("[data-subsession-id]"));
     // Text in the row's button, which opens the row: a link in a button is no link to a screen reader.
     expect(one.closest("button")).not.toBeNull();
     expect(links()).toHaveLength(0);

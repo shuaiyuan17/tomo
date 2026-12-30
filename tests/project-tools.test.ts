@@ -100,8 +100,8 @@ describe("whether a space is a project", () => {
 });
 
 describe("a project's tools on Tomo's own server", () => {
-  it("are post, its schedules and the memory tools: no tool that writes to a chat or names another session", () => {
-    expect(server("space:c1").names).toEqual(["post", "schedule_create", "schedule_list", "schedule_enable", "schedule_remove", ...MEMORY_TOOL_NAMES]);
+  it("are post, the note for the main conversation, its schedules, the memory tools and its own recall: no tool that writes to a chat or names another session", () => {
+    expect(server("space:c1").names).toEqual(["post", "main_notify", "schedule_create", "schedule_list", "schedule_enable", "schedule_remove", ...MEMORY_TOOL_NAMES, "recall_conversation"]);
     for (const name of ["send_message", "list_sessions", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"]) expect(server("dm:owner").names, name).toContain(name);
   });
 

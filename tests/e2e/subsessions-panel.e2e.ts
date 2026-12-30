@@ -1737,3 +1737,21 @@ it("a long model name gives way to the task's state: cut in the header, never sq
   }
   await width("");
 });
+
+const two = { conversation: [entry(1, "owner", "Go on"), entry(2, "owner", "Again")], report: paragraphs("Second", 30), reportRound: 2, reportAfter: 2, reportSeq: 2, pastReports: [{ round: 1, after: 1, text: paragraphs("First", 30) }] };
+
+it("an earlier report led to on a page still at its top stays where it is read when a new one comes, which is offered", async () => {
+  const one = { ...two, report: paragraphs("First", 30), reportRound: 1, reportAfter: 1, reportSeq: 1, pastReports: undefined };
+  const view = await openTask({ ...one, status: "active", plan: steps.slice(0, 1) });
+  const { status } = view;
+  await view.tab("Conversation");
+  await view.scroll.locator("[data-marker=report]").click();
+  await selected("Now");
+  const reading = status.getByText("First paragraph 2,");
+  const at = (await settledBox(reading)).y;
+  // Short enough above it that nothing had to be scrolled.
+  expect(await status.evaluate((el) => el.scrollTop)).toBe(0);
+  await view.show({ ...two, status: "finished" });
+  await browserExpect(rail().getByTestId("subsession-offer")).toHaveText("New report");
+  expect(Math.abs((await settledBox(reading)).y - at)).toBeLessThanOrEqual(1);
+});

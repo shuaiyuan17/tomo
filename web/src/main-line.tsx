@@ -31,7 +31,7 @@ export function MainConversationLine({ id, text, meta, className }: { id: string
   useToggleHeight(ref, open, { clamp: true });
   return <article id={id} tabIndex={-1} data-slot="main-line" className={className}>
     <div className="mb-1 flex items-baseline gap-3 text-[11px] tracking-[0.02em] text-muted-foreground"><span data-slot="main-line-source">{t("chat:message.fromMain")}</span>{meta}</div>
-    <p ref={ref} data-slot="main-line-text" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed text-muted-foreground", !open && "line-clamp-3")}>{text}</p>
+    <p ref={ref} data-slot="main-line-text" className={cn("m-0 max-w-[34rem] whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed text-muted-foreground", !open && "line-clamp-3")}>{text}</p>
     {long && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
       className="mt-1 -ml-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("activity:card.showLess") : t("activity:card.showAll")}</button>}
   </article>;

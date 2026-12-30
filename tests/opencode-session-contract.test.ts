@@ -565,6 +565,28 @@ describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => 
     }
   }, 120_000);
 
+  it("a picture cut short that the model read from a file is left out too", async () => {
+    const cut = cutShort(WHOLE_PICTURES.webp, 0.95);
+    writeFileSync(join(workspace, "cut.webp"), Buffer.from(cut, "base64"));
+    writeFileSync(join(workspace, "whole.webp"), Buffer.from(WHOLE_PICTURES.webp, "base64"));
+    model.refusedPictures.add(cut);
+    try {
+      const o = await open({ key: "dm:read-pictures" });
+      const sentNow = () => JSON.stringify(model.requests.at(-1)!.messages);
+      model.reply({ calls: [{ name: "read", input: { path: "whole.webp" } }] }, { text: "WHOLE-READ" }, { calls: [{ name: "read", input: { path: "cut.webp" } }] }, { text: "CUT-READ" }, { text: "NEXT-REPLY" });
+      expect(await o.session.send({ text: "read the whole one" })).toBe("WHOLE-READ");
+      expect(sentNow()).toContain(WHOLE_PICTURES.webp);
+      expect(await o.session.send({ text: "read the cut one" })).toBe("CUT-READ");
+      expect(sentNow()).toContain("image omitted");
+      expect(await o.session.send({ text: "and now only words" })).toBe("NEXT-REPLY");
+      o.session.close();
+      await o.session.whenClosed();
+    } finally {
+      model.refusedPictures.clear();
+      model.clearScript();
+    }
+  }, 60_000);
+
   it("a host that dropped Tomo's plugin after its setup: the plugin still says live, the model is asked without Tomo's prompt, and nothing of that turn is delivered", async () => {
     await runtime.shutdown();
     // The plugin's own setup runs to its end (so it says live), then OpenCode sees a throw and takes every hook back out.

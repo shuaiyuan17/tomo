@@ -3,7 +3,7 @@
 // tests/opencode-session-contract.test.ts.
 import { describe, expect, it } from "vitest";
 import { withoutCutShortImages } from "../src/runtime/opencode/cut-short-images.js";
-import { cutShort, WHOLE_PICTURES } from "./helpers/small-pictures.js";
+import { cutShort, PADDED_WEBP, WHOLE_PICTURES } from "./helpers/small-pictures.js";
 
 const sent = (data: string, mediaType = "image/webp") => ({ id: "msg_1", role: "user", content: [{ type: "text", text: "look" }, { type: "media", media: { source: { type: "base64", data, mediaType } } }] });
 const fromTool = (data: string, mime = "image/webp") => ({ role: "tool", content: [{ type: "tool-result", id: "call_1", name: "read", result: { type: "content", value: [{ type: "text", text: "a.webp" }, { type: "file", uri: `data:${mime};base64,${data}`, mime }] } }] });
@@ -36,9 +36,9 @@ describe("pictures cut short", () => {
     expect(withoutCutShortImages(messages)).toEqual(messages);
   });
 
-  it("leaves alone a WebP whose encoder left out the last padding byte", () => {
-    const bytes = Buffer.from(WHOLE_PICTURES.webp, "base64");
-    const messages = [sent(bytes.subarray(0, -1).toString("base64"))];
+  it("leaves alone a WebP that lacks only its last padding byte", () => {
+    const bytes = Buffer.from(PADDED_WEBP, "base64");
+    const messages = [sent(PADDED_WEBP), sent(bytes.subarray(0, -1).toString("base64"))];
     expect(withoutCutShortImages(messages)).toEqual(messages);
   });
 

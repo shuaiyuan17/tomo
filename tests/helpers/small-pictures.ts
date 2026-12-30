@@ -14,3 +14,6 @@ export function cutShort(picture: string, fraction = 0.5): string {
   const bytes = Buffer.from(picture, "base64");
   return bytes.subarray(0, Math.floor(bytes.length * fraction)).toString("base64");
 }
+
+/** A whole 8x24 WebP whose last chunk has an odd size (43), so its last byte is padding. */
+export const PADDED_WEBP = "UklGRjgAAABXRUJQVlA4TCsAAAAvB8AFALmM6H/souDR/wCRtk396x57zoUEhP97yeY/BARFDtjh0GSG3r8BAA==";

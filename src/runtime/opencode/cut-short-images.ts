@@ -10,7 +10,7 @@ import { isRecord } from "../../is-record.js";
 
 const OMITTED = "[1 image omitted: the file is cut short and cannot be decoded.]";
 
-/** Whether base64 `data` is a WebP shorter than its own header says. One missing byte is let pass: some encoders leave out the final padding. */
+/** Whether base64 `data` is a WebP shorter than its own header says. One missing byte is let pass: it may be only the padding of an odd-sized chunk, and the Anthropic API reads a picture without it. */
 function isCutShortWebp(data: string): boolean {
   const head = Buffer.from(data.slice(0, 16), "base64");
   if (head.length < 12 || head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WEBP") return false;

@@ -1,6 +1,7 @@
 import { pipeline } from "node:stream/promises";
 import { discardUpload, peekUpload, receiveUpload, UploadError } from "../uploads.js";
 import { WebError } from "../protocol.js";
+import { kindsFor } from "./attachment-kinds.js";
 import { shelfPdfCsp } from "./shelf.js";
 import { body, capture, contentDisposition, json, required, type RequestContext } from "./route.js";
 import { sendVideo } from "./video.js";
@@ -103,9 +104,12 @@ export function stagedUpload({ deps, res, params }: RequestContext): void {
 
 /** Kind by leading bytes; a file streams to disk as it arrives. */
 export async function upload({ server, deps, req, res, url, requireOwner, currentEpoch }: RequestContext): Promise<void> {
-  const { uploadKinds, load } = server;
+  const { load } = server;
   const ownerId = requireOwner();
-  if (url.searchParams.get("targetId") !== ownerId) throw new WebError(403, "owner_dm_only");
+  const targetId = url.searchParams.get("targetId");
+  const space = targetId === ownerId ? undefined : deps.data.catalog().sessions.find((s) => s.id === targetId && s.kind === "space");
+  if (targetId !== ownerId && !space) throw new WebError(403, "owner_dm_only");
+  const uploadKinds = space ? kindsFor(space, server.uploadKinds) : server.uploadKinds;
   await currentEpoch();
   if (!uploadKinds.images && !uploadKinds.files) throw new WebError(409, "uploads_disabled");
   if (load.uploading >= 8) throw new WebError(429, "request_limit");
@@ -116,7 +120,13 @@ export async function upload({ server, deps, req, res, url, requireOwner, curren
     if (declaredBytes !== undefined && declaredBytes > server.maxUploadBytes) throw new UploadError("too_large");
     server.arriveWithin(req, server.uploadMs + Math.ceil((declaredBytes ?? server.maxUploadBytes) / UPLOAD_MIN_BYTES_PER_MS));
     // Not destroyed when refused half-way: the answer still goes out on this connection.
-    json(res, 201, await receiveUpload(dir, req.iterator({ destroyOnReturn: false }), { ...uploadKinds, declaredBytes, ...deps.uploadLimits }));
+    const staged = await receiveUpload(dir, req.iterator({ destroyOnReturn: false }), { ...uploadKinds, declaredBytes, ...deps.uploadLimits });
+    // Still HEIC: it could not be converted, so the model could not see it, and here nothing else could open it.
+    if (space && !uploadKinds.files && staged.type === "image/heic") {
+      discardUpload(dir, staged.uploadId);
+      throw new UploadError("not_image");
+    }
+    json(res, 201, staged);
   } catch (error) {
     // Nothing more of it is wanted: what still comes is dropped unread, and
     // soon the connection with it. Not closed at once (nor by "Connection:

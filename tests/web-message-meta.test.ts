@@ -202,7 +202,7 @@ describe("an empty row announces no day", () => {
 
   it("the chat's rows: Tomo's silence with no tool calls is empty, one that carries tool calls or a message that shows is not", () => {
     const row = (id: string, role: HistoryMessage["role"], content: string, timestamp: number, tools = 0, left = 0): ChatRow => ({
-      kind: "message", id, key: id, anchor: false, before: Array.from({ length: tools }, () => ({}) as ToolBlock), after: Array.from({ length: left }, () => ({}) as ToolBlock),
+      kind: "message", id, key: id, before: Array.from({ length: tools }, () => ({}) as ToolBlock), after: Array.from({ length: left }, () => ({}) as ToolBlock),
       message: { id, role, content, timestamp, channel: "imessage" },
     });
     const now = at(2026, 11, 15, 10);
@@ -214,6 +214,6 @@ describe("an empty row announces no day", () => {
     expect(dayDividers(stamps, now, "en-US")).toEqual({ first: "Today", after: [null, null, null] });
     // Silent, but it left something behind: that shows.
     expect(rowStamps([row("4", "assistant", "NO_REPLY", now, 0, 1)], hidden)).toEqual([{ at: now, empty: false }]);
-    expect(rowStamps([{ kind: "live", id: "live", key: "live", anchor: false }], hidden)).toEqual([{ at: undefined, late: true }]);
+    expect(rowStamps([{ kind: "live", id: "live", key: "live" }], hidden)).toEqual([{ at: undefined, late: true }]);
   });
 });

@@ -351,7 +351,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     {bootstrap?.setupRequired && <div className={cn(notice, "mx-auto mb-4 w-full max-w-[740px]")} role="alert">{bootstrap.setupRequired === "ambiguous"
       ? <Trans ns="chat" i18nKey="notice.ambiguous" components={{ code: <code /> }} />
       : <Trans ns="chat" i18nKey="notice.setup" components={{ code: <code /> }} />}</div>}
-    {/* A conversation (and a rewritten history) opens afresh: at its last turn. */}
+    {/* A conversation (and a rewritten history) opens afresh, at its end. */}
     <LinkCardsEnabled.Provider value={linkCards}>
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={arrival}
       keys={scrollerKeys} firstCall={tools.items[0]?.id} top={<>

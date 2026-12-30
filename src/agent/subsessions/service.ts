@@ -725,7 +725,8 @@ export class SubsessionService {
       this.armRegistryRecheck();
       return;
     }
-    let active = this.busyCount(tasks);
+    const busy = this.busyTasks(tasks);
+    let active = busy.length;
     const queued = tasks.filter((t) => t.status === "queued")
       .sort((a, b) => Number(b.resumeNeeded) - Number(a.resumeNeeded) || a.createdAt - b.createdAt);
     const max = this.deps.config().maxRunning;
@@ -735,7 +736,7 @@ export class SubsessionService {
     for (const task of queued) {
       if (!hasNewOwnerInput(task)) continue;
       try {
-        if (this.startTask(task.id, "the owner wrote to it")) active += 1;
+        if (this.startTask(task.id, "the owner wrote to it")) { active += 1; busy.push(task); }
       } catch (err) {
         log.error({ err, id: task.id }, "Could not start a queued sub-session for the owner's message; trying again shortly");
         this.armRegistryRecheck();
@@ -743,18 +744,21 @@ export class SubsessionService {
     }
     for (const task of queued) {
       if (active >= max) break;
+      // Passed over, not waited behind: the tasks of other conversations after it still start.
+      if (this.projectFull(task, busy)) continue;
       // A start that cannot be written must not escape: schedule() runs in a
       // driver's finally, where a throw would be an unhandled rejection and
       // the queued task would wait for some later event. Looked at again shortly.
       try {
-        if (this.startQueued(task.id, "a slot is free", false)) active += 1;
+        if (this.startQueued(task.id, "a slot is free", false)) { active += 1; busy.push(task); }
       } catch (err) {
         log.error({ err, id: task.id }, "Could not start a queued sub-session; trying again shortly");
         this.armRegistryRecheck();
       }
     }
     // A finished task holding a note from its owning session waited for a
-    // slot in kick(); it gets one after the queued tasks.
+    // slot in kick(); it gets one after the queued tasks. kick() asks again
+    // itself (waitsForSlot), its project's limit included.
     for (const task of tasks) {
       if (active >= max) break;
       if (task.status !== "finished" || this.runtimes.driving.has(task.id) || !this.plan(task)) continue;
@@ -912,12 +916,20 @@ export class SubsessionService {
    * Tasks using a slot: every active one, and a finished or waiting one whose
    * driver runs (a task_ask moves it to waiting mid-turn; the turn keeps the slot).
    */
-  private busyCount(tasks: readonly SubsessionRecord[]): number {
-    return this.busyTasks(tasks).length;
-  }
-
   private busyTasks(tasks: readonly SubsessionRecord[]): SubsessionRecord[] {
     return tasks.filter((t) => t.status === "active" || ((t.status === "finished" || t.status === "waiting") && this.runtimes.driving.has(t.id)));
+  }
+
+  /**
+   * A project's tasks working on their own at once are limited apart from
+   * maxRunning, so one project cannot take every slot. The tasks of `record`'s
+   * project in `busy` (the busy tasks other than itself) when they fill that
+   * limit; undefined otherwise, and for a task of any other conversation.
+   */
+  private projectFull(record: SubsessionRecord, busy: readonly SubsessionRecord[]): SubsessionRecord[] | undefined {
+    if (!this.deps.projectOf?.(record.parentKey)) return undefined;
+    const own = busy.filter((t) => t.parentKey === record.parentKey);
+    return own.length >= this.deps.config().maxRunningPerProject ? own : undefined;
   }
 
   private logSlotWait(id: string): void {
@@ -971,9 +983,9 @@ export class SubsessionService {
     const from = Math.max(record.heldThrough ?? 0, through);
     if (record.pendingInput.some((i) => i.seq > from && isOwnerInput(i))) return undefined;
     const busy = this.busyTasks(this.store.list()).filter((t) => t.id !== record.id);
-    if (busy.length < this.deps.config().maxRunning) return undefined;
     const own = busy.filter((t) => t.parentKey === record.parentKey);
-    return { ids: own.map((t) => t.id), others: busy.length - own.length };
+    if (busy.length >= this.deps.config().maxRunning) return { ids: own.map((t) => t.id), others: busy.length - own.length };
+    return this.projectFull(record, busy) ? { ids: own.map((t) => t.id), others: 0, project: true } : undefined;
   }
 
   /**
@@ -992,7 +1004,8 @@ export class SubsessionService {
       if (this.compaction.compactRequested.has(id) && record.pendingInput.every((i) => i.seq <= (record.heldThrough ?? 0))) return false;
       const held = record.heldThrough ?? 0;
       if (record.pendingInput.some((i) => i.seq > held && isOwnerInput(i))) return false;
-      return this.busyCount(this.store.list()) - (self && this.runtimes.driving.has(id) ? 1 : 0) >= this.deps.config().maxRunning;
+      const busy = this.busyTasks(this.store.list()).filter((t) => !self || t.id !== id);
+      return busy.length >= this.deps.config().maxRunning || this.projectFull(record, busy) !== undefined;
     } catch {
       return false;
     }

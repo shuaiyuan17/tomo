@@ -861,7 +861,7 @@ describe("subsessions", () => {
     const { config } = await load({});
     expect(config.subsessions).toEqual(DEFAULT_SUBSESSIONS);
     expect(config.subsessions.enabled).toBe(true);
-    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxOpen: 5, maxContextTokens: null, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
+    expect(DEFAULT_SUBSESSIONS).toEqual({ enabled: true, maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxContextTokens: null, defaultModel: null, mirror: "turn", maxActiveHours: 24, quotaPauseAtPct: 85,
       idleCompact: { enabled: true, idleMinutes: 55, minTokens: 150_000 } });
   });
 
@@ -933,6 +933,13 @@ describe("subsessions", () => {
     const { config, configIssues } = await load({ subsessions: { enabled: true, maxRunning: 0, defaultModel: "sonnet" } });
     expect(config.subsessions).toMatchObject({ enabled: true, maxRunning: 2, defaultModel: "sonnet" });
     expect(configIssues.join("\n")).toContain("subsessions.maxRunning");
+  });
+
+  it("takes a project's own share of the slots, and falls back to 2 on a bad one", async () => {
+    expect((await load({ subsessions: { maxRunningPerProject: 1 } })).config.subsessions.maxRunningPerProject).toBe(1);
+    const bad = await load({ subsessions: { maxRunningPerProject: 0 } });
+    expect(bad.config.subsessions.maxRunningPerProject).toBe(2);
+    expect(bad.configIssues.join("\n")).toContain("subsessions.maxRunningPerProject");
   });
 
   it("takes the Phase 2 keys and refuses a bad mirror mode", async () => {

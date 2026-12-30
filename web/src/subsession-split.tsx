@@ -205,16 +205,14 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
 /**
  * Which part is shown, and where each stands: the one place that decides it. A part that comes into sight
  * stands where it is asked to (`go`: its top, its end, one of its reports), else where it was last seen
- * (on the same line, when its width changed meanwhile);
+ * (on the same line, when its width changed meanwhile), unless what leads it (`lead`: the report shown
+ * whole, or the plan) is another by then: that is read from its top;
  * the conversation, seen for the first time, at its end. A part in sight moves only when asked to. Opened
  * on what its reader wants first: a task never talked to, one that has ended or asks something, on what it
  * is now; one being talked to, on the conversation.
  */
-function useParts(first: Tab | undefined, wide: boolean, status: React.RefObject<HTMLElement | null>, talk: React.RefObject<HTMLElement | null>) {
-  const [chosen, setChosen] = useState<Tab>();
-  if (first && !chosen) setChosen(first);
-  const tab = chosen ?? "status";
-  const state = useRef<{ at: { status?: number; talk?: number }; left: { status?: Line | "end" | undefined; talk?: Line | "end" | undefined }; asked: { status?: Where; talk?: Where }; focus?: Tab; inSight: { status: boolean; talk: boolean } }>({ at: {}, left: {}, asked: {}, inSight: { status: false, talk: false } });
+function useParts(first: Tab | undefined, [tab, setChosen]: readonly [Tab, (tab: Tab) => void], wide: boolean, status: React.RefObject<HTMLElement | null>, talk: React.RefObject<HTMLElement | null>, /** What leads the first part. */ lead: string) {
+  const state = useRef<{ at: { status?: number; talk?: number }; left: { status?: Line | "end" | undefined; talk?: Line | "end" | undefined }; asked: { status?: Where; talk?: Where }; focus?: Tab; /** What led the first part when it was last in sight. */ led?: string; inSight: { status: boolean; talk: boolean } }>({ at: {}, left: {}, asked: {}, inSight: { status: false, talk: false } });
   const [asked, setAsked] = useState(0);
   /** Shows `part`; with `where`, standing there, and with `focus` a keyboard goes with it (what was pressed is out of sight by then). */
   const go = (part: Tab, where?: Where, focus = false) => {
@@ -249,16 +247,18 @@ function useParts(first: Tab | undefined, wide: boolean, status: React.RefObject
       if (!el || !inSight[part]) continue;
       // Left at another width: the pixels it was at are other lines now.
       const found = left[part], moved = found === "end" || (!!found && found.line.isConnected && found.width !== el.clientWidth);
-      const where = wanted[part] ?? (was ? undefined : part === "talk" && at.talk === undefined ? "end" : moved ? found : at[part]);
+      const other = part === "status" && !was && state.current.led !== lead;
+      if (part === "status") state.current.led = lead;
+      const where = wanted[part] ?? (was ? undefined : other ? "top" : part === "talk" && at.talk === undefined ? "end" : moved ? found : at[part]);
       delete wanted[part];
       delete left[part];
       const target = where === undefined ? undefined : place(el, where);
       at[part] = el.scrollTop;
       if (state.current.focus === part) { delete state.current.focus; (target ?? el).focus({ preventScroll: true }); }
     }
-  }, [tab, wide, loaded, asked, status, talk]);
+  }, [tab, wide, loaded, asked, lead, status, talk]);
   // Tabs or columns, and which tab: a part that comes back into sight is measured again before anything is held in it.
-  return { tab, go, frame: wide ? "wide" : tab };
+  return { go, frame: wide ? "wide" : tab };
 }
 
 /** Where a press leads: a marker of the conversation, the line over it, and what is offered over a report being read (shown from the top when taken). */
@@ -273,6 +273,14 @@ function leads(report: ReturnType<typeof useReports>, go: (part: Tab, where?: Wh
   };
 }
 
+/** The tab shown: the first one until another is chosen. */
+function useTab(first: Tab | undefined): readonly [Tab, (tab: Tab) => void] {
+  const [chosen, setChosen] = useState<Tab>();
+  if (first && !chosen) setChosen(first);
+  return [chosen ?? "status", setChosen];
+}
+/** What leads the first part: the plan, else the report shown whole. */
+const leadOf = (report: ReturnType<typeof useReports>, plan: boolean): string => plan && !report.held ? "plan" : report.shown ? reportKey(report.shown) : "";
 const firstPart = (detail: WebSubsessionDetail, asks: string | undefined, sending: readonly string[]): Tab => storyEnded(detail) || asks !== undefined || (detail.conversation.length === 0 && sending.length === 0) ? "status" : "talk";
 
 /** The two parts as tabs. On each, what waits there unseen: a report that came, a question the task asks. */
@@ -303,9 +311,11 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
   const lines = useMemo(() => detail ? talkLines(detail) : [], [detail]);
   const reports = useMemo(() => detail ? reportsOf(detail) : [], [detail]);
   const plan = useMemo(() => detail ? livePlan(detail) : undefined, [detail]);
-  const parts = useParts(detail && firstPart(detail, asks, sending), wide, status, talk);
-  const { tab } = parts;
+  const first = detail && firstPart(detail, asks, sending);
+  const shown = useTab(first);
+  const [tab] = shown;
   const report = useReports(detail, reports, !!plan, wide || tab === "status");
+  const parts = useParts(first, shown, wide, status, talk, leadOf(report, !!plan));
   const go = (part: Tab, where?: Where, focus = false) => { parts.go(part, where, focus); if (part === "status") report.seen(); };
   // A message sent from here is shown where it goes: at the end of the conversation.
   const [sent, setSent] = useState(sending);

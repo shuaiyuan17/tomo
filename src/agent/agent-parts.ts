@@ -48,7 +48,8 @@ import { subagentTranscriptExists } from "./cross-session-guard.js";
 import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWaitNoticesDeps } from "./deferred-group-turns.js";
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
-import { DOORBELL_CHANNEL_NAME, Doorbell } from "./doorbell.js";
+import { Doorbell } from "./doorbell.js";
+import { SpaceFeed, type SpaceFeedDeps } from "./space-feed.js";
 import { compactorAsks, ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
 import { pendingTriggerIsCompact } from "../lcm/compact.js";
@@ -208,8 +209,10 @@ export function buildAgentParts(state: AgentState) {
       return web?.ownerConversationServing?.() === true;
     },
     pingText: () => ownerT("notices")("doorbellPing"),
-    push: pushBell,
+    push: pushBell, ownerKey: () => (config.owner ? ownerSessionKey(config.owner) : undefined),
   });
+  /** What Tomo says in a space unasked (agent/space-feed.ts). */
+  const spaceFeed = new SpaceFeed({ sessions, doorbell, pushBell } satisfies AllDeps<SpaceFeedDeps>);
   const maintenance = new AgentMaintenance();
   /** The durable inbox (agent/durable-inbox.ts); `inboxCustody` below holds it. */
   const inbox = openInbox();
@@ -241,8 +244,7 @@ export function buildAgentParts(state: AgentState) {
       sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
     },
     noticeHandedOver: (outlet) => doorbell.recorded(outlet),
-    recordSpaceNotice: (spaceKey, text) => sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() }),
-    spaceNoticeRecorded: (spaceKey, text) => doorbell.pushAlone(text, webSessionId(spaceKey)),
+    postToSpace: (spaceKey, text) => spaceFeed.post(spaceKey, text),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -304,7 +306,7 @@ export function buildAgentParts(state: AgentState) {
   const deliveryRouting: DeliveryRouting = new DeliveryRouting({
     router,
     sessions,
-    doorbell,
+    doorbell, spaces, spaceFeed,
     getChannel,
     ownerPrivateChat: () => ownerNotices.ownerPrivateChat(),
     hasUserTurnInFlight: (key, answeredOn) => ports.turnRunner.get().hasUserTurnInFlight(key, answeredOn),
@@ -376,7 +378,7 @@ export function buildAgentParts(state: AgentState) {
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
     modelOverrides,
     runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(
-      waiting,
+      key, waiting,
       () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {}),
     ),
     contextBlocked: (key) => contextBlock.wouldHold(key),

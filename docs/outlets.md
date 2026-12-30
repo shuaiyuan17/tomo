@@ -28,12 +28,12 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `reply-error`: a failed turn's error, alone or under the cut-off reply | `formatVisibleError` (tags defused), `TurnRunner` | checked | n/a | n/a | n/a | checked | n/a |
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
-| `push`: a notification on the owner's phone | `Doorbell`, `PushBell`; a reply's from the copy the chat was handed (`TurnRunner`) | checked | checked | n/a | n/a | n/a | n/a |
+| `push`: a notification on the owner's phone | `Doorbell`, `PushBell`, `SpaceFeed`; a reply's from the copy the chat was handed (`TurnRunner`) | checked | checked | n/a | n/a | n/a | n/a |
 | `send-direct`: `send_message` direct | `prepareToolText`, `ProactiveSendService.sendToSession` | checked | checked | n/a | checked | checked | n/a |
 | `chat-actions`: edit, react, unsend, rename | `prepareToolText`, `ProactiveSendService` | n/a | checked | n/a | n/a | n/a | n/a |
-| `background`: cron, heartbeats, wakes, turns the CLI starts | `BackgroundTurns`, `DeliveryPipeline` | via reply | checked | n/a | checked | via reply | n/a |
+| `background`: cron, heartbeats, wakes, turns the CLI starts; a space's to its own feed | `BackgroundTurns`, `DeliveryPipeline`, `SpaceFeed` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |
-| `owner-notices`: notices to the owner, a space's in its own feed | `OwnerNotices.deliver`, `OwnerNotices.tellSpace` (tags defused) | checked | n/a | checked | n/a | checked | n/a |
+| `owner-notices`: notices to the owner, a space's in its own feed | `OwnerNotices.deliver`, `OwnerNotices.tellSpace` (tags defused), `SpaceFeed.post` | checked | n/a | checked | n/a | checked | n/a |
 | `chat-notices`: harness notices in the chat they answer | commands, `PermissionBroker.post` | n/a | n/a | checked | n/a | n/a | checked |
 | `subsession-notices`: a task's notices to its chat | sub-session wiring | n/a | n/a | n/a | n/a | n/a | n/a |
 | `voice`: a spoken reply's audio | `voice/reply.ts` | n/a | n/a | n/a | n/a | n/a | n/a |

@@ -975,6 +975,11 @@ export class WebChannel implements Channel {
     return spaceSessionKey(space.id);
   }
 
+  /** Not deleted; an unreadable store answers for none. */
+  private isOwnersSpace(spaceKey: string): boolean {
+    try { return (this.spaces?.list() ?? []).some((space) => spaceSessionKey(space.id) === spaceKey); } catch { return false; }
+  }
+
   private spaceFor(sessionId: string): Space | undefined {
     let spaces: Space[] = [];
     try { spaces = this.spaces?.list() ?? []; } catch { /* unreadable store: no space is found */ }
@@ -1252,12 +1257,16 @@ export class WebChannel implements Channel {
 
   /**
    * Delivered on another channel, filed so the web history shows it too. The
-   * owner's DM only. Not judged again: whether it might be sent was decided
-   * before that send, and the copy is of what went out.
+   * owner's DM: not judged again, since whether it might be sent was decided
+   * before that send, and the copy is of what went out. One of the owner's
+   * spaces: what its feed was handed went to no chat, so filing it here is the
+   * send, and it is judged like a file the web chat itself sends.
    */
   mirrorMedia(sessionKey: string, ref: string, path: string, opts: { harnessMade?: boolean } = {}): void {
-    if (this.tornDown || !this.outgoing || !ref || sessionKey !== this.ownerKey()) return;
-    try { this.outgoing.file(sessionKey, [ref], path, { ...opts, delivered: true }); }
+    if (this.tornDown || !this.outgoing || !ref) return;
+    const feed = isSpaceSessionKey(sessionKey);
+    if (feed ? !this.isOwnersSpace(sessionKey) : sessionKey !== this.ownerKey()) return;
+    try { this.outgoing.file(sessionKey, [ref], path, feed ? opts : { ...opts, delivered: true }); }
     // The reason, never the path: the web history will say this one is no longer available.
     catch (err) { log.info({ reason: err instanceof OutgoingMediaError ? err.code : "error", ...(err instanceof OutgoingMediaError ? {} : { err }) }, "A delivered attachment was not filed for the web view"); }
   }

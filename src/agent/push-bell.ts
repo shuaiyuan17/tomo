@@ -33,7 +33,8 @@ export interface ChatFallback { with: "text" | "line" | "nothing"; send(): Promi
  * no chat: `doorbell.ts` does.
  */
 export class PushBell {
-  private about: WaitingTask | undefined;
+  /** Per session: relay turns of several sessions run side by side. */
+  private readonly about = new Map<string, WaitingTask>();
   /** The phones that missed the last push, and the chat was told of it. */
   private missing: ReadonlySet<string> = new Set();
 
@@ -54,18 +55,19 @@ export class PushBell {
     return this.deps.lastSource() !== undefined && this.ready();
   }
 
-  /** What is sent while `run` runs is about this task. */
-  async during<T>(task: WaitingTask | undefined, run: () => Promise<T>): Promise<T> {
-    this.about = task;
+  /** What is said in `sessionKey`'s conversation while `run` runs is about this task. */
+  async during<T>(sessionKey: string, task: WaitingTask | undefined, run: () => Promise<T>): Promise<T> {
+    if (task) this.about.set(sessionKey, task);
+    else this.about.delete(sessionKey);
     try {
       return await run();
     } finally {
-      this.about = undefined;
+      this.about.delete(sessionKey);
     }
   }
 
-  waitingTask(): WaitingTask | undefined {
-    return this.about;
+  waitingTask(sessionKey: string): WaitingTask | undefined {
+    return this.about.get(sessionKey);
   }
 
   /** `giveUp`: aborted at a shutdown, which cannot wait for a slow relay. Never throws. */

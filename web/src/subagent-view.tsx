@@ -51,16 +51,15 @@ function TaskControls({ task, control }: { task: WebTask; control: TaskControl }
     setBusy(action); setFailed(undefined);
     void control.act(task, action).then((done) => { if (!done) setFailed(action); }, () => setFailed(action)).finally(() => setBusy(undefined));
   };
-  const button = "h-7 gap-1.5 rounded-lg px-2 text-[12px] text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground";
   return <div className="mb-2 px-1">
     <div className="flex flex-wrap items-center gap-1">
-      {!task.background && <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => run("background")} className={button}
+      {!task.background && <Button variant="quiet" size="xs" disabled={!!busy} onClick={() => run("background")}
         title={t("control.backgroundTitle")}>
         <ArrowDownToLine className="size-3.5" strokeWidth={1.75} />{t("control.background")}</Button>}
-      <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => run("stop")} className={button}>
+      <Button variant="quiet" size="xs" disabled={!!busy} onClick={() => run("stop")}>
         <Square className="size-3 fill-current" strokeWidth={1.75} />{t("control.stop")}</Button>
     </div>
-    {failed && <p role="status" className="m-0 mt-1 px-1.5 text-[11px] leading-snug text-muted-foreground">{i18n.t(ACTION_FAILED[failed])}</p>}
+    {failed && <p role="status" className="m-0 mt-1 px-1.5 text-micro leading-snug text-muted-foreground">{i18n.t(ACTION_FAILED[failed])}</p>}
   </div>;
 }
 
@@ -71,21 +70,21 @@ export const SubagentView = memo(function SubagentView({ task, onBack, control }
   const { t } = useTranslation("tasks");
   return <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="subagent-heading">
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
-      <Button variant="ghost" size="sm" onClick={onBack} aria-label={t("back")}
-        className="h-8 shrink-0 gap-1 rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground">
+      <Button variant="quiet" size="sm" onClick={onBack} aria-label={t("back")}
+        className="gap-1 px-2">
         <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
     </div>
     <div className="mb-3 px-2.5">
-      <h2 id="subagent-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere]">{isShellTask(task.taskType) ? <ShellPill command={task.description} className="text-[12.5px]" />
+      <h2 id="subagent-heading" className="m-0 text-prose leading-snug font-semibold text-wrap [overflow-wrap:anywhere]">{isShellTask(task.taskType) ? <ShellPill command={task.description} className="text-meta" />
         // A space, not a margin, before the badge, and plain wrapping (not the headings' "pretty", which pulls a
         // word down to keep the badge company): where the line is full the badge goes to the next one alone.
         : <>{task.description || t("untitled")}{task.model ? " " : null}<ModelBadge model={task.model} className="ml-0 align-[2px]" /></>}</h2>
-      <p className="m-0 mt-0.5 tracking-[0.02em] text-[11px] text-muted-foreground">{taskKind(task)} · {running ? <><span className="shimmer">{t("working")}</span>{task.background && t("backgroundSuffix")}</> : stateLabel(task.state)}</p>
+      <p className="m-0 mt-0.5 text-micro text-muted-foreground">{taskKind(task)} · {running ? <><span className="shimmer">{t("working")}</span>{task.background && t("backgroundSuffix")}</> : stateLabel(task.state)}</p>
     </div>
     {running && control && task.sessionId === control.ownerId && <TaskControls task={task} control={control} />}
     {isShellTask(task.taskType) && <CommandBrief base={base} fallback={task.description} />}
     {!isOutputTask(task.taskType) && <Brief base={base} />}
-    {task.summary && running && <p className="m-0 mx-2.5 mb-2 text-[12px] leading-snug text-muted-foreground [overflow-wrap:anywhere]"><span className="font-medium text-foreground/80">{t("now")}</span> {task.summary}</p>}
+    {task.summary && running && <p className="m-0 mx-2.5 mb-2 text-meta leading-snug text-muted-foreground [overflow-wrap:anywhere]"><span className="font-medium text-foreground/80">{t("now")}</span> {task.summary}</p>}
     {isOutputTask(task.taskType) ? <OutputTail base={base} running={running} /> : <Transcript base={base} running={running} />}
   </section>;
 });
@@ -207,24 +206,24 @@ function Transcript({ base, running }: { base: string; running: boolean }) {
   const gone = state.status === "gone";
   return <div ref={scrollRef} tabIndex={0} aria-label={t("transcript.label")} onScroll={() => { const e = scroll.current!; pinned.current = e.scrollHeight - e.scrollTop - e.clientHeight < 40; }}
     className={cn("min-h-0 flex-1 space-y-1 overflow-y-auto pr-2.5 pl-1", RAIL_SCROLL)}>
-    {gone && <p role="status" className="m-0 mb-2 ml-1.5 rounded-lg bg-muted/70 px-2.5 py-2 text-[12px] text-muted-foreground">{t("transcript.goneKept")}</p>}
-    {!gone && state.hasEarlier && <Button variant="outline" size="sm" className="mx-auto mb-2 flex h-7 rounded-full text-[11px]" disabled={loadingOlder} onClick={() => void older()}>{loadingOlder ? t("common:state.loading") : t("transcript.earlier")}</Button>}
+    {gone && <p role="status" className="m-0 mb-2 ml-1.5 rounded-lg bg-muted/70 px-2.5 py-2 text-meta text-muted-foreground">{t("transcript.goneKept")}</p>}
+    {!gone && state.hasEarlier && <Button variant="outline" size="sm" className="mx-auto mb-2 flex h-7 rounded-full text-micro" disabled={loadingOlder} onClick={() => void older()}>{loadingOlder ? t("common:state.loading") : t("transcript.earlier")}</Button>}
     {state.unreadable && <UnreadableNote className="mb-2 px-1.5" />}
     {(state.status === "loading" || state.status === "missing" || state.status === "error") && !state.items.length && <Note status={state.status} />}
-    {state.status === "ready" && rows.length === 0 && <p className="m-0 px-1.5 text-[13px] text-muted-foreground">{running ? t("transcript.nothingYet") : t("transcript.noSteps")}</p>}
+    {state.status === "ready" && rows.length === 0 && <p className="m-0 px-1.5 text-ui text-muted-foreground">{running ? t("transcript.nothingYet") : t("transcript.noSteps")}</p>}
     {blocks.map((block, index) => {
       const last = index === blocks.length - 1;
-      if (block.kind === "text") return <div key={block.row.id} className="markdown px-1.5 py-1 text-[13px]! leading-relaxed"><Text>{block.row.text + (block.row.truncated ? "\n\n…" : "")}</Text></div>;
+      if (block.kind === "text") return <div key={block.row.id} className="markdown px-1.5 py-1 text-ui! leading-relaxed"><Text>{block.row.text + (block.row.truncated ? "\n\n…" : "")}</Text></div>;
       if (block.kind === "message") return <div key={block.row.id} className="my-1.5 ml-1.5 rounded-xl bg-muted px-3 py-2">
-        <p className="m-0 mb-0.5 text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{t("transcript.messageFrom", { agent })}</p>
-        <div className="markdown text-[13px]! leading-relaxed"><Text>{block.row.text + (block.row.truncated ? "\n\n…" : "")}</Text></div></div>;
+        <p className="m-0 mb-0.5 text-micro font-medium text-muted-foreground">{t("transcript.messageFrom", { agent })}</p>
+        <div className="markdown text-ui! leading-relaxed"><Text>{block.row.text + (block.row.truncated ? "\n\n…" : "")}</Text></div></div>;
       // A group is running only while it is the last block; a todo list for as long as its turn is the last one.
       const live = running && (block.kind === "todos" ? index > lastTurn : block.kind === "group" ? last : true);
       return <TurnBlock key={block.kind === "tool" || block.kind === "thinking" ? block.row.id : block.key} block={block} running={live}
         choices={openGroups} onChoice={onChoice} />;
     })}
     {!gone && state.mode === "browse" && <Button variant="secondary" size="sm" onClick={jump}
-      className="sticky bottom-1 mx-auto mt-2 flex h-7 rounded-full text-[11px] shadow-sm">{t("transcript.jump")}</Button>}
+      className="sticky bottom-1 mx-auto mt-2 flex h-7 rounded-full text-micro shadow-sm">{t("transcript.jump")}</Button>}
   </div>;
 }
 
@@ -246,11 +245,11 @@ function Brief({ base }: { base: string }) {
   if (!brief) return null;
   return <section aria-label={t("brief.heading")} className="mx-2.5 mb-2.5 rounded-lg bg-card/70 px-2.5 py-2">
     <div className="mb-1 flex items-center justify-between gap-2">
-      <p className="m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{t("brief.heading")}</p>
+      <p className="m-0 text-micro font-medium tracking-caps text-muted-foreground uppercase">{t("brief.heading")}</p>
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
+        className="rounded px-1 text-micro text-muted-foreground transition-colors hover:text-foreground">{open ? t("brief.less") : t("brief.more")}</button>
     </div>
-    <div ref={body} className={cn("markdown text-[12.5px]! leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
+    <div ref={body} className={cn("markdown text-meta! leading-relaxed", open ? "max-h-[40vh] overflow-y-auto pr-1" : "line-clamp-3")}>
       <Text>{brief.truncated ? t("brief.truncated", { text: brief.text }) : brief.text}</Text></div>
   </section>;
 }
@@ -259,5 +258,5 @@ function Note({ status }: { status: Status }) {
   const { t } = useTranslation("tasks");
   const text = status === "loading" ? t("note.loading") : status === "missing" ? t("note.missing")
     : status === "gone" ? t("note.gone") : t("note.error");
-  return <p className="m-0 px-1.5 text-[13px] text-muted-foreground" role="status">{text}</p>;
+  return <p className="m-0 px-1.5 text-ui text-muted-foreground" role="status">{text}</p>;
 }

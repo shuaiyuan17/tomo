@@ -26,14 +26,14 @@ import { useWaitShown } from "./motion.js";
 /** A page's left and right inset: headings, paragraphs and rows share it, so their words line up. */
 export const gutter = "px-3";
 /** A caption: the smallest text on a page. */
-export const meta = "text-[12px] leading-[17px] text-muted-foreground";
+export const meta = "text-meta text-muted-foreground";
 /** One item of a list. Add `rowHover` when the row itself opens something. */
 export const row = "rounded-[10px] px-3 py-2.5";
-export const rowHover = "cursor-pointer transition-colors hover:bg-foreground/[0.05] focus-visible:outline-offset-0";
+export const rowHover = "cursor-pointer transition-colors hover:bg-hover focus-visible:outline-offset-0";
 /** A region set apart by one step of fill, with no edge. */
 export const panel = "rounded-xl bg-block";
 /** An icon button in a row or the page header. */
-export const iconButton = "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground pointer-coarse:size-9";
+export const iconButton = "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-hover data-[state=open]:text-foreground pointer-coarse:size-9";
 
 /**
  * Caption fragments on one wrapping line, a middle dot between them. The dot stays with the fragment before
@@ -48,15 +48,15 @@ export function MetaLine({ className, children }: { className?: string; children
 
 /** A section's label: one small quiet line, as in the Tasks rail and the Shelf. `count` and `note` follow it, outside the heading itself. */
 export function SectionHeading({ id, count, note, className, children }: { id?: string; count?: ReactNode; note?: ReactNode; className?: string; children: ReactNode }) {
-  return <div className={cn("mb-0.5 flex min-w-0 items-baseline gap-2 px-3 text-[12px] leading-[18px] text-muted-foreground", className)}>
-    <h2 id={id} className="m-0 min-w-0 truncate text-[12px] leading-[18px] font-medium">{children}</h2>
+  return <div className={cn("mb-0.5 flex min-w-0 items-baseline gap-2 px-3 text-meta text-muted-foreground", className)}>
+    <h2 id={id} className="m-0 min-w-0 truncate text-meta font-medium">{children}</h2>
     {count !== undefined && <span className="shrink-0 tabular-nums">{count}</span>}
     {note}
   </div>;
 }
 
 /** One line of a row's menu. */
-export const menuRow = "rounded-lg py-1.5 text-[13px]";
+export const menuRow = "rounded-lg py-1.5 text-ui";
 /**
  * A row's menu, behind one "…" at its end: what is done to the row less often than its own control (done,
  * pause, on / off), and what removes it. The same on every list of the Study, so Delete is always in one place
@@ -107,9 +107,9 @@ export function Avatar({ name, size = "row", className, children }: { name: stri
   const mark = children === undefined ? avatarMark(name) : "";
   // The order of the letters counts: names of the same letters, or the same sum, do not share a tint for that.
   const tint = AVATAR_TINTS[Array.from(name).reduce((hash, char) => (hash * 31 + char.codePointAt(0)!) >>> 0, 7) % AVATAR_TINTS.length];
-  return <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-full font-serif font-semibold", children === undefined && name ? tint : "bg-foreground/[0.07] text-muted-foreground",
+  return <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-full font-serif font-semibold", children === undefined && name ? tint : "bg-fill text-muted-foreground",
     size === "row" ? "mt-0.5 size-9" : size === "list" ? "size-7" : "size-6",
-    Array.from(mark).length > 1 && !EMOJI.test(mark) ? (size === "row" ? "text-[13px] tracking-[0.01em]" : "text-[10.5px]") : size === "row" ? "text-[15px]" : "text-[12px]", className)}>{children ?? mark}</span>;
+    Array.from(mark).length > 1 && !EMOJI.test(mark) ? (size === "row" ? "text-ui" : "text-micro") : size === "row" ? "text-prose" : "text-meta", className)}>{children ?? mark}</span>;
 }
 
 /** Where a page's own actions go: the Study's header, beside Refresh. */
@@ -155,7 +155,7 @@ export function Status({ resource, empty, skeleton, children }: { resource: Reso
 export function Empty({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return <EmptyCard className="border-0 bg-transparent py-14 shadow-none">
     <EmptyHeader>
-      {icon && <EmptyMedia variant="icon" className="border-0 bg-foreground/[0.05]">{icon}</EmptyMedia>}
+      {icon && <EmptyMedia variant="icon" className="border-0 bg-fill">{icon}</EmptyMedia>}
       <EmptyDescription>{children}</EmptyDescription>
     </EmptyHeader>
   </EmptyCard>;

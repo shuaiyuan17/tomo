@@ -10,7 +10,7 @@ const LINE_ICONS: Record<SpaceIconName, LucideIcon> = {
 
 /** A space's icon: a line icon drawn as the sidebar's places are, an emoji, or the default (also for a value this page does not know). */
 export function SpaceIcon({ icon }: { icon?: string | undefined }) {
-  if (isSpaceEmoji(icon)) return <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center text-[14px] leading-none">{icon}</span>;
+  if (isSpaceEmoji(icon)) return <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center text-body leading-none">{icon}</span>;
   const Line = isSpaceIconName(icon) ? LINE_ICONS[icon] : Shapes;
   return <Line aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0" />;
 }

@@ -41,7 +41,7 @@ export function HoldableMessage({ offer, children, ...article }: { offer: Messag
 const leftToTheBrowser = (target: Element) => (!!target.closest("a[href]") && !target.closest("[data-link-card]"))
   || !!target.closest("[role=dialog], [data-slot=turn-block], [data-activity-card], [data-slot=message-actions], video, audio, iframe, input, textarea");
 
-const ROW = "min-h-11 gap-3 rounded-[10px] px-3 text-[15px] [&_svg:not([class*='size-'])]:size-[18px]";
+const ROW = "min-h-11 gap-3 rounded-[10px] px-3 text-prose [&_svg:not([class*='size-'])]:size-[18px]";
 const COPIED_MS = 700;
 /** Where a message's words are: a person's bubble, each stretch of a reply between its steps. */
 const WORDS = ":is([data-slot=user-bubble], .markdown):not([data-slot=turn-block] *, [role=dialog] *)";

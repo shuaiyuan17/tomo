@@ -91,8 +91,8 @@ export function recordedSpaces(access: WebSpaceAccess, log: Recorder): WebSpaceA
   const titleOf = (id: string) => access.list().find((space) => space.id === id)?.title;
   return {
     ...access,
-    create(title, icon) {
-      const space = access.create(title, icon);
+    create(...input) {
+      const space = access.create(...input);
       log.record({ kind: "space", id: space.id, label: space.title, aspect: "exists", before: null, after: THERE, did: "created" });
       return space;
     },

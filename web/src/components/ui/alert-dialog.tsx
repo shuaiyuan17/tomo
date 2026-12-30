@@ -203,7 +203,7 @@ function AlertDialogTitle({
       id={titleId}
       data-slot="alert-dialog-title"
       className={cn(
-        "m-0 font-serif text-[22px] leading-snug font-normal",
+        "m-0 font-serif text-heading leading-snug font-normal",
         className
       )}
       {...props}
@@ -220,7 +220,7 @@ function AlertDialogDescription({
     <p
       id={descId}
       data-slot="alert-dialog-description"
-      className={cn("m-0 text-[13px] leading-relaxed text-muted-foreground", className)}
+      className={cn("m-0 text-ui leading-relaxed text-muted-foreground", className)}
       {...props}
     />
   )

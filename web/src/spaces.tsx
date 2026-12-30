@@ -27,8 +27,8 @@ import type { WebStore } from "./use-web.js";
 import { useWebSelector } from "./use-web.js";
 import { cn } from "@/lib/utils";
 
-const row = "relative h-8 w-full justify-start gap-2.5 rounded-lg px-3 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px] select-none [-webkit-touch-callout:none]";
-const formButton = "h-8 rounded-lg text-[12px]";
+const row = "relative h-8 w-full justify-start gap-2.5 rounded-lg px-3 text-ui font-normal text-muted-foreground hover:bg-hover hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-body select-none [-webkit-touch-callout:none]";
+const formButton = "text-meta";
 const loadSpaceModel = chunk(() => import("./space-model.js"));
 const SpaceModel = lazyView(loadSpaceModel, (m) => m.SpaceModel);
 
@@ -63,7 +63,7 @@ export function SpacesSection({ store, sessions, current, pill, onOpen }: {
       ? <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
         {spaces.map((s) => <li key={s.id}><SpaceRow store={store} space={s} current={s.id === current} pill={pill} onOpen={onOpen} /></li>)}
       </ul>
-      : <p className="m-0 px-0.5 text-[12px] leading-relaxed text-muted-foreground">{t("spaces.empty")}</p>}
+      : <p className="m-0 px-0.5 text-meta leading-relaxed text-muted-foreground">{t("spaces.empty")}</p>}
   </section>;
 }
 
@@ -99,15 +99,15 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
               <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
-                {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-foreground/[0.08]" />}
+                {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-selected" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
                 {space.project && <span data-project-mark aria-hidden className={cn(selectionContent, "shrink-0 text-muted-foreground")} title={t("spaces.projectMark")}><Wrench strokeWidth={1.75} className="size-3" /></span>}
               </Button>
             </ContextMenuTrigger>
             <DropdownMenu modal={false} onOpenChange={onMenu}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label={t("spaces.actions", { title: space.title })}
-                  className={cn("absolute top-1/2 right-1 z-[2] size-6 -translate-y-1/2 rounded-md text-muted-foreground fade-0 transition-[--fade,color,background-color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:fade-100 group-hover/space:fade-100 data-[state=open]:fade-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "fade-100")}>
+                <Button variant="quiet" size="icon" aria-label={t("spaces.actions", { title: space.title })}
+                  className={cn("absolute top-1/2 right-1 z-[2] size-6 -translate-y-1/2 rounded-md fade-0 transition-[--fade,color,background-color,scale] focus-visible:fade-100 group-hover/space:fade-100 data-[state=open]:fade-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "fade-100")}>
                   <Ellipsis strokeWidth={1.75} />
                 </Button>
               </DropdownMenuTrigger>
@@ -122,7 +122,7 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
         </ContextMenuContent>
       </ContextMenu>
       <PopoverContent align="start" side={phone ? "bottom" : "right"} collisionPadding={12}
-        className={cn("rounded-xl p-3 text-[13px]", editing === "instructions" ? "w-[min(26rem,calc(100vw-2rem))]" : editing === "model" ? "w-[min(19rem,calc(100vw-2rem))] p-1.5" : "w-[17rem]")}>
+        className={cn("rounded-xl p-3 text-ui", editing === "instructions" ? "w-[min(26rem,calc(100vw-2rem))]" : editing === "model" ? "w-[min(19rem,calc(100vw-2rem))] p-1.5" : "w-[17rem]")}>
         {editing === "instructions" && <Instructions store={store} space={space} onDone={close} />}
         {editing === "model" && <ChunkBoundary what={t("spaces.model")}><SpaceModel store={store} space={space} resource={model} refetch={refetchModel} onDone={close} /></ChunkBoundary>}
         {editing === "rename" && <Rename store={store} space={space} onDone={close} />}
@@ -142,7 +142,7 @@ function MenuEntry({ item, Item, Separator, onChoose }: {
   onChoose: (key: Editing | "delete") => void;
 }) {
   const entry = <Item variant={item.key === "delete" ? "destructive" : "default"} onSelect={() => onChoose(item.key)}>{item.icon}{item.label}
-    {item.value !== undefined && <span className="ml-auto min-w-0 truncate pl-2 text-[12px] text-muted-foreground">{item.value}</span>}</Item>;
+    {item.value !== undefined && <span className="ml-auto min-w-0 truncate pl-2 text-meta text-muted-foreground">{item.value}</span>}</Item>;
   return item.key === "delete" ? <><Separator />{entry}</> : entry;
 }
 
@@ -159,13 +159,13 @@ function IconPicker({ value, onChange, onInvalid }: { value: string | null; onCh
     </div>
     <Input aria-label={t("spaces.iconTyped")} placeholder={t("spaces.iconTyped")} value={typed} maxLength={32}
       onChange={(e) => { const next = e.target.value.trim(); setTyped(e.target.value); onInvalid(next !== "" && !isSpaceEmoji(next)); if (isSpaceEmoji(next)) onChange(next); }}
-      aria-invalid={typed.trim() !== "" && !isSpaceEmoji(typed.trim())} className="h-8 text-[16px] md:text-[13px]" />
+      aria-invalid={typed.trim() !== "" && !isSpaceEmoji(typed.trim())} className="h-8 text-title md:text-ui" />
   </div>;
 }
 
 function IconChoice({ label, selected, onSelect, children }: { label: string; selected: boolean; onSelect: () => void; children: ReactNode }) {
   return <button type="button" role="radio" aria-checked={selected} aria-label={label} onClick={onSelect}
-    className={cn("flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-phone:size-8", selected && "bg-foreground/[0.08] text-foreground hover:bg-foreground/[0.08]")}>{children}</button>;
+    className={cn("flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-hidden hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-phone:size-8", selected && "bg-selected text-foreground hover:bg-selected")}>{children}</button>;
 }
 
 function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: string) => void }) {
@@ -192,19 +192,19 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
   };
   return <Popover open={open} onOpenChange={(next) => { setOpen(next); if (!next) setError(null); }}>
     <Tip label={t("spaces.new")}><span className="inline-flex"><PopoverTrigger asChild>
-      <Button variant="ghost" size="icon" aria-label={t("spaces.new")} disabled={!bootstrap?.ownerId}
-        className="size-7 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground max-phone:size-9"><Plus strokeWidth={1.75} /></Button>
+      <Button variant="quiet" size="icon-xs" aria-label={t("spaces.new")} disabled={!bootstrap?.ownerId}
+        className="max-phone:size-9"><Plus strokeWidth={1.75} /></Button>
     </PopoverTrigger></span></Tip>
-    <PopoverContent align="end" collisionPadding={12} className="w-[17rem] rounded-xl p-3 text-[13px]">
+    <PopoverContent align="end" collisionPadding={12} className="w-[17rem] rounded-xl p-3 text-ui">
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2.5">
         <label htmlFor="space-title" className="font-medium">{t("spaces.nameLabel")}</label>
         <Input id="space-title" autoFocus value={title} maxLength={MAX_SPACE_TITLE_CHARS} placeholder={t("spaces.namePlaceholder")}
-          onChange={(e) => setTitle(e.target.value)} className="h-9 text-[16px] md:text-[13px]" />
+          onChange={(e) => setTitle(e.target.value)} className="h-9 text-title md:text-ui" />
         <p className="m-0 font-medium">{t("spaces.iconLabel")}</p>
         <IconPicker value={icon} onChange={setIcon} onInvalid={setIconInvalid} />
         <label className="flex items-center gap-2 font-medium"><Switch size="sm" checked={project} onCheckedChange={setProject} />{t("spaces.project")}</label>
-        <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{project ? t("spaces.projectNote") : t("spaces.newNote")}</p>
-        {error && <p role="alert" className="m-0 text-[12px] text-destructive">{t(`spaces.error.${error}`)}</p>}
+        <p className="m-0 text-meta leading-relaxed text-muted-foreground">{project ? t("spaces.projectNote") : t("spaces.newNote")}</p>
+        {error && <p role="alert" className="m-0 text-meta text-destructive">{t(`spaces.error.${error}`)}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" className={formButton} onClick={() => setOpen(false)}>{t("spaces.cancel")}</Button>
           <Button type="submit" size="sm" className={formButton} disabled={busy || !title.trim() || iconInvalid}>{t("spaces.create")}</Button>
@@ -241,9 +241,9 @@ function Instructions({ store, space, onDone }: { store: WebStore; space: WebSes
   return <div className="flex flex-col gap-2.5">
     <label htmlFor="space-instructions" className="font-medium">{t("spaces.instructionsLabel", { title: space.title })}</label>
     <Textarea id="space-instructions" autoFocus value={text} disabled={loaded === null} readOnly={busy} rows={10} placeholder={t("spaces.instructionsPlaceholder")}
-      onChange={(e) => { setText(e.target.value); setStatus(null); }} className="max-h-[50vh] min-h-40 text-[16px] leading-relaxed md:text-[13px]" />
-    <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{t("spaces.instructionsNote")}</p>
-    {status && <p role={status === "saved" ? "status" : "alert"} className={cn("m-0 text-[12px]", status === "saved" ? "text-muted-foreground" : "text-destructive")}>
+      onChange={(e) => { setText(e.target.value); setStatus(null); }} className="max-h-[50vh] min-h-40 text-title leading-relaxed md:text-ui" />
+    <p className="m-0 text-meta leading-relaxed text-muted-foreground">{t("spaces.instructionsNote")}</p>
+    {status && <p role={status === "saved" ? "status" : "alert"} className={cn("m-0 text-meta", status === "saved" ? "text-muted-foreground" : "text-destructive")}>
       {status === "saved" ? t("spaces.saved") : t(`spaces.error.${status}`)}</p>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="ghost" size="sm" className={formButton} onClick={onDone}>{t("spaces.close")}</Button>
@@ -266,8 +266,8 @@ function Rename({ store, space, onDone }: { store: WebStore; space: WebSession; 
   };
   return <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2.5">
     <label htmlFor="space-rename" className="font-medium">{t("spaces.nameLabel")}</label>
-    <Input id="space-rename" autoFocus value={title} maxLength={MAX_SPACE_TITLE_CHARS} onChange={(e) => setTitle(e.target.value)} className="h-9 text-[16px] md:text-[13px]" />
-    {error && <p role="alert" className="m-0 text-[12px] text-destructive">{t(`spaces.error.${error}`)}</p>}
+    <Input id="space-rename" autoFocus value={title} maxLength={MAX_SPACE_TITLE_CHARS} onChange={(e) => setTitle(e.target.value)} className="h-9 text-title md:text-ui" />
+    {error && <p role="alert" className="m-0 text-meta text-destructive">{t(`spaces.error.${error}`)}</p>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="ghost" size="sm" className={formButton} onClick={onDone}>{t("spaces.cancel")}</Button>
       <Button type="submit" size="sm" className={formButton} disabled={!title.trim() || title.trim() === space.title}>{t("spaces.save")}</Button>
@@ -291,7 +291,7 @@ function ChangeIcon({ store, space, onDone }: { store: WebStore; space: WebSessi
   return <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2.5">
     <p className="m-0 font-medium">{t("spaces.iconFor", { title: space.title })}</p>
     <IconPicker value={icon} onChange={setIcon} onInvalid={setIconInvalid} />
-    {error && <p role="alert" className="m-0 text-[12px] text-destructive">{t(`spaces.error.${error}`)}</p>}
+    {error && <p role="alert" className="m-0 text-meta text-destructive">{t(`spaces.error.${error}`)}</p>}
     <div className="flex justify-end gap-2">
       <Button type="button" variant="ghost" size="sm" className={formButton} onClick={onDone}>{t("spaces.cancel")}</Button>
       <Button type="submit" size="sm" className={formButton} disabled={iconInvalid || icon === (space.icon ?? null)}>{t("spaces.save")}</Button>
@@ -326,7 +326,7 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
         <AlertDialogTitle>{t("spaces.deleteTitle", { title: space.title })}</AlertDialogTitle>
         <AlertDialogDescription>{t("spaces.deleteBody")}</AlertDialogDescription>
       </AlertDialogHeader>
-      {error !== false && <p role="alert" className="m-0 text-[13px] text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error), agent }) : t("spaces.deleteFailed")}</p>}
+      {error !== false && <p role="alert" className="m-0 text-ui text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error), agent }) : t("spaces.deleteFailed")}</p>}
       <AlertDialogFooter>
         <AlertDialogCancel>{t("spaces.cancel")}</AlertDialogCancel>
         <AlertDialogAction disabled={busy || held} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>

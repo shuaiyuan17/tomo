@@ -120,8 +120,8 @@
   --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
   --surface: var(--background);
 }
-@media (width < 1024px) { :root { --sidebar-w: 232px; } }
-@media (width < 800px) { :root { --sidebar-w: 204px; } }
+@media (width < --theme(--breakpoint-overlay)) { :root { --sidebar-w: 232px; } }
+@media (width < --theme(--breakpoint-compact)) { :root { --sidebar-w: 204px; } }
 .dark {
   color-scheme: dark;
   --background: #1e1c1b;
@@ -224,15 +224,62 @@
      so a load or a reply that comes at once never flashes one. */
   --motion-wait: 300ms;
 }
+/* Tints: ink over whatever a thing lies on, so one step reads the same on paper, a card or a menu, in both themes.
+   Used as `bg-hover`, `bg-selected`, … (the utilities below); never a `bg-foreground/[…]` of its own. */
+:root {
+  --tint-well: 3%; /* a quiet region: a file's tile, a day with nothing recorded */
+  --tint-hover: 6%; /* under the pointer, or its menu open */
+  --tint-fill: 7%; /* a chip, a filled quiet button */
+  --tint-selected: 8%; /* the one picked in a list */
+  --tint-pressed: 11%; /* held or toggled on; a filled thing under the pointer */
+  --tint-track: 12%; /* what a meter or a bar runs in */
+}
 @theme {
-  /* The app shell's two widths, the same numbers as PHONE_QUERY and OVERLAY_QUERY in layers.ts
-     (tests/web-breakpoints.test.ts holds them together). As breakpoints, so `max-phone:` and
-     `max-overlay:` sort among the pages' own `max-[...]` thresholds by width:
-     max-phone:  below 600px, the phone layout (the sidebar is a drawer);
+  /* The page's widths, the same numbers as BREAKPOINTS in layers.ts (tests/web-breakpoints.test.ts holds
+     them together):
+     max-phone:   below 600px, the phone layout (the sidebar is a drawer);
+     max-compact: below 800px, a narrower sidebar and page margins;
      max-overlay: below 1024px, the Tasks rail and the Home conversation slide over the page;
-     min-overlay: 1024px and up, both pinned. */
+     min-overlay: 1024px and up, both pinned;
+     max-wide:    below 1180px, the conversation's wide margins go;
+     beside-room: 1440px and up, Home keeps both pinned beside the room (asked by script only). */
   --breakpoint-phone: 600px;
+  --breakpoint-compact: 800px;
   --breakpoint-overlay: 1024px;
+  --breakpoint-wide: 1180px;
+  --breakpoint-beside-room: 1440px;
+  /* Type: seven sizes and one for a page's hero number, each with its line height and tracking. Tailwind's own
+     (`text-sm`, …) are off, and tests/web-tokens.test.ts refuses a size in px. `leading-*` on the element still
+     wins. In rem, as the spacing is, so a row and its text grow together with the browser's text size.
+     micro: badges, key caps, chart ticks;  meta: captions, times, hints;  ui: controls, rows, menus;
+     body: names of settings, a dialog's text;  prose: the conversation, a page's name;  title: a panel's or a
+     dialog's name, a field on a phone;  heading: a day, a page's opening line;  figure: one number a page is about. */
+  --text-*: initial;
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: calc(16 / 11);
+  --text-micro--letter-spacing: 0.02em;
+  --text-meta: 0.75rem;
+  --text-meta--line-height: calc(18 / 12);
+  --text-meta--letter-spacing: 0em;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: calc(20 / 13);
+  --text-ui--letter-spacing: 0em;
+  --text-body: 0.875rem;
+  --text-body--line-height: calc(20 / 14);
+  --text-body--letter-spacing: 0em;
+  --text-prose: 0.9375rem;
+  --text-prose--line-height: calc(24 / 15);
+  --text-prose--letter-spacing: 0em;
+  --text-title: 1rem;
+  --text-title--line-height: calc(24 / 16);
+  --text-title--letter-spacing: 0em;
+  --text-heading: 1.375rem;
+  --text-heading--line-height: 1.3;
+  --text-heading--letter-spacing: -0.01em;
+  --text-figure: 3.25rem;
+  --text-figure--line-height: 1;
+  --text-figure--letter-spacing: -0.03em;
+  --tracking-caps: 0.08em; /* small capitals (`eyebrow`) and shortcuts */
   --ease-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* Entrances: a gentler ease-out (cubic) than ease-soft, so the rise is visible rather than over in the first frames. */
   --ease-enter: cubic-bezier(0.33, 1, 0.68, 1);
@@ -286,6 +333,9 @@
   @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(var(--halo-swell, 1.35)); opacity: 0.12; } }
 }
 
+/* The two large sizes step down on a phone. */
+@media (width < --theme(--breakpoint-phone)) { :root { --text-heading: 1.25rem; --text-figure: 2.75rem; } }
+
 @layer base {
   * { @apply border-border; }
   html, body { @apply h-full; }
@@ -327,7 +377,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 @layer components {
   /* Eyebrow: the small mono caps used for section labels. */
-  .eyebrow { @apply m-0 text-[10.5px] font-medium uppercase leading-relaxed tracking-[0.08em] text-muted-foreground; }
+  .eyebrow { @apply m-0 text-micro font-medium uppercase leading-relaxed tracking-caps text-muted-foreground; }
 
   /* "Working": a bright glint sweeping across dim text, like the old slide-to-unlock. The band is about
      a third of the word wide, with soft edges. A running Trace line (components/ui/trace.tsx) shimmers
@@ -342,7 +392,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   span.shimmer:not(.truncate) { display: inline-block; max-width: 100%; text-overflow: inherit; }
   /* A pill in the line keeps its own colours, above the veil. */
   :is(.shimmer, [data-slot="trace-title"]) :is(.inline-block, .inline-flex) { position: relative; z-index: 1; }
-  @media (hover: hover) { [class*="hover:bg-foreground/[0.06]"]:hover { --hovered: color-mix(in srgb, var(--foreground) 6%, var(--surface)); } }
   @media (prefers-reduced-motion: reduce) {
     .shimmer, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"] { color: var(--shimmer-base); }
     .shimmer::after, [data-slot="trace-line"][data-status="running"] > [data-slot="trace-title"]::after { content: none; }
@@ -350,7 +399,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
   /* Skeleton placeholders: a quiet paper shimmer in the same rhythm as Trace, still under reduced motion. */
   [data-slot="skeleton"] {
-    background-color: color-mix(in srgb, var(--foreground) 6%, transparent);
+    background-color: color-mix(in srgb, var(--foreground) var(--tint-fill), transparent);
     background-image: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--foreground) 6%, transparent) 50%, transparent 75%);
     background-size: 240% 100%;
     background-repeat: no-repeat;
@@ -366,11 +415,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .status-breathe::after { content: ""; position: absolute; inset: var(--halo, -3px); border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
 
   /* Rendered markdown (model output): typography only, no executable HTML. */
-  .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }
+  .markdown { @apply text-prose leading-[1.75]; overflow-wrap: anywhere; }
   /* Tomo's replies read in the serif, like claude.ai; code stays mono. */
-  .reading { @apply font-serif text-[16px] leading-[1.72]; }
+  .reading { @apply font-serif text-title leading-[1.72]; }
   /* The serif covers Latin only: in Chinese it would set the digits and names of a sentence, and nothing else. */
-  .reading:lang(zh) { @apply font-sans text-[15.5px] leading-[1.8]; }
+  .reading:lang(zh) { @apply font-sans text-prose leading-[1.8]; }
   /* Prose keeps a comfortable measure (about 70 characters a line) inside the 740px column; tables,
      code and pictures may still use the column's whole width. */
   .reading > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 68ch; }
@@ -387,7 +436,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown ol { @apply list-decimal pl-6; }
   .markdown ul:has(> li > input) { @apply list-none pl-1; }
   /* Long code lines scroll, never wrap (the block brings its own fill, see code-block.tsx). */
-  .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-[13.5px] leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+  .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-ui leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown pre code { @apply text-[1em]; }
   .tok-kw { color: var(--tok-kw); }
   .tok-str { color: var(--tok-str); }
@@ -399,16 +448,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .tok-add { color: var(--tok-add); }
   .tok-del { color: var(--tok-del); }
   .markdown code { @apply font-mono text-[0.86em]; }
-  .markdown :not(pre) > code { @apply rounded-[6px] bg-foreground/[0.07] px-[0.35em] py-[0.1em]; }
+  .markdown :not(pre) > code { @apply rounded-[6px] bg-fill px-[0.35em] py-[0.1em]; }
   /* Inside your own bubble the chip darkens against the bubble. */
-  .message.user .markdown :not(pre) > code { @apply bg-foreground/[0.08]; }
+  .message.user .markdown :not(pre) > code { @apply bg-selected; }
   /* Tables: rows with a hairline between them, no frame and no grid; a cell never breaks a word mid-way
      (the table scrolls sideways instead). The lines are ink, not the border colour, to show on a bubble too. */
   .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto border-separate border-spacing-0 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown td, .markdown th { @apply border-0 border-b border-foreground/[0.12] py-2 pr-7 pl-0 text-left align-top; overflow-wrap: normal; }
   .markdown tr > :last-child { @apply pr-0; }
   .markdown tbody tr:last-child > td { @apply border-b-0; }
-  .markdown th { @apply pb-1.5 font-sans text-[12px] font-medium text-muted-foreground; }
+  .markdown th { @apply pb-1.5 font-sans text-meta font-medium text-muted-foreground; }
   .markdown blockquote { @apply my-4 border-l-2 border-primary/40 pl-4 text-muted-foreground; }
   .markdown hr { @apply my-6 border-t; }
   .markdown li { @apply my-1; }
@@ -417,9 +466,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   /* Headings scaled for a chat column. */
   .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { @apply mt-6 mb-2 font-serif leading-snug text-foreground; }
   .markdown:lang(zh) :is(h1, h2, h3, h4, h5, h6) { @apply font-sans; }
-  .markdown h1 { @apply text-[24px] font-normal; }
-  .markdown h2 { @apply text-[20px] font-normal; }
-  .markdown h3 { @apply text-[17px] font-semibold; }
+  .markdown h1 { @apply text-[1.5em] font-normal; }
+  .markdown h2 { @apply text-[1.25em] font-normal; }
+  .markdown h3 { @apply text-[1.0625em] font-semibold; }
   .markdown h4, .markdown h5, .markdown h6 { @apply text-[1em] font-semibold; }
   .markdown strong { @apply font-semibold; }
   /* Task-list boxes drawn in the palette: a read-only (disabled) native box is the browser's grey. */
@@ -427,7 +476,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown input[type="checkbox"]:checked { @apply border-primary bg-primary; }
   .markdown input[type="checkbox"]:checked::after { content: ""; @apply absolute top-[1.5px] left-[4.5px] h-[8px] w-[4px] rotate-45 border-r-[1.75px] border-b-[1.75px] border-primary-foreground; }
   /* A memory file's source tags and dates (MemoryText). */
-  .markdown .memory-source { @apply rounded px-1 py-px font-mono text-[11px] text-muted-foreground bg-foreground/[0.07]; }
+  .markdown .memory-source { @apply rounded px-1 py-px font-mono text-micro tracking-normal text-muted-foreground bg-fill; }
   .markdown .memory-date { @apply font-mono text-[0.85em] text-muted-foreground; }
   /* The memory loop's line marks: a light tint behind the block and a small label at its end, never a side bar. */
   .markdown .memory-line { @apply relative isolate; }
@@ -435,10 +484,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown li.memory-line::before { @apply -left-[1.5em]; }
   .markdown .memory-line-changed::before { @apply bg-changed/[0.11]; }
   .markdown .memory-line-check::before { @apply bg-warn/[0.13]; }
-  .markdown .memory-line-badge { @apply ml-2 inline-block rounded-md px-1.5 align-[1px] text-[11px] leading-[18px] font-normal whitespace-nowrap; }
+  .markdown .memory-line-badge { @apply ml-2 inline-block rounded-md px-1.5 align-[1px] text-micro leading-[18px] font-normal whitespace-nowrap; }
   .markdown .memory-line-badge-changed { @apply bg-changed/[0.16] text-changed; }
   .markdown .memory-line-badge-check { @apply bg-warn/[0.18] text-warn; }
-  .markdown .memory-line-note { @apply block text-[11.5px] text-muted-foreground; }
+  .markdown .memory-line-note { @apply block text-meta text-muted-foreground; }
   .markdown a { @apply underline decoration-primary/40 decoration-1 underline-offset-[3px] transition-colors hover:decoration-primary; }
   /* A link card's map (link-cards.tsx): OpenStreetMap's tiles toned down to the paper palette, and in the dark the same map inverted to match. */
   .link-map { filter: saturate(0.28) sepia(0.28) brightness(1.02) contrast(0.92); }
@@ -449,7 +498,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   contain: paint; /* Not overflow: in Safari that moves an inline block's text off the line's baseline. */
   /* The row's hover fades in, so its colour here does too, in the same time; a press is there at once. */
   --ground: var(--hovered, var(--surface));
-  transition: --ground var(--ground-fade, 200ms) var(--default-transition-timing-function);
+  transition: --ground var(--ground-fade, var(--motion-move)) var(--default-transition-timing-function);
   --veil: color-mix(in srgb, var(--foreground) var(--pressed, 0%), var(--ground));
   /* On paper the glint is paler than the text: the veil is clear but for the glint. In the dark it is brighter: the veil dims all but the glint. */
   --shimmer-text: var(--shimmer-base); --shimmer-rest: transparent; --shimmer-peak: color-mix(in srgb, var(--veil) 72%, transparent);
@@ -664,6 +713,13 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 @utility bg-bubble { --surface: var(--bubble); --hovered: initial; --pressed: initial; }
 @utility bg-popover { --surface: var(--popover); --hovered: initial; --pressed: initial; }
 @utility bg-sidebar-surface { background-color: var(--sidebar-surface); --surface: var(--sidebar-surface); --hovered: initial; --pressed: initial; }
+/* The tints. `bg-hover` also tells the shimmer's veil what the row's ground is now. */
+@utility bg-well { background-color: color-mix(in oklab, var(--foreground) var(--tint-well), transparent); }
+@utility bg-hover { background-color: color-mix(in oklab, var(--foreground) var(--tint-hover), transparent); --hovered: color-mix(in srgb, var(--foreground) var(--tint-hover), var(--surface)); }
+@utility bg-fill { background-color: color-mix(in oklab, var(--foreground) var(--tint-fill), transparent); }
+@utility bg-selected { background-color: color-mix(in oklab, var(--foreground) var(--tint-selected), transparent); }
+@utility bg-pressed { background-color: color-mix(in oklab, var(--foreground) var(--tint-pressed), transparent); }
+@utility bg-track { background-color: color-mix(in oklab, var(--foreground) var(--tint-track), transparent); }
 @utility fade-* { --fade: calc(--value(integer) / 100); opacity: var(--fade); }
 @utility lifts { translate: 0 var(--lift); }
 @layer base {

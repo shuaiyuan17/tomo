@@ -222,8 +222,8 @@ function TypeBar({ send }: { send: Send }) {
   };
   return <form className="flex shrink-0 items-center gap-1.5 border-t px-2 py-2" onSubmit={(e) => { e.preventDefault(); if (typed) { send({ t: "text", text: typed }); setTyped(""); } }}>
     <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={t("type.label")} placeholder={t("type.placeholder")} data-testid="takeover-type"
-      autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2.5 text-[16px]" />
-    <Button type="submit" size="sm" className="h-9 rounded-lg" disabled={!typed}>{t("type.send")}</Button>
+      autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-2.5 text-title" />
+    <Button type="submit" size="sm" className="h-9" disabled={!typed}>{t("type.send")}</Button>
     <Button type="button" size="icon" variant="ghost" className="size-9 rounded-lg" aria-label={t("type.backspace")} onClick={() => tapKey("Backspace")}><Delete className="size-4" /></Button>
     <Button type="button" size="icon" variant="ghost" className="size-9 rounded-lg" aria-label={t("type.enter")} onClick={() => tapKey("Enter")}><CornerDownLeft className="size-4" /></Button>
   </form>;
@@ -233,11 +233,11 @@ function TypeBar({ send }: { send: Send }) {
 function HoldDialog({ hold, resume }: { hold: Hold; resume: () => void }) {
   const { t } = useTranslation("takeover");
   return <div className="absolute inset-x-0 top-6 mx-auto w-[min(440px,calc(100%-2rem))] rounded-2xl border bg-card px-4 py-3 shadow-lg" role="alertdialog" aria-label={t(`hold.${hold.reason}`, { from: hold.from ?? "" })} data-testid="takeover-hold">
-    <p className="m-0 text-[12px] font-medium text-muted-foreground">{t(`hold.${hold.reason}`, { from: hold.from ?? "" })}</p>
-    <p className="m-0 mt-1 font-mono text-[12.5px] [overflow-wrap:anywhere]">{hold.url}</p>
-    <p className="m-0 mt-1 text-[12px] text-muted-foreground">{t("hold.ask")}</p>
+    <p className="m-0 text-meta font-medium text-muted-foreground">{t(`hold.${hold.reason}`, { from: hold.from ?? "" })}</p>
+    <p className="m-0 mt-1 font-mono text-meta [overflow-wrap:anywhere]">{hold.url}</p>
+    <p className="m-0 mt-1 text-meta text-muted-foreground">{t("hold.ask")}</p>
     <div className="mt-3 flex justify-end">
-      <Button type="button" size="sm" className="h-8 rounded-lg" onClick={resume}>{t("hold.go")}</Button>
+      <Button type="button" size="sm" onClick={resume}>{t("hold.go")}</Button>
     </div>
   </div>;
 }
@@ -248,12 +248,12 @@ function PageDialog({ dialog, answer }: { dialog: Dialog; answer: (accept: boole
   const [prompt, setPrompt] = useState(dialog.defaultPrompt ?? "");
   const kind = dialog.kind === "confirm" || dialog.kind === "prompt" || dialog.kind === "beforeunload" ? dialog.kind : "alert";
   return <div className="absolute inset-x-0 top-6 mx-auto w-[min(420px,calc(100%-2rem))] rounded-2xl border bg-card px-4 py-3 shadow-lg" role="alertdialog" aria-label={t(`dialog.${kind}`)}>
-    <p className="m-0 text-[12px] font-medium text-muted-foreground">{t(`dialog.${kind}`)}</p>
-    <p className="m-0 mt-1 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">{dialog.message}</p>
-    {kind === "prompt" && <input value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label={t("dialog.answer")} className="mt-2 h-8 w-full rounded-lg border bg-background px-2 text-[13px]" />}
+    <p className="m-0 text-meta font-medium text-muted-foreground">{t(`dialog.${kind}`)}</p>
+    <p className="m-0 mt-1 text-ui whitespace-pre-wrap [overflow-wrap:anywhere]">{dialog.message}</p>
+    {kind === "prompt" && <input value={prompt} onChange={(e) => setPrompt(e.target.value)} aria-label={t("dialog.answer")} className="mt-2 h-8 w-full rounded-lg border bg-background px-2 text-ui" />}
     <div className="mt-3 flex justify-end gap-2">
-      {kind !== "alert" && <Button type="button" size="sm" variant="ghost" className="h-8 rounded-lg" onClick={() => answer(false)}>{t("dialog.cancel")}</Button>}
-      <Button type="button" size="sm" className="h-8 rounded-lg" onClick={() => answer(true, kind === "prompt" ? prompt : undefined)}>{t("dialog.ok")}</Button>
+      {kind !== "alert" && <Button type="button" size="sm" variant="ghost" onClick={() => answer(false)}>{t("dialog.cancel")}</Button>}
+      <Button type="button" size="sm" onClick={() => answer(true, kind === "prompt" ? prompt : undefined)}>{t("dialog.ok")}</Button>
     </div>
   </div>;
 }
@@ -340,15 +340,15 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
     <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
       <i aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", status === "live" && !hidden && "border-primary bg-primary")} />
       <span className="sr-only" role="status" aria-live="polite">{statusText}</span>
-      <p className="m-0 min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" aria-label={t("address")} title={page?.url} data-testid="takeover-url">{page?.url ?? ""}</p>
+      <p className="m-0 min-w-0 flex-1 truncate font-mono text-meta text-muted-foreground" aria-label={t("address")} title={page?.url} data-testid="takeover-url">{page?.url ?? ""}</p>
       {status === "ended"
-        ? <Button type="button" size="sm" className="h-8 shrink-0 rounded-lg" onClick={() => openTakeover(null)}>{t("close")}</Button>
+        ? <Button type="button" size="sm" onClick={() => openTakeover(null)}>{t("close")}</Button>
         : <>
-          <Button type="button" size="sm" className="h-8 shrink-0 rounded-lg" disabled={busy} onClick={() => void finish("done")}>{t("giveBack", { agent })}</Button>
-          <Button type="button" size="sm" variant="ghost" className="h-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground" disabled={busy} onClick={() => void finish("failed")}>{t("cantDo")}</Button>
+          <Button type="button" size="sm" disabled={busy} onClick={() => void finish("done")}>{t("giveBack", { agent })}</Button>
+          <Button type="button" size="sm" variant="quiet" disabled={busy} onClick={() => void finish("failed")}>{t("cantDo")}</Button>
         </>}
     </div>
-    {line && <p role="status" className={cn("m-0 shrink-0 border-b px-3 py-1.5 text-[12px]", error ? "text-destructive" : "text-muted-foreground")}>{line}</p>}
+    {line && <p role="status" className={cn("m-0 shrink-0 border-b px-3 py-1.5 text-meta", error ? "text-destructive" : "text-muted-foreground")}>{line}</p>}
     <div className="relative min-h-0 flex-1 overflow-hidden bg-black/[0.04] dark:bg-black/30">
       <div className="absolute inset-0 flex items-center justify-center">
         {frame
@@ -356,7 +356,7 @@ export function TakeoverViewer({ open, bootstrap, refresh, touch, closed }: {
             style={zoom.scale > 1 ? { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` } : undefined}
             {...pointer} onLostPointerCapture={() => { if (!touch) send({ t: "release" }); }} onContextMenu={(e) => e.preventDefault()}
             className={cn("block max-h-full max-w-full touch-none select-none", status !== "live" && "opacity-50 grayscale")} />
-          : <p className="m-0 px-6 text-center text-[13px] text-muted-foreground">{statusText}</p>}
+          : <p className="m-0 px-6 text-center text-ui text-muted-foreground">{statusText}</p>}
       </div>
       {!touch && <KeyCatcher field={keys} live={live} send={send} />}
       {zoom.scale > 1 && <Button type="button" variant="secondary" size="icon" className="absolute right-3 bottom-3 size-9 rounded-full shadow" aria-label={t("fit")} title={t("fit")}

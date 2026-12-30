@@ -36,8 +36,8 @@ export function LanguageSetting() {
           pickedByPointer.current = false;
         }}>
         <DropdownMenuRadioGroup value={choice ?? "default"} onValueChange={(value) => setChoice(value === "default" ? null : value as Locale)}>
-          <DropdownMenuRadioItem value="default" className="rounded-lg py-2 text-[13px]">{t("language.default")}</DropdownMenuRadioItem>
-          {LOCALES.map((locale) => <DropdownMenuRadioItem key={locale} value={locale} className="rounded-lg py-2 text-[13px]">{localeName(locale)}</DropdownMenuRadioItem>)}
+          <DropdownMenuRadioItem value="default" className="rounded-lg py-2 text-ui">{t("language.default")}</DropdownMenuRadioItem>
+          {LOCALES.map((locale) => <DropdownMenuRadioItem key={locale} value={locale} className="rounded-lg py-2 text-ui">{localeName(locale)}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>} />;

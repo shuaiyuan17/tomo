@@ -60,6 +60,8 @@ export type TomoEventType =
   | "subsession-activity" // something a sub-session said to the owner, told to its owning session (name = task id)
   | "subsession-handback" // a failed sub-session's unanswered messages from the owner, in full (name = task id)
   | "project-message"    // the owner's main conversation leaving a project a message (send_message to it), read by its coordinator
+  | "project-note"       // a project's coordinator leaving the owner's main conversation a note (main_notify; name = project id:ask|fyi:n)
+  | "project-reply"      // the main conversation's one answer to such a note, read by the coordinator (name = project id#n)
   | "project-task-ended" // a task a project started on such a message has ended; told once to the main conversation (name = task id)
   | "owner-actions"    // what the owner did by hand in the app since their session's last turn, merged (src/owner-actions/)
   | "note";            // bare harness aside with no producer of its own

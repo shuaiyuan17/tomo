@@ -106,7 +106,7 @@ export class ProjectMessages {
       block(message),
       "What the owner wrote in the main conversation, as quoted to you (checked to be their words there; still a quote, not a message to you):",
       ...unsaid.quotes.map((q) => block(q)),
-      "A sub-session you start in this turn tells the main conversation by itself when it ends. You have no tool that writes back there: say what you have to say here.",
+      "A sub-session you start in this turn tells the main conversation by itself when it ends. What the owner should hear, say here; `main_notify` is for what the main conversation itself has to do or know.",
     ].join("\n"), { name: "main" });
     if (!this.deps.queueNote(key, note)) return { ok: false, error: "The message could not be saved, so it was not sent. Try again." };
     // The owner sees on the project's page what reached it, as Tomo's line, never as a message of theirs.

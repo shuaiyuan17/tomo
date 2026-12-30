@@ -43,6 +43,17 @@ export function isProjectMessageNote(note: string): boolean {
   return noteHead(note).startsWith('<tomo-event type="project-message"');
 }
 
+/** The main conversation's one answer to a note a project left it (`send_message` with `reply_to`). */
+export function isProjectReplyNote(note: string): boolean {
+  return noteHead(note).startsWith('<tomo-event type="project-reply"');
+}
+
+/** A note a project left the main conversation that asks something of it (ProjectNotes.toMain with `wake`): one that only informs wakes nobody. */
+export function isProjectAskNote(note: string): boolean {
+  const tag = /^<tomo-event\b[^>]*>/.exec(noteHead(note))?.[0];
+  return tag !== undefined && tag.startsWith('<tomo-event type="project-note"') && /\bname="[^":]+:ask:\d+"/.test(tag);
+}
+
 /** The main conversation's word that a task a project started for it has ended. */
 export function isTaskEndedNote(note: string): boolean {
   return noteHead(note).startsWith('<tomo-event type="project-task-ended"');

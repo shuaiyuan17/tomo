@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -102,8 +102,8 @@ it("shows what the main conversation left a project as a quiet line on the open 
   await browserExpect(reply).toBeVisible();
   expect((await reply.boundingBox())!.y).toBeGreaterThan((await line.boundingBox())!.y);
   // Lighter than the reply: smaller and in the muted colour.
-  const style = (selector: string) => page.locator(selector).first().evaluate((el) => { const s = getComputedStyle(el); return { size: Number.parseFloat(s.fontSize), color: s.color }; });
-  const [quiet, loud] = [await style('[data-slot="main-line-text"]'), await style(".message.assistant .markdown")];
+  const style = (el: Locator) => el.first().evaluate((node) => { const s = getComputedStyle(node); return { size: Number.parseFloat(s.fontSize), color: s.color }; });
+  const [quiet, loud] = [await style(page.locator('[data-slot="main-line-text"]')), await style(reply.locator(".markdown"))];
   expect(quiet.size).toBeLessThan(loud.size);
   expect(quiet.color).not.toBe(loud.color);
 

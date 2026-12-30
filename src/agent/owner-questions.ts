@@ -287,6 +287,18 @@ export class OwnerQuestions {
     };
   }
 
+  /** What the owner picked for the question the task asked at `askedAt`, in the words a task reads; undefined when they picked nothing. */
+  pickForTask(id: string, askedAt: number): string | undefined {
+    try {
+      const question = this.store.ofTask(id, askedAt);
+      const index = question?.state === "picked" ? question.picked?.[0] : undefined;
+      return question && index !== undefined ? pickedLine(pickedAnswer(question.id, question.question, question.choices, index)) : undefined;
+    } catch (err) {
+      log.warn({ err, id }, "Could not read what the owner picked for a sub-session");
+      return undefined;
+    }
+  }
+
   /** A task's question as it now stands, whether it was put to the owner or not. Throws when it cannot be read. */
   taskQuestionView(id: number): OwnerQuestionView | undefined {
     const question = this.store.get(id);

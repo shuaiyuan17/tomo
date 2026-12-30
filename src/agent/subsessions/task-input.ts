@@ -161,9 +161,12 @@ export class TaskInput {
     // What a cloud task (or an agent CLI task) is told leaves this machine, as its brief did.
     const problem = record.backend === "managed" || record.backend === "acp" ? this.host.cloudTextProblem([text]) : undefined;
     if (problem) return { ok: false, reason: problem.reason };
+    // Picked in the owner's conversation and not passed on yet: this message ends the wait, so the pick goes with it.
+    const picked = opts.line === undefined && record.askViaMain ? this.deps.questions?.pickForTask(id, record.askViaMain.at) : undefined;
+    const read = opts.line ?? (picked ? `${picked}\n\n${text}` : text);
     let outcome: TransitionOutcome;
     try {
-      outcome = this.deliverInput(id, "owner_message", (_r, answeredAsk) => formatOwnerMessageEvent(opts.line ?? text, opts.files, answeredAsk),
+      outcome = this.deliverInput(id, "owner_message", (_r, answeredAsk) => formatOwnerMessageEvent(read, opts.files, answeredAsk),
         { from: "owner", words: ownerWords(text, opts.files), ...(opts.source ? { source: opts.source } : {}), saidAt: opts.saidAt ?? this.host.now() }, (r, answeredAsk) => {
         if (opts.messageId) r.ownerMessageIds.push(opts.messageId);
         pushConversation(r, { at: this.host.now(), from: "owner", kind: "message", text: truncate(text.trim(), CONVERSATION_TEXT_MAX),

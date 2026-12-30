@@ -32,7 +32,11 @@ beforeEach(async () => {
     identities: [{ name: "alex", channels: { imessage: PHONE }, replyPolicy: "last-active" }],
     subsessions: { ...mockConfig.subsessions, enabled: true }, web: { enabled: true }, inbox: true, tomoHome: mockConfig.tomoHome,
   } as never);
-  mockSdk.responseFn = () => "NO_REPLY";
+  // A task answers what the owner writes to it: one that says nothing is asked again.
+  mockSdk.responseFn = async (prompt: string) => {
+    if (prompt.includes("The owner wrote to you")) await service().reply("task:s1", "On it.");
+    return "NO_REPLY";
+  };
   agent = new Agent();
   chat = new MockChannel("imessage");
   chat.sendIds = true;
@@ -66,6 +70,7 @@ async function ask(task: string): Promise<void> {
   const asked = await ownerQuestions.ask(DM, { task });
   expect(asked.ok, asked.error).toBe(true);
 }
+const type = (text: string) => chat.simulateMessage(makeMsg({ chatId: PHONE, senderId: PHONE, text, rawText: text }));
 const G = { groups: true, projects: true };
 const page = (id: string) => web.subsession(id, G);
 const listed = (id: string) => web.subsessionList(undefined, G).tasks.find((t) => t.id === id)!;
@@ -143,8 +148,9 @@ describe("a pick on the task's page", () => {
     expect(web.decisionsFor([decision])[0]).toMatchObject({ state: "picked", picked: [0] });
     await waitFor(() => expect(events.flatMap((e) => e.type === "decision" ? [e.decision.state] : [])).toEqual(["open", "picked"]));
     // Nothing of the pick reaches Tomo as something the owner said there; a digit after it is only a digit.
-    await chat.simulateMessage(makeMsg({ chatId: PHONE, senderId: PHONE, text: "2", rawText: "2" }));
+    await type("2");
     await waitFor(() => expect(mainRead()).toContain("no longer waits on its question (the owner wrote to it directly)"));
+    expect(mainRead()).toContain("don't pass the pick on");
     expect(mainRead()).not.toContain("The owner picked option");
     expect(rows()).toEqual([{ state: "picked", picked: "[0]" }]);
   });
@@ -191,6 +197,69 @@ describe("two answers at once", () => {
     expect(pick(decision, 0)).toMatchObject({ state: "picked", picked: [1] });
     expect(page(id).conversation.filter((entry) => entry.from === "owner")).toHaveLength(1);
   });
+});
+
+describe("a pick in the chat, and words on the task's page", () => {
+  const write = (id: string, text: string) => web.messageSubsession(id, { requestId: randomUUID(), text }, G);
+  const inputs = (id: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === `task:${id}` && p.text.includes("The owner wrote to you"));
+
+  it("the pick first, not passed on yet: the task gets both in one message, the pick before the words, and Tomo is told to pass nothing on", async () => {
+    const id = await waiting();
+    await waitFor(() => expect(mainRead()).toContain("Which place?"));
+    await ask(id);
+    pickInChat(page(id).decision!.id, 1);
+    expect(write(id, "And book parking too.")).toMatchObject({ status: "delivered" });
+    await waitFor(() => expect(inputs(id)).toHaveLength(1));
+    expect(inputs(id)[0]!.text).toMatch(/\[The owner picked option 2, "The hall"[^\n]*\]\n\nAnd book parking too\./);
+    // Their own bubble is what they wrote.
+    expect(page(id).conversation.filter((entry) => entry.from === "owner").map((entry) => entry.text)).toEqual(["And book parking too."]);
+    expect(rows()).toEqual([{ state: "picked", picked: "[1]" }]);
+    await type("Thanks");
+    await waitFor(() => expect(mainRead()).toContain("the sub-session has been told which. Don't ask them, and don't pass the pick on."));
+    expect(mainRead()).not.toContain("you may still pass it on");
+  });
+
+  it("the words first: they are the answer, and the pick after them goes nowhere", async () => {
+    const id = await waiting();
+    await ask(id);
+    const decision = page(id).decision!.id;
+    write(id, "Neither, keep looking.");
+    expect(pickInChat(decision, 1)).toMatchObject({ state: "typed" });
+    await waitFor(() => expect(inputs(id)).toHaveLength(1));
+    expect(taskRead(id)).not.toContain("The owner picked option");
+    expect(mainRead()).not.toContain("The owner picked option");
+  });
+
+  it("the words after Tomo passed the pick on are words alone", async () => {
+    const id = await waiting();
+    await ask(id);
+    pickInChat(page(id).decision!.id, 1);
+    expect(service().relay(id, "The hall.").ok).toBe(true);
+    write(id, "And book parking too.");
+    await waitFor(() => expect(taskRead(id)).toContain("And book parking too."));
+    expect(taskRead(id)).not.toContain("The owner picked option");
+  });
+});
+
+it("a question picked on the task's page while it is on its way to a chat: what arrives there is answered already, and the task hears one answer", async () => {
+  const id = await waiting();
+  let arrive!: () => void;
+  const onItsWay = new Promise<void>((resolve) => { arrive = resolve; });
+  const send = chat.send.bind(chat);
+  chat.send = async (message) => { await onItsWay; return send(message); };
+  const asked = ask(id);
+  await waitFor(() => expect(listed(id)).toMatchObject({ waitingOn: "owner" }));
+  const decision = page(id).decision!.id;
+  pick(decision, 1);
+  arrive();
+  await asked;
+  expect(chat.sent.some((m) => m.text.includes("Which place?"))).toBe(true);
+  expect(pickInChat(decision, 0)).toMatchObject({ state: "picked", picked: [1] });
+  await type("1");
+  await waitFor(() => expect(mainRead()).toContain("don't pass the pick on"));
+  expect(rows()).toEqual([{ state: "picked", picked: "[1]" }]);
+  expect(mainRead()).not.toContain("The owner picked option");
+  expect(taskRead(id).match(/\[The owner picked option \d/g)).toEqual(["[The owner picked option 2"]);
 });
 
 describe("a pick that cannot stand", () => {

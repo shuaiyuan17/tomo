@@ -335,8 +335,9 @@ export class TaskSpeech {
   /**
    * The task stopped waiting on its question by anything but the answer: the
    * note is taken back if unread, else the session is told not to ask the owner.
+   * `picked`: they chose one of its options, and the task has that.
    */
-  retractQuestion(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, why: string): void {
+  retractQuestion(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, why: string, picked = false): void {
     const name = ask.note;
     if (name && this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name)) return;
     this.host.safely(() => {
@@ -344,7 +345,8 @@ export class TaskSpeech {
         `Sub-session ${record.id} ("${record.title}") no longer waits on its question (${why}):`,
         truncate(ask.text, REPORT_NOTE_EXCERPT),
         "",
-        "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
+        picked ? "The owner picked an option, and the sub-session has been told which. Don't ask them, and don't pass the pick on."
+          : "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
       ].join("\n")), { name: `${record.id}:retract-${ask.at}` }));
       // Soon, not with whatever turn comes next: the session may be about to ask.
       this.wakeForMessages(record.parentKey);

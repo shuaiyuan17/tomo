@@ -10,7 +10,7 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
-import { makeCubeGlb } from "../helpers/glb.js";
+import { flatPng, makeCubeGlb, pngHeader } from "../helpers/glb.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -31,6 +31,7 @@ let home: HomeService;
 let browser: Browser;
 let page: Page;
 let homeDir: string;
+let address: string;
 const requested: string[] = [];
 beforeAll(async () => {
   browser = process.env.HOME_MODELS_BROWSER === "webkit" ? await webkit.launch()
@@ -52,7 +53,11 @@ beforeEach(async () => {
   home.start();
   page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   page.on("request", (request) => requested.push(new URL(request.url()).pathname));
-  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#home`);
+  address = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#home`;
+  // Noon by the page's clock, whenever the test runs: the room is lit by the time of day, and a hung picture's colour is counted below.
+  // (At dusk or night it is drawn darker than the count's threshold; a model's own glow is not.)
+  await page.clock.install({ time: new Date("2026-06-15T12:00:00") });
+  await page.goto(address);
 });
 afterEach(async () => { home.stop(); await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
@@ -75,7 +80,7 @@ async function magenta(reader: Page): Promise<number> {
   }, shot);
 }
 
-it("a room without models fetches no model code; one with a model fetches it and draws the model; a bad model is left out and the room stays", async () => {
+it("a room without models fetches no model code; one with a model fetches it and draws the model; a bad model is left out and the room stays; a hung picture is drawn", async () => {
   const reader = await browser.newPage();
   const view = page.getByTestId("home-view");
 
@@ -124,4 +129,60 @@ it("a room without models fetches no model code; one with a model fetches it and
   await browserExpect(page.getByText("Without it again")).toBeVisible();
   await browserExpect.poll(() => magenta(reader), { timeout: 20_000 }).toBe(0);
   await browserExpect(view).toHaveAttribute("data-state", "ready");
+
+  // 5. A hung picture, a real PNG: read by the page's own request, its header looked at, then drawn from those bytes.
+  // Beside it, one whose header says 16,000 by 16,000 and one that is not there: each costs its own panel and nothing else.
+  writeFileSync(join(homeDir, "assets", "flat.png"), flatPng(64, [255, 0, 255]));
+  writeFileSync(join(homeDir, "assets", "huge.png"), pngHeader(16_000, 16_000));
+  const hung = { ...mine, objects: [...mine.objects, { picture: "flat.png", size: [1.6, 1.2, 0.03], at: [0, 1.2, -2.9] },
+    { picture: "huge.png", size: [0.5, 0.5, 0.03], at: [-2, 1.2, -2.9] }, { picture: "gone.png", size: [0.5, 0.5, 0.03], at: [2, 2.2, -2.9] }] };
+  writeFileSync(join(homeDir, "scene.json"), JSON.stringify({ ...hung, name: "With pictures" }));
+  await browserExpect(page.getByText("With pictures")).toBeVisible();
+  await browserExpect.poll(() => magenta(reader), { timeout: 20_000 }).toBeGreaterThan(1_500);
+  expect(requested.filter((path) => path.startsWith("/api/v1/home/assets/"))).toEqual(["/api/v1/home/assets/flat.png"]);
+  expect(await page.evaluate(() => fetch("/api/v1/home/assets/huge.png").then((r) => r.status))).toBe(404);
+  await browserExpect(page.getByText(/latest change has a problem/)).toHaveCount(0);
+  expect(home.web().problems).toBeUndefined();
+  // An edit made while the bad pictures are still there shows up: the room is not held at the last good scene.
+  writeFileSync(join(homeDir, "scene.json"), JSON.stringify({ ...hung, name: "Edited with them still there" }));
+  await browserExpect(page.getByText("Edited with them still there")).toBeVisible();
+  await browserExpect(page.getByText(/latest change has a problem/)).toHaveCount(0);
+  await browserExpect.poll(() => magenta(reader), { timeout: 20_000 }).toBeGreaterThan(1_500);
+  // Nothing was asked for again for that edit: the picture did not change.
+  expect(requested.filter((path) => path.startsWith("/api/v1/home/assets/"))).toEqual(["/api/v1/home/assets/flat.png", "/api/v1/home/assets/huge.png"]);
+}, ROOM_TEST_TIMEOUT_MS);
+
+it("a room built again without a changed file asks for no picture and no model again; a changed picture is asked for once more", async () => {
+  mkdirSync(join(homeDir, "assets"), { recursive: true });
+  writeFileSync(join(homeDir, "assets", "one.png"), flatPng(64, [255, 0, 255]));
+  writeFileSync(join(homeDir, "assets", "two.png"), flatPng(32, [0, 255, 0]));
+  writeFileSync(join(homeDir, "assets", "cube.glb"), makeCubeGlb(1, [1, 0, 1]));
+  writeFileSync(join(homeDir, "scene.json"), JSON.stringify({ ...structuredClone(STARTER_SCENE), name: "Two pictures", objects: [...STARTER_SCENE.objects,
+    { picture: "one.png", size: [1, 1, 0.03], at: [-1, 1.2, -2.9] }, { picture: "two.png", size: [1, 1, 0.03], at: [1, 1.2, -2.9] }, { model: "cube.glb", at: [0, 0, 1], scale: 0.5 }] }));
+  // A page of its own whose clock can be moved on: the Home page reads /home again once a minute, and builds the room again each time.
+  const timed = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const asked: string[] = [];
+  timed.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  const count = (path: string) => asked.filter((asked) => asked === path).length;
+  const files = () => asked.filter((path) => path.startsWith("/api/v1/home/assets/") || path.startsWith("/api/v1/home/models/")).sort();
+  await timed.clock.install();
+  await timed.goto(address);
+  await browserExpect(timed.getByText("Two pictures")).toBeVisible();
+  await browserExpect.poll(files, { timeout: 20_000 }).toEqual(["/api/v1/home/assets/one.png", "/api/v1/home/assets/two.png", "/api/v1/home/models/cube.glb"]);
+  const reads = count("/api/v1/home");
+  for (let minute = 1; minute <= 5; minute++) {
+    await timed.clock.fastForward(66_000);
+    await browserExpect.poll(() => count("/api/v1/home"), { timeout: 10_000 }).toBeGreaterThanOrEqual(reads + minute);
+  }
+  await timed.waitForTimeout(500); // wait-ok: what is checked next is that no request follows the room being built again; there is no event to wait for
+  // Five more reads of /home, five more rooms built: not one file asked for again.
+  expect(files()).toEqual(["/api/v1/home/assets/one.png", "/api/v1/home/assets/two.png", "/api/v1/home/models/cube.glb"]);
+  await browserExpect(timed.getByTestId("home-view")).toHaveAttribute("data-state", "ready");
+
+  // One picture replaced: it is asked for once more, the other and the model are not.
+  writeFileSync(join(homeDir, "assets", "two.png"), flatPng(48, [0, 255, 0]));
+  await browserExpect.poll(() => count("/api/v1/home/assets/two.png"), { timeout: 20_000 }).toBe(2);
+  await timed.clock.fastForward(66_000);
+  await timed.waitForTimeout(500); // wait-ok: what is checked next is that no request follows the room being built again; there is no event to wait for
+  expect([count("/api/v1/home/assets/one.png"), count("/api/v1/home/assets/two.png"), count("/api/v1/home/models/cube.glb")]).toEqual([1, 2, 1]);
 }, ROOM_TEST_TIMEOUT_MS);

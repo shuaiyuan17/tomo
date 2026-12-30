@@ -282,7 +282,7 @@ describe("the task a push is about, per conversation", () => {
     const pushed: unknown[] = [];
     let about: { id: string; title: string } | undefined = { id: "s3", title: "Paint" };
     const feed = new SpaceFeed({
-      sessions: { append: () => {} },
+      sessions: { append: () => {}, get: () => { throw new Error("unread"); } },
       doorbell: { pushAlone: (text, space, waiting) => { pushed.push([space, text, waiting]); } },
       pushBell: { waitingTask: () => about },
     });
@@ -299,23 +299,29 @@ describe("the task a push is about, per conversation", () => {
     expect(pushed).toEqual([[webSessionId("space:c1"), "Pick a colour\n\nBlue or green", { id: "s3", title: "Paint" }]]);
   });
 
-  it("rings for the harness's own notice during a quiet turn, though not for what that turn says, nor for a line only noted", async () => {
+  it("rings for the harness's own notice during a quiet turn, though not for what that turn says, nor for what the main conversation left; each new record is announced to an open page", async () => {
     const pushed: string[] = [];
-    const recorded: string[] = [];
+    const recorded: Array<Record<string, unknown>> = [];
+    const changed: string[] = [];
     const feed = new SpaceFeed({
-      sessions: { append: (_key, m) => { recorded.push(m.content); return 0 as never; } },
+      sessions: { append: (_key, m) => { recorded.push({ content: m.content, ...(m.fromMain ? { fromMain: true } : {}) }); return 0 as never; }, get: () => { throw new Error("unread"); } },
       doorbell: { pushAlone: (text) => { pushed.push(text); } },
       pushBell: { waitingTask: () => undefined },
+      changed: (key) => { changed.push(key); },
     });
     const { channel, chatId } = feed.target("space:c1");
     await feed.quietly("space:c1", async () => {
       void channel.send({ chatId, text: "The venues are compared." });
       feed.recorded("space:c1");
       feed.post("space:c1", "This turn failed: the model refused.");
-      feed.note("space:c1", "From the main conversation: compare the venues.");
+      feed.fromMain("space:c1", "Compare the venues.");
     });
     expect(pushed).toEqual(["This turn failed: the model refused."]);
-    expect(recorded).toEqual(["[proactive] This turn failed: the model refused.", "[proactive] From the main conversation: compare the venues."]);
+    // What the main conversation left is its text alone, marked as that on the record.
+    expect(recorded).toEqual([{ content: "[proactive] This turn failed: the model refused." }, { content: "Compare the venues.", fromMain: true }]);
+    expect(changed).toEqual(["space:c1", "space:c1"]);
+    // Unreadable, nothing counts as said already.
+    expect(feed.saidSince("space:c1", "Compare the venues.", 0)).toBe(false);
   });
 });
 

@@ -11,8 +11,8 @@ import { groupSpending, groupStrictDelivery } from "../permissions/group-policy.
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent, parseTomoEvent } from "../tomo-event.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
+import { appendToTomoEventBody, formatTomoEvent, parseTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
@@ -816,6 +816,41 @@ export class BackgroundTurns {
     }
   }
 
+  /**
+   * A background turn on a space (a note woke it: a message from the main
+   * conversation to a project, a task's report or question, a restart): a
+   * space has no chat, so what the turn ends on is recorded on its page, as a
+   * scheduled job's reply there is. Whether a phone rings is the page's rule
+   * (SpaceFeed: not during a quiet turn). Words the turn already put on the
+   * page itself (a tool call) are not recorded a second time.
+   */
+  private async runOnSpacePage(
+    prompt: string, key: string, page: { channel: Channel; chatId: string }, turnKind: OwnerText,
+    usageSource: UsageSource, taskId: string | undefined, onUsageLimit: UsageLimitHook | undefined,
+  ): Promise<boolean> {
+    const since = Date.now();
+    return turnRan(await this.deps.turnRunner.runTurn({
+      key,
+      source: "continuity",
+      usage: { source: usageSource, ...(taskId ? { taskId } : {}), ...(triggerSnippet(prompt) ? { trigger: triggerSnippet(prompt) } : {}) },
+      prompt: appendToTomoEventBody(prompt, SPACE_PAGE_REPLY_NOTE),
+      stampChannelName: page.channel.name,
+      delivery: { kind: "send", channel: page.channel, chatId: page.chatId },
+      silentMatcher: (text) => isSilentReply(text) || this.deps.routing.saidOnSpacePage(key, text, since),
+      silentLog: "A space's woken turn ended with nothing to add to its page",
+      transcript: "on-delivery",
+      errors: {
+        visibleError: "continuity",
+        response: "note-only",
+        responseSuppressedLog: "A space's woken turn returned an agent error response",
+        ...(onUsageLimit ? { onUsageLimit } : {}),
+        thrown: "ignore",
+        thrownLogMessage: "A space's woken turn failed",
+        ownerNotice: this.deps.ownerNoticeTarget(key, turnKind),
+      },
+    }));
+  }
+
   private async runContinuityTurn(
     prompt: string,
     key: string,
@@ -826,6 +861,9 @@ export class BackgroundTurns {
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
     onUsageLimit?: UsageLimitHook,
   ): Promise<boolean> {
+    // A space has no chat: its page is where it speaks, in a turn a note woke it for as in any other.
+    const page = isSpaceSessionKey(key) ? this.deps.routing.resolveDeliveryTargetForSession(key, "Task relay") : undefined;
+    if (page) return this.runOnSpacePage(prompt, key, page, turnKind, usageSource, taskId, onUsageLimit);
     const sends = watchSendAttempts(key);
     let unsent: string | undefined;
     try {
@@ -880,3 +918,6 @@ export class BackgroundTurns {
  * meant for someone, written as plain text. Only logged, never forwarded.
  */
 export const UNDELIVERED_TEXT_WARN_CHARS = 200;
+
+/** Last line of the event a space is woken with: where its reply goes, since no message of the owner's is being answered. */
+const SPACE_PAGE_REPLY_NOTE = "What you write as your reply goes on this conversation's page, where the owner reads it. If nothing needs saying there, end with NO_REPLY.";

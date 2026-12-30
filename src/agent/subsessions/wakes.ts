@@ -1,6 +1,6 @@
 import { ownerT, type OwnerText } from "../../i18n/index.js";
 import { log } from "../../logger.js";
-import { isTaskSessionKey } from "../../sessions/keys.js";
+import { isSpaceSessionKey, isTaskSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
@@ -72,6 +72,9 @@ interface LimitWait {
 }
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
+/** The message wake's prompt for a space (a project's coordinator, mostly), which speaks on its own page and to no chat. */
+const SPACE_CHECK = "Something was left for you; it is in a note above (from the owner's main conversation, from a sub-session of yours, or from the harness about one). Act on it as that note says. What the owner should hear of it, say in your reply: a message for them, what came of a report. A question of a sub-session is for you: answer it with task_message, or ask the owner here first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact).";
+
 export class SubsessionWakes {
   /** Sessions with a sub-session mirror note in flight: one at a time (see takeMirrorNote). */
   private readonly mirrorInFlight = new Set<string>();
@@ -119,8 +122,10 @@ export class SubsessionWakes {
   /** Mirror "turn": one queued per session, carrying all unseen rounds, skipped if another turn showed them. */
   mirror(parentKey: string): void {
     if (this.mirrorWakes.isQueued(parentKey)) return;
-    const prompt = formatTomoEvent("subsession-activity",
-      "A sub-session conversation is shown above. Take it in; nothing you write here is sent. If nothing needs doing, end with NO_REPLY.",
+    // A space is read on its page (BackgroundTurns.runOnSpacePage says where its reply goes).
+    const prompt = formatTomoEvent("subsession-activity", isSpaceSessionKey(parentKey)
+      ? "A sub-session conversation is shown above. Take it in."
+      : "A sub-session conversation is shown above. Take it in; nothing you write here is sent. If nothing needs doing, end with NO_REPLY.",
       { name: "check" });
     this.mirrorWakes.schedule(parentKey, async () => {
       // Only for words the owner wrote (another turn may have shown them meanwhile).
@@ -149,7 +154,7 @@ export class SubsessionWakes {
    */
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey) || this.limitWaits.has(parentKey)) return;
-    const prompt = formatTomoEvent("subsession-message",
+    const prompt = formatTomoEvent("subsession-message", isSpaceSessionKey(parentKey) ? SPACE_CHECK :
       "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question is for you: answer it with task_message, or ask the owner first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
       { name: "check" });
     let ran = false;

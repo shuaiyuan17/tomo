@@ -7,15 +7,18 @@
  * never a chat. A picture or file is the web view's copy of it, filed under
  * the space by whoever records the message (Channel.mirrorMedia).
  */
-import type { OutgoingMessage } from "../channels/types.js";
+import type { Channel, OutgoingMessage } from "../channels/types.js";
 import type { SessionStore } from "../sessions/index.js";
+import { SEND_MARKER } from "../sessions/send-marker.js";
 import { webSessionId } from "../web/owner.js";
 import { DOORBELL_CHANNEL_NAME, RecordedOutlet, type DeliveryTarget, type Doorbell } from "./doorbell.js";
 import type { PushBell, WaitingTask } from "./push-bell.js";
 
 export interface SpaceFeedDeps {
   /** The space's conversation. An append that throws wrote nothing. */
-  sessions: Pick<SessionStore, "append">;
+  sessions: Pick<SessionStore, "append" | "get">;
+  /** The space's page has a new record no turn's own events announce: an open page reads it now. */
+  changed?: (spaceKey: string) => void;
   /** Tells a registered phone of text now in the space's conversation. */
   doorbell: Pick<Doorbell, "pushAlone">;
   /** The task a relay turn on the space is passing on now. */
@@ -53,13 +56,29 @@ export class SpaceFeed {
    * quiet turn too: that something went wrong is news nobody else tells.
    */
   post(spaceKey: string, text: string): void {
-    this.note(spaceKey, text);
+    this.deps.sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() });
+    this.deps.changed?.(spaceKey);
     this.push(spaceKey, text, this.deps.pushBell.waitingTask(spaceKey));
   }
 
-  /** Put `text` on the space's page and ring no phone: a record of what reached it, for the owner who opens the page. Throws when it could not be recorded. */
-  note(spaceKey: string, text: string): void {
-    this.deps.sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() });
+  /**
+   * Put what the owner's main conversation left the space on its page, marked
+   * as that (`fromMain`), and ring no phone: the owner who opens the page sees
+   * what its coordinator was asked. Throws when it could not be recorded.
+   */
+  fromMain(spaceKey: string, text: string): void {
+    this.deps.sessions.append(spaceKey, { role: "assistant", content: text, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now(), fromMain: true });
+    this.deps.changed?.(spaceKey);
+  }
+
+  /** Did the space's page get `text` (white space aside) at or after `since`, as something Tomo said there? A turn's closing words that repeat its own `post` are not said twice. */
+  saidSince(spaceKey: string, text: string, since: number): boolean {
+    const plain = (words: string): string => words.replace(SEND_MARKER, "").replace(/\s+/g, " ").trim();
+    const wanted = plain(text);
+    if (!wanted) return false;
+    try {
+      return this.deps.sessions.get(spaceKey).messages.some((m) => m.role === "assistant" && m.fromMain !== true && m.timestamp >= since && plain(m.content) === wanted);
+    } catch { return false; }
   }
 
   said(spaceKey: string, text: string): void {
@@ -96,4 +115,9 @@ class SpaceFeedOutlet extends RecordedOutlet {
   async send(message: OutgoingMessage): Promise<void> {
     if (message.text.trim()) this.feed.said(this.spaceKey, message.text);
   }
+}
+
+/** Tell the web channel, when there is one, that `sessionKey`'s history has a new record (WebChannel.historyChanged). */
+export function tellOpenPage(web: Channel | undefined, sessionKey: string): void {
+  (web as (Channel & { historyChanged?(key: string): void }) | undefined)?.historyChanged?.(sessionKey);
 }

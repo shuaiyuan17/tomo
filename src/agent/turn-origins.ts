@@ -1,4 +1,3 @@
-import { isSpaceSessionKey } from "../sessions/keys.js";
 import { TOMO_EVENT_OPEN_TAG } from "../tomo-event.js";
 
 /**
@@ -16,7 +15,6 @@ export class TurnOrigins {
 
   /** The notes handed to the turn starting on `sessionKey`; returns them unchanged. */
   read(sessionKey: string, notes: string): string {
-    if (!isSpaceSessionKey(sessionKey)) return notes;
     const owner = this.ownerKey();
     if (owner !== undefined && notes.includes(`${TOMO_EVENT_OPEN_TAG} type="project-message"`)) this.origins.set(sessionKey, owner);
     else this.origins.delete(sessionKey);

@@ -37,7 +37,7 @@ export interface TomoToolPorts {
   compact: Pick<LiveSessionManager, "finishCompact" | "reserveCompact">;
   subsessions: SubsessionService | undefined;
   /** The owner's projects, as their main conversation reaches them (agent/project-messages.ts). */
-  projects: Pick<ProjectMessages, "list" | "read" | "send">;
+  projects: Pick<ProjectMessages, "create" | "list" | "read" | "send">;
   permissionBroker: PermissionBroker;
   /** The owner's private chat only, never a group; false when nothing was sent. */
   notifyOwner: (text: OwnerText) => Promise<boolean>;

@@ -32,6 +32,7 @@
       "task_compact",
       "task_done",
       "task_needs_owner",
+      "project_create",
       "project_list",
       "project_read",
       "pet_status",
@@ -70,6 +71,7 @@
       "memory_append",
       "memory_move",
       "memory_delete",
+      "project_create",
       "project_list",
       "project_read",
       "pet_status",
@@ -401,6 +403,7 @@
       "task_compact",
       "task_done",
       "task_needs_owner",
+      "project_create",
       "project_list",
       "project_read",
       "pet_status",
@@ -1611,6 +1614,53 @@
         "required": [
           "id",
           "action"
+        ]
+      }
+    },
+    "project_create": {
+      "name": "project_create",
+      "keys": [
+        "name",
+        "description",
+        "inputSchema",
+        "handler",
+        "searchHint"
+      ],
+      "description": "Make a new project for the owner: a conversation of its own in the web UI, with a coordinator that works there with tools (files, commands, the owner's connected services) on the instructions you give it. It cannot be turned back into a plain space later.\n\nOnly when the owner asks for one, in their own message on this turn: pass their words asking for it in `quote`, verbatim. Do not make one because you think it would help, and do not propose one and make it in the same breath: propose, then wait for the owner to say yes. A scheduled job, a heartbeat, a sub-session's report or a group's message is never the owner asking.\n\nReturns the project's key (`space:cN`) and title; it is in the owner's sidebar at once. `send_message` to that key gives it its first piece of work. There is no tool to rename or delete a project: the owner does that on the page.",
+      "alwaysLoad": "[unset]",
+      "searchHint": "create new project space coordinator",
+      "annotations": "[unset]",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The project's name in the sidebar, 1 to 60 characters."
+          },
+          "quote": {
+            "minItems": 1,
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "description": "The owner's own words asking for this project, verbatim from their messages in this conversation. Checked; words they did not write are refused."
+          },
+          "icon": {
+            "description": "One emoji, or one of the web UI's icon names. Leave out for the default.",
+            "type": "string"
+          },
+          "instructions": {
+            "description": "The project's instructions: what it is for and how the owner wants it done, as the owner said it. The coordinator reads them as the owner's. Leave out when the owner gave none; they can write them on the page.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "quote"
         ]
       }
     },

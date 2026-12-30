@@ -24,10 +24,8 @@ import { PushService } from "../push/service.js";
 import { KeychainBackend } from "../credentials/store.js";
 import type { ShellCall } from "../runtime/session.js";
 import { webSessionId } from "../web/owner.js";
-import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey, spaceSessionKey } from "../sessions/keys.js";
-import { readHistoryPage } from "../sessions/history-reader.js";
-import { ProjectMessages, type ProjectMessagesDeps } from "./project-messages.js";
-import { TurnOrigins } from "./turn-origins.js";
+import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
+import { createProjectParts, wakePorts } from "./project-wiring.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
 import { isProjectSessionKey } from "../spaces/project.js";
@@ -373,12 +371,6 @@ export function buildAgentParts(state: AgentState) {
     // A compact `tomo lcm` published from a terminal: nothing in this process ran it.
     compactPending: (key) => pendingTriggerIsCompact(sessions.getSdkSessionId(key), config.sdkSessionsDir),
   } satisfies AllDeps<ContextBlockDeps, "now" | "timers">);
-  /** The owner's projects' keys; none when the spaces cannot be read. */
-  const projectKeys = (): string[] => {
-    try { return spaces.list().filter((s) => s.coordinator === true).map((s) => spaceSessionKey(s.id)); } catch { return []; }
-  };
-  /** Which project turns read a message from the owner's main conversation (agent/turn-origins.ts). */
-  const turnOrigins = new TurnOrigins(() => router.ownerSessionKey());
   const wakes: SubsessionWakes = new SubsessionWakes({
     enqueue: (key, task) => sessionQueue.enqueue(key, task),
     subsessions: () => subsessionsNow(),
@@ -387,13 +379,10 @@ export function buildAgentParts(state: AgentState) {
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
     modelOverrides,
-    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit, quiet } = {}) => {
-      const run = () => pushBell.during(key, waiting, () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {}));
-      return quiet && isSpaceSessionKey(key) ? spaceFeed.quietly(key, run) : run();
-    },
-    projectKeys: () => projectKeys(),
+    ...wakePorts(spaceFeed, pushBell, spaces, (prompt, key, turnKind, onUsageLimit) => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit)),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
+  const { turnOrigins, projectMessages } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), heldBy: (key) => subsessionsNow()?.heldBy(key) });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
@@ -898,16 +887,6 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<InterruptedWakesDeps>);
 
   // Tomo's tools and the web views.
-  /** The owner's main conversation writing to, listing and reading their projects (agent/project-messages.ts). */
-  const projectMessages = new ProjectMessages({
-    spaces: () => spaces.list(),
-    ownerSaid: (key) => sessions.get(key).messages.filter((m) => m.role === "user").map((m) => m.content),
-    queueNote: (key, note) => pendingNotesQueue.queueNote(key, note),
-    wake: (key) => wakes.message(key),
-    heldBy: (key) => subsessionsNow()?.heldBy(key),
-    lastActivity: (key) => sessions.get(key).messages.at(-1)?.timestamp,
-    history: async (key) => (await readHistoryPage({ sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }, key)).messages,
-  } satisfies AllDeps<ProjectMessagesDeps>);
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,

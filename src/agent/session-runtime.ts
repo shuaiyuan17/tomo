@@ -8,6 +8,7 @@ import { chooseRuntime } from "../runtime/select.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import type { LiveSessionManagerDeps, OpencodeSessionDeps } from "./live-session-manager-deps.js";
 import { policyModel, type ProviderModelRules } from "./model-switch.js";
@@ -46,7 +47,7 @@ export function createSessionRuntime(deps: SessionRuntimeDeps) {
   }
 
   function select(key: string, model: string | undefined, parentKey?: string) {
-    const input = { key, model, opencode: config.runtimes.opencode, ownerKey: router.ownerSessionKey() };
+    const input = { key, model, opencode: config.runtimes.opencode, ownerKey: router.ownerSessionKey(), project: isProjectSessionKey(key) };
     if (!isTaskSessionKey(key) || !input.opencode.enabled) return chooseRuntime(input);
     const parent = parentKey ?? subsessions()?.parentKeyOf(key);
     // Without a readable parent record the selector cannot grant an owner's task scope.
@@ -63,7 +64,7 @@ export function createSessionRuntime(deps: SessionRuntimeDeps) {
     log.warn({ key, model, reason }, "Session model is a provider/model id that cannot be used; running on the default model");
   }
 
-  const eligible = (key: string) => key === router.ownerSessionKey() || isSpaceSessionKey(key) || (config.runtimes.opencode.groups === true && isGroupSessionKey(key));
+  const eligible = (key: string) => key === router.ownerSessionKey() || (isSpaceSessionKey(key) && !isProjectSessionKey(key)) || (config.runtimes.opencode.groups === true && isGroupSessionKey(key));
   const providerModels = {
     accept: (key, model) => eligible(key) && isListedProviderModel(model, config.runtimes.opencode),
     listed: (key) => config.runtimes.opencode.enabled && eligible(key) ? config.runtimes.opencode.models : [],

@@ -17,8 +17,8 @@ import { PullRequestClient } from "../../src/agent/subsessions/pull-request-clie
 import { watchBus } from "../../src/watch/bus.js";
 import { settledBox } from "../helpers/e2e-box.js";
 
-/** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
-const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1)?$`);
+/** A sub-session API path as the page asks for it (`?groups=1&projects=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
+const subsessionsRoute = (path: string) => new RegExp(`/api/v1/subsessions${path.replaceAll("/", "\\/")}(\\?groups=1&projects=1)?$`);
 
 installAgentTestHooks();
 let agent: Agent;
@@ -602,7 +602,7 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
 });
 
-it("shows the pull requests a task opened: a count in its row's small line, and the opened task has them all in one row of links", async () => {
+it("shows the pull requests a task opened: a count in its row's small line, and the opened task has them all, unfolded, in one row of links", async () => {
   const asked: number[] = [];
   const status = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => {
     asked.push(ref.number);
@@ -627,6 +627,9 @@ it("shows the pull requests a task opened: a count in its row's small line, and 
 
   await row.getByRole("button").click();
   const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
+  // Two of the four and a button for the rest.
+  await browserExpect(card.getByRole("link")).toHaveCount(2);
+  await card.getByRole("button", { name: "Show all (4)" }).click();
   // One row of chips, every one of them: what each is called and changes is its name, not a line of its own.
   await browserExpect(card.getByRole("link")).toHaveText(["#1", "#2", "#3", "#4"], { useInnerText: true });
   await browserExpect(card.getByRole("link").nth(1)).toHaveAccessibleName(/^Pull request #2, open, CI running: Change number 2/);
@@ -1250,6 +1253,73 @@ it("a part left by its tab, and come back to after the rail's width changed, is 
   await width("");
 });
 
+it("what the task is now, left read partway, is back from its top when another report or a plan took its top meanwhile, and where it was left when only a decision came", async () => {
+  const first = { status: "finished", conversation: long, report: paragraphs("First", 30), reportRound: 1, reportAfter: 2, reportSeq: 1 };
+  const many = [{ text: "Write", status: "in_progress" }, ...Array.from({ length: 40 }, (_, i) => ({ text: `Step ${i + 1}`, status: "pending" }))];
+  const view = await openTask({ conversation: long, plan: many });
+  const { status } = view;
+  const unseen = rail().getByTestId("subsession-unseen");
+  const top = () => status.evaluate((el) => el.scrollTop);
+  const under = async (line: string) => (await settledBox(status.getByText(line))).y - (await settledBox(status)).y;
+  const leftAt = async (line: string) => { await view.tab("Now"); await toView(status.getByText(line, { exact: true }), 40); expect(await top()).toBeGreaterThan(300); await view.tab("Conversation"); };
+
+  // Its first report, to someone who left the plan scrolled: read from its start, and the tab's dot goes only then.
+  await leftAt("Step 30");
+  await view.show(first);
+  await browserExpect(unseen).toBeVisible();
+  await view.tab("Now");
+  await browserExpect(unseen).toHaveCount(0);
+  await browserExpect(status.getByText("First paragraph 1,")).toBeInViewport();
+  expect(await top()).toBe(0);
+
+  // Only a decision came: the report is the one that was read, on the line it was left on.
+  await leftAt("First paragraph 12, long enough that all of them together are taller than the rail is.");
+  await view.show({ ...first, updates: updates(1) });
+  await view.tab("Now");
+  expect(Math.abs(await under("First paragraph 12,") - 40)).toBeLessThanOrEqual(1);
+
+  // Another report came.
+  await view.tab("Conversation");
+  const second = { ...first, updates: updates(1), report: paragraphs("Second", 30), reportRound: 2, pastReports: [{ round: 1, after: 2, text: first.report }] };
+  await view.show(second);
+  await view.tab("Now");
+  await browserExpect(status.getByText("Second paragraph 1,")).toBeInViewport();
+  expect(await top()).toBe(0);
+
+  // The task went back to work: its plan has the top, and is seen.
+  await leftAt("Second paragraph 12, long enough that all of them together are taller than the rail is.");
+  await view.show({ ...second, status: "active", plan: steps });
+  await view.tab("Now");
+  await browserExpect(status.getByTestId("subsession-plan")).toBeInViewport();
+  expect(await top()).toBe(0);
+
+  // A plan that waited over the report being read has the top once the part is left: from its top too.
+  await view.show(second);
+  await toView(status.getByText("Second paragraph 12, long enough that all of them together are taller than the rail is."), 40);
+  await view.show({ ...second, status: "active", plan: many });
+  await browserExpect(rail().getByTestId("subsession-offer")).toHaveText("New plan");
+  await view.tab("Conversation");
+  await view.tab("Now");
+  await browserExpect(status.getByTestId("subsession-plan")).toBeInViewport();
+  expect(await top()).toBe(0);
+});
+
+it("ten pull requests take the header one line, in the narrowest rail too; opened they are all there, in a third of the window at most", async () => {
+  await page.evaluate(() => localStorage.setItem("tomo.tasksRailWidth", "280"));
+  await page.reload();
+  await openTask({ title: "Ship it", conversation: long, plan: steps,
+    pullRequests: Array.from({ length: 10 }, (_, i) => ({ url: `https://github.com/acme/app/pull/${13500 + i}`, provider: "github", number: 13500 + i, state: "open", ci: "passed" })) });
+  const requests = rail().getByTestId("subsession-pull-requests");
+  const folded = await settledBox(requests);
+  expect(folded.height).toBeLessThan(24);
+  expect(await requests.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await requests.getByRole("button", { name: "Show all (10)" }).click();
+  await browserExpect(requests.getByRole("link")).toHaveCount(10);
+  expect((await settledBox(requests)).height).toBeLessThanOrEqual(page.viewportSize()!.height / 3 + 1);
+  await requests.getByRole("button", { name: "Show fewer" }).click();
+  expect((await settledBox(requests)).height).toBe(folded.height);
+});
+
 it("in a window a keyboard left short the header is two lines: the title on one, the state and the pull requests on the other", async () => {
   const view = await openTask({ title: "Write up everything that changed in the last three releases, with the numbers", conversation: long, plan: steps,
     pullRequests: [{ url: "https://github.com/acme/app/pull/1", provider: "github", number: 1, state: "open" }] });
@@ -1463,7 +1533,8 @@ it("on a phone with its keyboard up, a task's pull requests share the state's li
 
 it("where nothing can hover (a touch screen), what a task asks has two lines, and every other row its one", async () => {
   const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass";
-  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };
+  // Now, not an hour ago: in the first hour of a day that is yesterday, and an ended task of yesterday is folded away.
+  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now(), activeMs: 0, revision: 1, writable: true };
   const tasks = [{ ...base, id: "s1", title: "Reconcile the statements", ownerAction: ask, reportSeq: 1, pullRequests: [{ url: "https://github.com/acme/app/pull/1356", provider: "github", number: 1356, state: "open", ci: "passing" }] }, { ...base, id: "s2", title: "Renew the pass", ownerAction: "Pay it", reportSeq: 1 },
     { ...base, id: "s3", title: "Compare three desks", result: "The middle one: it is the only one of the three that goes low enough, and it is the quietest of them by some way" }];
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

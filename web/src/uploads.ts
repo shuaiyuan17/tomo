@@ -9,11 +9,12 @@ import { deferred, say, type Message } from "./i18n/message.js";
 export const MAX_ATTACHMENTS = 6;
 /**
  * The conversation on screen, when the tray is its own: one the owner can
- * write in that takes attachments. A space takes none (it has no tools to read
- * a file with, and the server refuses them), nor does a group that is only read.
+ * write in that takes attachments. A space that is no project takes none (it
+ * has no tools to read a file with, and the server refuses them), nor does a
+ * group that is only read.
  */
-export function trayOwner(session: { id: string; kind: string; writable?: boolean } | undefined): string | undefined {
-  return session?.writable && session.kind !== "space" ? session.id : undefined;
+export function trayOwner(session: { id: string; kind: string; writable?: boolean; project?: true } | undefined): string | undefined {
+  return session?.writable && (session.kind !== "space" || session.project) ? session.id : undefined;
 }
 /** The largest upload the server takes as an image, and as any other file. */
 export interface UploadLimits { image: number; file: number }

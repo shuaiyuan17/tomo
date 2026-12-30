@@ -91,6 +91,10 @@ describe("chooseRuntime", () => {
       .toEqual({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol", variant: "high" } });
   });
 
+  it("chooses OpenCode for a space that is no project", () => {
+    for (const over of [{}, { project: false }]) expect(chooseRuntime({ ...base, key: "space:c1", ...over }).runtime).toBe("opencode");
+  });
+
   it("chooses OpenCode for a task the owner's conversation started, outside a group", () => {
     expect(chooseRuntime({ ...base, key: "task:abc", task: ownerTask })).toEqual({ runtime: "opencode", model: { providerID: "openai", modelID: "gpt-6.1-sol" } });
   });
@@ -111,6 +115,7 @@ describe("chooseRuntime", () => {
     ["an unlisted model", { model: "openai/other" }, '"openai/other" is not listed in runtimes.opencode.models'],
     ["a listed model's unlisted variant", { model: "openai/gpt-6.1-sol#max" }, '"openai/gpt-6.1-sol#max" is not listed in runtimes.opencode.models'],
     ["no owner", { ownerKey: undefined }, "no owner is configured"],
+    ["a project", { key: "space:c1", project: true }, "a project's coordinator runs on Claude models only"],
     ["an empty list", { opencode: { enabled: true, models: [] } }, `"${GPT}" is not listed in runtimes.opencode.models`],
   ])("with the switch on: Claude on the default model, with the reason, for %s", (_label, over, refused) => {
     expect(chooseRuntime({ ...base, ...over })).toEqual({ runtime: "claude", model: undefined, refused });

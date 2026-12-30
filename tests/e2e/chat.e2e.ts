@@ -163,6 +163,41 @@ it("the Tasks rail resizes from its edge: keyboard, drag (one resize on release)
   expect(await page.evaluate(() => localStorage.getItem("tomo.tasksRailWidth"))).toBeNull();
 });
 
+it("a Tasks rail drag whose release never reaches the page still ends: no guide line or drag cursor stays, and the width is kept", async () => {
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const rail = page.locator("#tasks-rail");
+  await browserExpect(rail).toHaveAttribute("data-state", "open");
+  await browserExpect.poll(() => rail.evaluate((el) => getComputedStyle(el).marginRight)).toBe("0px");
+  const handle = page.getByRole("separator", { name: "Resize the Tasks panel" });
+  const guide = page.getByTestId("rail-guide");
+  const dragTo = async (width: number) => {
+    const box = (await handle.boundingBox())!;
+    await page.mouse.move(box.x + 2, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(1440 - width, box.y + 200, { steps: 5 });
+    await browserExpect(guide).toBeVisible();
+    await browserExpect(page.locator("body")).toHaveClass(/rail-resizing/);
+  };
+  const ended = async (width: number) => {
+    await browserExpect(guide).toBeHidden();
+    await browserExpect(page.locator("body")).not.toHaveClass(/rail-resizing/);
+    await browserExpect(handle).toHaveAttribute("aria-valuenow", String(width));
+  };
+
+  // The handle loses the pointer, and the button comes up over the chat.
+  await dragTo(500);
+  await handle.evaluate((el) => el.releasePointerCapture([...Array(100).keys()].find((id) => el.hasPointerCapture(id))!));
+  await page.mouse.move(400, 400);
+  await ended(500);
+  await page.mouse.up();
+
+  // The pointer is still the handle's, but the button came up unseen: the next move says no button is down.
+  await dragTo(600);
+  await handle.evaluate((el) => el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, buttons: 0 })));
+  await ended(600);
+  await page.mouse.up();
+});
+
 it("renders with blocked storage (reading localStorage throws), and the rail still resizes in memory", async () => {
   await page.addInitScript(() => {
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("blocked", "SecurityError"); } });

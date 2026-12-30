@@ -69,6 +69,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),
     waitingReport: () => undefined,
+    wakeIsQuiet: () => false,
     modelFor: (k: string) => w.models.get(k),
   } as unknown as SubsessionService;
   const next = (): Outcome => w.outcomes.shift() ?? "read";

@@ -78,13 +78,13 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "push",
     what: "A notification on the owner's phone (Tomo for iOS)",
-    finalised: "Doorbell (arrived, recorded, pushReply: extractAttachments cleanText) → PushBell.ring → PushService.push body",
+    finalised: "Doorbell (arrived, recorded, pushReply: extractAttachments cleanText; a space's feed: SpaceFeed, the text its outlet was handed) → PushBell.ring → PushService.push body",
     cells: { P1: "checked", P2: "checked", P3: NOT_ERROR, P4: NO_FILE, P5: "n/a: a notification is not read back", P6: "n/a: the owner's phone only" },
   },
   {
     id: "send-direct",
-    what: "send_message in direct mode, to the owner or a group",
-    finalised: "ProactiveSendService.sendToSession: prepareToolText (the scaffold cut, NO_REPLY alone silent), the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>",
+    what: "send_message in direct mode, to the owner or a group; a project's post, to its own feed",
+    finalised: "ProactiveSendService.sendToSession: prepareToolText (the scaffold cut, NO_REPLY alone silent), the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>; postToFeed: the same cut and guard, the record is the delivery, a file is the web view's copy (judged by OutgoingMediaStore.file)",
     cells: {
       P1: "checked",
       P2: "checked",
@@ -106,8 +106,8 @@ export const OUTLETS: OutletRow[] = [
   },
   {
     id: "background",
-    what: "Cron jobs, heartbeats, wakes, and the turns the CLI starts on its own (a background task's report) to their chat",
-    finalised: "BackgroundTurns (isSilentReply and isAgentErrorResponse per block) → DeliveryPipeline.createBlockSender (blockPrivateMedia by the session's key)",
+    what: "Cron jobs, heartbeats, wakes, and the turns the CLI starts on its own (a background task's report) to their chat; a space's to its own feed",
+    finalised: "BackgroundTurns (isSilentReply and isAgentErrorResponse per block) → DeliveryPipeline.createBlockSender (blockPrivateMedia by the session's key); a space's: the same sender into SpaceFeed's outlet, the record is the delivery, a file is the web view's copy (WebChannel.mirrorMedia, judged by OutgoingMediaStore.file)",
     cells: {
       P1: "via reply P1: the same DeliveryPipeline reads the tags",
       P2: "checked",
@@ -133,7 +133,7 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "owner-notices",
     what: "Notices to the owner: sendNotification, notifyOwner, error notices, MCP sign-in, credential and takeover prompts; a space's in its own feed",
-    finalised: "OwnerNotices.deliver (tags defused, the doorbell's route, the record [proactive] <text>), OwnerNotices.tellSpace (tags defused, the space's record [proactive] <text>); text from the owner's catalog (OwnerText) with parameters",
+    finalised: "OwnerNotices.deliver (tags defused, the doorbell's route, the record [proactive] <text>), OwnerNotices.tellSpace (tags defused) → SpaceFeed.post (the space's record [proactive] <text>); text from the owner's catalog (OwnerText) with parameters",
     cells: {
       P1: "checked",
       P2: "n/a: catalog text frames every parameter; no notice is a bare parameter",
@@ -219,6 +219,7 @@ export const CHANNEL_MODULES: Record<string, string[]> = {
 export const RECORD_WRITERS: Record<string, string> = {
   "agent.ts": "a message typed in tomo watch: the owner's own words",
   "agent/agent-parts.ts": "the notice record and the direct-send record, each `[proactive] <text>`",
+  "agent/space-feed.ts": "a space's notice record, `[proactive] <text>`, in its own conversation",
   "agent/delivery-routing.ts": "every turn's assistant record (appendAssistantRecord)",
   "agent/inbound-transcript.ts": "inbound messages: people's own words, never Tomo's",
 };

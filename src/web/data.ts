@@ -10,14 +10,14 @@ import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId, replyAtOf } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
-import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceIdFromSessionKey, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { isSpaceIcon } from "../spaces/limits.js";
 import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
 import { groupPolicyEntrySchema } from "../config-group-policies.js";
 import { isRecord } from "../is-record.js";
 import { groupSpending } from "../permissions/group-policy.js";
-import { webSessionId } from "./owner.js";
+import { webSessionId, webUploadKey } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
@@ -162,7 +162,7 @@ const MAX_MEDIA_BYTES = MAX_UPLOAD_BYTES;
 /** Channels whose inbound images the store files; "web" uploads are filed under `WEB_IMAGE_KEY`. */
 const INBOUND_CHANNELS = new Set(["telegram", "imessage", "web"]);
 /** The meta.sessionKey the web channel files the owner's uploads under. */
-export const WEB_IMAGE_KEY = "web_owner";
+export const WEB_IMAGE_KEY = webUploadKey();
 /** Most images taken from one message (the UI shows "+N more" past this). */
 export const MAX_MESSAGE_IMAGES = 20;
 
@@ -529,7 +529,7 @@ export class WebData {
       const entry = entries.find((e) => e.channelKey === key);
       keys.set(id, key);
       sessions.push({ id, title: space.title, kind: "space", writable: true, ...(isSpaceIcon(space.icon) ? { icon: space.icon } : {}),
-        ...sessionActivity(entry) });
+        ...(space.coordinator === true ? { project: true as const } : {}), ...sessionActivity(entry) });
     }
     return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner",
       ...(spaces === null ? { spacesUnreadable: true as const } : {}) };
@@ -921,6 +921,7 @@ export class WebData {
     const key = catalog.keys.get(id);
     if (!key) throw new WebError(404, "session_not_found");
     const owner = id === catalog.ownerId;
+    const spaceId = spaceIdFromSessionKey(key);
     try {
       const page = await readHistoryPage(this.options, key, cursor);
       // Transcripts keep only the text marker, which a typed message could
@@ -939,9 +940,10 @@ export class WebData {
         })(message));
       for (const message of page.messages) {
         if (message.role !== "user" || !INBOUND_CHANNELS.has(message.channel)) continue;
-        // A browser upload is filed as web_owner (channels/web.ts), and only a
-        // web message may name one; a web message names nothing else.
-        const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : []) : filedAs;
+        // A browser upload is filed as web_owner, or under the project it was
+        // sent in (channels/web.ts), and only a web message may name one; a
+        // web message names nothing else.
+        const filed = message.channel === "web" ? (owner ? [WEB_IMAGE_KEY] : spaceId !== undefined ? [webUploadKey(spaceId)] : []) : filedAs;
         const pictures = imagePaths(message.content).filter((path) => isImageFiledFor(basename(path), filed));
         for (const path of attachmentPaths(message.content)) if (isAttachmentFiledFor(basename(path), filed)) files.add(path);
         // A group summoned into the owner's conversation: its line's markers follow the head, and name

@@ -25,8 +25,10 @@ import { KeychainBackend } from "../credentials/store.js";
 import type { ShellCall } from "../runtime/session.js";
 import { webSessionId } from "../web/owner.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
+import { createProjectParts, wakePorts } from "./project-wiring.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import { PauseStore } from "../sessions/pause-store.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { usageDataDir } from "../usage/dir.js";
@@ -48,7 +50,8 @@ import { subagentTranscriptExists } from "./cross-session-guard.js";
 import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWaitNoticesDeps } from "./deferred-group-turns.js";
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
-import { DOORBELL_CHANNEL_NAME, Doorbell } from "./doorbell.js";
+import { Doorbell } from "./doorbell.js";
+import { SpaceFeed, type SpaceFeedDeps } from "./space-feed.js";
 import { compactorAsks, ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
 import { pendingTriggerIsCompact } from "../lcm/compact.js";
@@ -208,8 +211,10 @@ export function buildAgentParts(state: AgentState) {
       return web?.ownerConversationServing?.() === true;
     },
     pingText: () => ownerT("notices")("doorbellPing"),
-    push: pushBell,
+    push: pushBell, ownerKey: () => (config.owner ? ownerSessionKey(config.owner) : undefined),
   });
+  /** What Tomo says in a space unasked (agent/space-feed.ts). */
+  const spaceFeed = new SpaceFeed({ sessions, doorbell, pushBell } satisfies AllDeps<SpaceFeedDeps>);
   const maintenance = new AgentMaintenance();
   /** The durable inbox (agent/durable-inbox.ts); `inboxCustody` below holds it. */
   const inbox = openInbox();
@@ -241,8 +246,7 @@ export function buildAgentParts(state: AgentState) {
       sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
     },
     noticeHandedOver: (outlet) => doorbell.recorded(outlet),
-    recordSpaceNotice: (spaceKey, text) => sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() }),
-    spaceNoticeRecorded: (spaceKey, text) => doorbell.pushAlone(text, webSessionId(spaceKey)),
+    postToSpace: (spaceKey, text) => spaceFeed.post(spaceKey, text),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -304,7 +308,7 @@ export function buildAgentParts(state: AgentState) {
   const deliveryRouting: DeliveryRouting = new DeliveryRouting({
     router,
     sessions,
-    doorbell,
+    doorbell, spaces, spaceFeed,
     getChannel,
     ownerPrivateChat: () => ownerNotices.ownerPrivateChat(),
     hasUserTurnInFlight: (key, answeredOn) => ports.turnRunner.get().hasUserTurnInFlight(key, answeredOn),
@@ -375,12 +379,10 @@ export function buildAgentParts(state: AgentState) {
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
     modelOverrides,
-    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(
-      waiting,
-      () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {}),
-    ),
+    ...wakePorts(spaceFeed, pushBell, spaces, (prompt, key, turnKind, onUsageLimit) => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit)),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
+  const { turnOrigins, projectMessages } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, spaceFeed, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), heldBy: (key) => subsessionsNow()?.heldBy(key) });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
@@ -413,8 +415,8 @@ export function buildAgentParts(state: AgentState) {
       : {}),
     // A sub-session gets no external MCP server (sdk-options.ts drops them
     // too): nothing is built for it, so no OAuth prompt is started for it.
-    // Nor for one a group may not use.
-    buildExternalMcpServers: async (key) => isTaskSessionKey(key) || isSpaceSessionKey(key) ? {} : mcpOAuthManager.buildServersWithAuth(
+    // Nor for one a group may not use, nor for a space that is no project.
+    buildExternalMcpServers: async (key) => isTaskSessionKey(key) || (isSpaceSessionKey(key) && !isProjectSessionKey(key, spaces)) ? {} : mcpOAuthManager.buildServersWithAuth(
       mcpServersNamed(sessionAccess.groupMcpServers(key)),
       (serverName, url) => mcpAuthPrompts.forwardMcpAuthorizeUrl(key, serverName, url),
       // Interactive OAuth may wait ten minutes for a browser callback. Never
@@ -479,7 +481,7 @@ export function buildAgentParts(state: AgentState) {
     return liveSessionManager.hasSharedPrompt(sessionKey) !== true;
   };
   /** Drain notes queued for this session and return them as a prefix. */
-  const drainPendingNotes = (sessionKey: string): string => pendingNotesQueue.drain(sessionKey, {
+  const drainPendingNotes = (sessionKey: string): string => turnOrigins.read(sessionKey, pendingNotesQueue.drain(sessionKey, {
     holdOwnerAudience: !turnScope.isOwnAudienceTurn(sessionKey),
     live: () => sessionKey === router.ownerSessionKey() && turnScope.isOwnAudienceTurn(sessionKey) ? ownerActions.take() : undefined,
     holdFullPrompt: !turnRunsOnFullPrompt(sessionKey),
@@ -487,7 +489,7 @@ export function buildAgentParts(state: AgentState) {
     // delivered, and its findings are un-noted in the same write, so turning
     // act back on queues a new note at the next tick.
     ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote, onDrop: () => { clearUrgentMemoryChecksNotified(sharedTomoDb(config.dbPath)); } }),
-  });
+  }));
   const turnRunner: TurnRunner = new TurnRunner({
     voiceReply: (target, response, options) => {
       const replier = state.voiceReplier;
@@ -684,9 +686,7 @@ export function buildAgentParts(state: AgentState) {
     isAllowedChat: (channelName, chatId) => router.isAllowed(channelName, chatId),
     dmReplyTarget: (sessionKey) => router.dmReplyTarget(sessionKey),
     sessionReplyTarget: (sessionKey) => router.sessionReplyTarget(sessionKey),
-    appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
-      sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
-    },
+    appendAssistantTranscript: (sessionKey, content, channelName, correlation) => { sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() }); },
     mirrorMedia: (sessionKey, ref, path) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path),
     routedRecorded: (outlet) => doorbell.recorded(outlet),
     cancelPing: (channel, chatId, outlet) => doorbell.cancel(channel, chatId, outlet),
@@ -694,6 +694,7 @@ export function buildAgentParts(state: AgentState) {
     routeOwnerSend: (sessionKey, callerKey, target, named) =>
       !named && deliveryRouting.sendFollowsDoorbell(callerKey) ? deliveryRouting.routeProactive(sessionKey, target, true) : target,
     setChatTitle: (sessionKey, title) => sessions.setChatTitle(sessionKey, title),
+    feed: deliveryRouting,
     listActiveEntries: () => sessions.listActiveEntries(),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     originAudience: (key) => turnScope.turnAudiences.originAudience(key),
@@ -728,8 +729,10 @@ export function buildAgentParts(state: AgentState) {
     taskScopeIsGroup: (key) => sessionAccess.taskScopeIsGroup(key),
     // Undefined until this wiring is built: its port is set right after.
     parentKeyOf: (taskKey) => subsessionsNow()?.parentKeyOf(taskKey),
+    turnOrigin: (key) => turnOrigins.of(key),
     enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
     resolveDeliveryTargetForSession: (sessionKey, source) => deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
+    postToSpace: (spaceKey, text) => spaceFeed.post(spaceKey, text),
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     runRelayTurn: (body, parentKey, turnKind, taskId) => backgroundTurns.processContinuity(body, parentKey, undefined, turnKind, "task-relay", taskId).then(() => {}),
@@ -887,7 +890,7 @@ export function buildAgentParts(state: AgentState) {
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
-    subsessions, permissionBroker, credentialBroker,
+    subsessions, permissionBroker, credentialBroker, projects: projectMessages,
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
     takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
@@ -957,8 +960,8 @@ function makePorts() {
 }
 
 /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
-function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
-  try { web?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); }
+function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): boolean {
+  try { return web?.mirrorMedia?.(sessionKey, ref, path, opts) === true; } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); return false; }
 }
 
 /** config.json's `mcpServers`, or those of them named in `names`. */

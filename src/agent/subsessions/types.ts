@@ -210,6 +210,14 @@ export interface SubsessionRecord {
   parentKey: string;
   title: string;
   brief: string;
+  /**
+   * The conversation that is told, once, when this task first ends: set by the
+   * harness for a task a project starts on the turn that read a message from
+   * the owner's main conversation, never by a model. Gone once told.
+   */
+  origin?: string;
+  /** The report (its `reportSeq`) whose end `origin` was told of: the project's own word of that report rings no phone. */
+  originTold?: number;
   /** The owner's own words, quoted verbatim from the parent transcript at spawn. */
   quote?: string[];
   status: SubsessionStatus;

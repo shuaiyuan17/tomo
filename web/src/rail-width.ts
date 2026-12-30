@@ -125,7 +125,8 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
     if (x !== null) line.style.transform = `translateX(${x}px)`;
   };
   const widthAt = (clientX: number) => (bounds ? clampRailWidth(viewport - clientX, bounds) : current);
-  const moved = useRef(false);
+  /** Where the pointer last was in this drag; null until it moves. */
+  const last = useRef<number | null>(null);
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if (!bounds || event.button !== 0) return;
     // Not while the rail slides in or out: the handle is not yet where the width puts it, and a width
@@ -134,7 +135,7 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
     // No preventDefault: it would cancel the compatibility mouse events and
     // with them the double-click that resets the width. Text selection is
     // held off by the body class instead.
-    moved.current = false;
+    last.current = null;
     dragging.current = true;
     event.currentTarget.setPointerCapture(event.pointerId);
     document.body.classList.add("rail-resizing");
@@ -142,19 +143,21 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
   };
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
     if (!dragging.current || !bounds) return;
-    moved.current = true;
+    // The button came up where the page was not told (a system shortcut, another app in front): the drag is over.
+    if (event.buttons === 0) { finish(true); return; }
+    last.current = event.clientX;
     const x = viewport - widthAt(event.clientX);
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => placeGuide(x));
   };
-  const finish = (event: PointerEvent<HTMLElement>, keep: boolean) => {
+  const finish = (keep: boolean) => {
     if (!dragging.current) return;
     dragging.current = false;
     cancelAnimationFrame(frame.current);
     document.body.classList.remove("rail-resizing");
     placeGuide(null);
     // A press without a move (a click, half of a double-click) changes nothing.
-    if (keep && bounds && moved.current) commit(widthAt(event.clientX));
+    if (keep && bounds && last.current !== null) commit(widthAt(last.current));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!bounds) return;
@@ -172,8 +175,11 @@ export function useRailWidth(options: { enabled: boolean; sidebarRef?: RefObject
     "aria-valuemin": bounds.min,
     "aria-valuemax": bounds.max,
     onPointerDown, onPointerMove,
-    onPointerUp: (event: PointerEvent<HTMLElement>) => finish(event, true),
-    onPointerCancel: (event: PointerEvent<HTMLElement>) => finish(event, false),
+    onPointerUp: (event: PointerEvent<HTMLElement>) => { if (dragging.current && last.current !== null) last.current = event.clientX; finish(true); },
+    onPointerCancel: () => finish(false),
+    // After a release or a cancel this finds the drag already ended. Without either, no pointerup would reach the
+    // handle any more, and the guide line and the drag cursor would stay on the page.
+    onLostPointerCapture: () => finish(true),
     onKeyDown,
     // Double-click resets. Read off the second press's click count: pointer
     // capture keeps the browser from synthesising a dblclick on the handle.

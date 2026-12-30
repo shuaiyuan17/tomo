@@ -195,10 +195,11 @@ describe("every tool has a row", () => {
 
 /** Tool modules that reach no private source, and why. */
 const NO_PRIVATE_SOURCE: Record<string, string> = {
-  "mcp/message-tools.ts": "outlets: rows in the outlet section (send, react, edit, unsend, rename, list_sessions)",
+  "mcp/message-tools.ts": "outlets: rows in the outlet section (send, react, edit, unsend, rename, list_sessions); post writes the calling project's own feed",
   "mcp/credential-tools.ts": "asks the owner for a secret and hands it to the broker; the tool row checks who may ask",
   "mcp/permission-tools.ts": "asks the owner for a permission; returns the owner's answer",
   "mcp/takeover-tools.ts": "hands the owner's browser to the owner; the tool row checks who may ask",
+  "mcp/project-tools.ts": "the owner's projects (titles, task counts, one's conversation as data), for the owner's own turn on their DM; the tool rows check who may call",
   "mcp/home-tools.ts": "the 3D room's state, shared with the owner's web UI; the tool row checks who may read it",
   "mcp/pet-tools.ts": "the pet's state, shown in every chat",
 };

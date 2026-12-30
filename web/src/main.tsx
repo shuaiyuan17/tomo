@@ -90,8 +90,8 @@ function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bo
   </ChunkBoundary>;
 }
 
-function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate, onReady }: {
-  store: WebStore; sessions: WebSession[]; onClose: () => void;
+function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate, onReady, project }: {
+  store: WebStore; sessions: WebSession[]; onClose: () => void; project?: string;
   control: { ownerId: string | undefined; act: (task: { sessionId: string; taskId: string }, action: "stop" | "background") => Promise<boolean> };
   subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
   openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onScheduledNavigate: () => void;
@@ -101,7 +101,7 @@ function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, op
   const tasks = useWebSelector(store, (s) => s.tasks);
   const cronRevision = useWebSelector(store, (s) => s.cronRevision);
   return <ChunkBoundary what={t("header.tasks")} className="flex min-h-0 flex-1 flex-col">
-    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={subsessions}
+    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={subsessions} project={project}
       openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
   </ChunkBoundary>;
 }
@@ -394,7 +394,7 @@ export function App() {
         style={overlay ? undefined : { width: railWidth, "--rail-w": `${railWidth}px` } as CSSProperties}
         className="group/rail relative order-2 outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden min-overlay:pr-2 min-overlay:pb-2 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:pb-4 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-(--motion-move) max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div data-slot="tasks-panel" className="flex min-h-0 flex-1 flex-col min-overlay:rounded-2xl min-overlay:bg-sidebar-surface min-overlay:px-2.5 min-overlay:pt-3 min-overlay:pb-2"><div className="flex min-h-0 min-w-[246px] flex-1 flex-col">
-          <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
+          <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions} project={session?.kind === "space" && session.project ? session.id : undefined}
             openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
         </div></div>
         {railSize.separator && <div {...railSize.separator}
@@ -402,7 +402,7 @@ export function App() {
           <span className="absolute inset-y-4 left-0 w-px transition-colors group-hover/handle:bg-primary/50 group-focus-visible/handle:bg-primary" />
           <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-0 h-7 w-[3px] -translate-x-px -translate-y-1/2 rounded-full bg-primary/70 fade-0 transition-[--fade] group-hover/handle:fade-100 group-focus-visible/handle:fade-100" /></div>}</aside>}
       {/* While dragging only this guide moves (a transform); the rail and the chat resize once, on release. */}
-      {railSize.separator && <div ref={railSize.guide} hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
+      {railSize.separator && <div ref={railSize.guide} data-testid="rail-guide" hidden aria-hidden="true" className="pointer-events-none fixed inset-y-0 left-0 z-40 w-0.5 bg-primary/70" />}
     </div>
     {screenMotion.mounted && <ChunkBoundary what={t("chunk.screen")} className="fixed right-4 bottom-4 z-40 rounded-xl border bg-card shadow-md"><ScreenWindow bootstrap={bootstrap} refresh={store.refreshBootstrap} live={connection === "live"} compact={phone} shown={screenMotion.shown} onClose={closeScreen} /></ChunkBoundary>}
     {takeoverOpen && <ChunkBoundary what={t("chunk.takeover")} className="fixed right-4 bottom-4 z-50 rounded-xl border bg-card shadow-md">

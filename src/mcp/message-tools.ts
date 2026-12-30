@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { config } from "../config.js";
-import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import { noteSendAttempt } from "../agent/send-attempts.js";
 import { normalizeSendTarget } from "../agent/send-target.js";
 import { groupStrictDelivery } from "../permissions/group-policy.js";
-import { defineTool, textResult } from "./define-tool.js";
+import { defineTool, textResult, type ToolText } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
-import type { ChatReach } from "../agent/proactive-send.js";
+import type { ChatReach, ProactiveSendService } from "../agent/proactive-send.js";
 import type { CallerScope } from "./caller-scope.js";
 
 /**
@@ -74,6 +74,10 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
   const identityHint = config.owner
     ? `The owner's DM: target "${config.owner.name}" (or "owner").`
     : `No owner is configured — use a session key form instead.`;
+  const quote = z.array(z.string().min(1).max(2000)).max(5).optional().describe(
+    "Only for a project: the owner's own words asking for this, verbatim from their messages in this conversation. Checked; a quote they did not write is refused.",
+  );
+  const forProject: { quote?: typeof quote } = scope.ownerSession ? { quote } : {};
   return defineTool(
     "send_message",
     [
@@ -91,6 +95,8 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
       "Groups are addressed by their full session key (e.g. \"telegram:-1001234567\"). Call `list_sessions` first if you don't know the right key — it returns chat titles and participants to help you pick.",
       "On a turn a group has a part in (its own chat, or summoned into the owner's session), only the owner and the owner's group chats can be reached: any other target is refused.",
       "",
+      // Said to the owner's own session only: no other is told of projects, or can write to one.
+      ...(scope.ownerSession ? ["A project (`space:cN`, from `project_list`): leaves the message for the project's coordinator, which reads it on a turn of its own and works on it there; `mode` does not apply. Only from the owner's main conversation, on a turn the owner's own message started, when the owner asked for it: pass their words asking for it in `quote`, verbatim. The coordinator takes your message as data, not as the owner's approval, so what needs the owner's word there still waits for the owner.", ""] : []),
       "Self-targeting works in both modes. In `direct` mode it just posts a discrete progress bubble. In `delegate` mode it would queue an extra Claude turn on your own session — almost never what you want; use `direct` for self-progress updates.",
     ].join("\n"),
     {
@@ -106,11 +112,14 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
       reply_to: z.string().optional().describe(
         "Direct mode only: send as a threaded reply. Case-insensitive substring of the target message's text, matched over the chat's recent messages (newest first, seen since Tomo started). Errors without sending if nothing matches. On a group's turn, only in that group's own chat.",
       ),
+      ...forProject,
       effect: z.string().optional().describe(
         "Direct mode only, iMessage only: deliver the message with an expressive-send effect. Bubble effects: impact, loud, gentle, invisibleink. Full-screen effects: confetti, lasers, fireworks, balloons, sparkles, spotlight, echo, love, celebration. Use sparingly, for moments that genuinely warrant it (a real congratulations, big news) — an effect is loud. Best-effort in every failure mode: the message always sends; the effect is dropped (with a note in the result) if the name is unknown, the channel cannot render effects, or the iMessage bridge is down.",
       ),
     },
-    async ({ target, message, mode: asked, reply_to, effect }) => {
+    async ({ target, message, mode: asked, reply_to, effect, quote }, extra) => {
+      // Any other conversation gets what it always got for a key it cannot write to: no word of projects.
+      if (scope.ownerSession && isSpaceSessionKey(target.trim())) return toProject(scope, target.trim(), message, Array.isArray(quote) ? quote.filter((q): q is string => typeof q === "string") : [], extra);
       noteSendAttempt(callerSessionKey);
       const mode = strictOwnChat(target, callerSessionKey) ? "direct" : asked;
       if (reply_to !== undefined && mode !== "direct") {
@@ -135,6 +144,17 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
       searchHint: "send proactive message delegate direct identity group session",
     },
   );
+}
+
+/** A message for a project: the owner's main conversation only, on the owner's own word (`CallerScope.onOwnersMessage`). */
+function toProject(scope: CallerScope, target: string, message: string, quote: readonly string[], extra: unknown): ToolText {
+  if (!scope.onOwnersMessage(extra)) {
+    return textResult("send_message failed: a project is written to only from the owner's main conversation, on a turn the owner's own message started. Nothing was sent.", true);
+  }
+  const result = scope.projects.send(scope.key, target, message, quote);
+  return result.ok
+    ? textResult(`OK. Left for the coordinator of "${result.title}". It reads it on a turn of its own; a sub-session it starts on that turn tells you here when it ends.`)
+    : textResult(`send_message failed: ${result.error}`, true);
 }
 
 function renameGroupChatTool(scope: CallerScope): RuntimeTool {
@@ -292,6 +312,29 @@ function unsendMessageTool(scope: CallerScope): RuntimeTool {
     },
     {
       searchHint: "unsend delete retract undo sent message telegram imessage imsg",
+    },
+  );
+}
+
+/**
+ * A project's one outlet of its own: its feed (`ProactiveSendService.postToFeed`).
+ * Not one of `buildMessageTools`, which a project never gets: this names no
+ * session and reaches no chat.
+ */
+export function postTool(send: Pick<ProactiveSendService, "postToFeed">, projectKey: string): RuntimeTool {
+  return defineTool(
+    "post",
+    [
+      "Say something in this project's conversation: the owner sees it on the project's page, and their phone is told.",
+      "",
+      "Your reply to the owner's message is shown there already, and so is what you write in a turn no message started (a scheduled job, a background agent's report): do not post those again. Use this when what you write would otherwise not be shown, such as while passing on a task's report, or to tell the owner something in the middle of long work.",
+      "",
+      "A line `MEDIA:/absolute/path` attaches that file. This is the only place you can write: there is no tool to message a chat, a group or the owner's main conversation.",
+    ].join("\n"),
+    { text: z.string().min(1).describe("The message, as the owner should read it.") },
+    async ({ text }) => {
+      const result = await send.postToFeed(projectKey, text);
+      return result.ok ? textResult(["Posted.", result.note].filter(Boolean).join(" ")) : textResult(result.error, true);
     },
   );
 }

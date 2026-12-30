@@ -49,6 +49,7 @@ export const subsessions = {
     more_one: "…and {{count}} older one.",
     more_other: "…and {{count}} older ones.",
     line: "{{id}} · {{title}} — {{status}}",
+    projectTitle: "[{{project}}] {{title}}",
     lineStep: "{{id}} · {{title}} — {{status}} · {{step}}",
     detailWaiting: "Waiting: {{reason}}",
     detailNeedsOwner: "Needs you: {{action}} (/s {{id}} done {{report}} once you have)",

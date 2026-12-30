@@ -24,7 +24,7 @@ export interface SessionPromptInput extends SessionPromptContext {
   /** See SessionContext.subsession. */
   subsession?: { staticPrompt: string; groupScope: boolean };
   /** See SessionContext.space. */
-  space?: { staticPrompt: string };
+  space?: { staticPrompt: string; project?: true };
 }
 
 export interface SessionPrompt {

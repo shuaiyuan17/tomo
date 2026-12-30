@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
+import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2, Wrench } from "lucide-react";
 import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
+import { formatNumber } from "./i18n/format.js";
 import { ApiError, createSpace, deleteSpace, saveSpaceInstructions, spaceInstructions, updateSpace } from "./api.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tip } from "@/components/ui/tooltip";
 import { chunk } from "./chunk.js";
@@ -95,9 +97,10 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
         <PopoverAnchor asChild>
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
-              <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} onClick={() => onOpen(space.id)}>
+              <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
                 {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-selected" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
+                {space.project && <span data-project-mark aria-hidden className={cn(selectionContent, "shrink-0 text-muted-foreground")} title={t("spaces.projectMark")}><Wrench strokeWidth={1.75} className="size-3" /></span>}
               </Button>
             </ContextMenuTrigger>
             <DropdownMenu modal={false} onOpenChange={onMenu}>
@@ -171,6 +174,7 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState<string | null>(null);
   const [iconInvalid, setIconInvalid] = useState(false);
+  const [project, setProject] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SpaceErrorKey | null>(null);
   const submit = async (event: FormEvent) => {
@@ -178,8 +182,8 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
     if (!bootstrap || busy || !title.trim() || iconInvalid) return;
     setBusy(true); setError(null);
     try {
-      const { id } = await createSpace(title.trim(), icon, bootstrap, store.refreshBootstrap);
-      setOpen(false); setTitle(""); setIcon(null); setIconInvalid(false);
+      const { id } = await createSpace(title.trim(), icon, project, bootstrap, store.refreshBootstrap);
+      setOpen(false); setTitle(""); setIcon(null); setIconInvalid(false); setProject(false);
       // The new space is in the next catalog; until it arrives the picker keeps the current one.
       await store.refreshBootstrap().catch(() => undefined);
       onCreated(id);
@@ -197,7 +201,8 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
           onChange={(e) => setTitle(e.target.value)} className="h-9 text-title md:text-ui" />
         <p className="m-0 font-medium">{t("spaces.iconLabel")}</p>
         <IconPicker value={icon} onChange={setIcon} onInvalid={setIconInvalid} />
-        <p className="m-0 text-meta leading-relaxed text-muted-foreground">{t("spaces.newNote")}</p>
+        <label className="flex items-center gap-2 font-medium"><Switch size="sm" checked={project} onCheckedChange={setProject} />{t("spaces.project")}</label>
+        <p className="m-0 text-meta leading-relaxed text-muted-foreground">{project ? t("spaces.projectNote") : t("spaces.newNote")}</p>
         {error && <p role="alert" className="m-0 text-meta text-destructive">{t(`spaces.error.${error}`)}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" className={formButton} onClick={() => setOpen(false)}>{t("spaces.cancel")}</Button>
@@ -297,12 +302,21 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
   const { t } = useTranslation();
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  /** A number: the tasks that keep it (409 space_has_tasks). */
+  const [error, setError] = useState<boolean | number>(false);
+  // Refused for its tasks: asking again is pointless until the task list has changed.
+  const tasksRevision = useWebSelector(store, (s) => s.subsessionRevision);
+  const [refusedAt, setRefusedAt] = useState<number>();
+  const held = typeof error === "number" && refusedAt === tasksRevision;
   const confirm = async () => {
     if (!bootstrap || busy) return;
     setBusy(true); setError(false);
     try { await deleteSpace(space.id, bootstrap, store.refreshBootstrap); onOpenChange(false); }
-    catch { setError(true); } finally { setBusy(false); }
+    catch (err) {
+      const count = err instanceof ApiError && err.code === "space_has_tasks" ? Number(err.detail.open) + Number(err.detail.needsOwner) : NaN;
+      setError(Number.isFinite(count) && count > 0 ? count : true);
+      setRefusedAt(tasksRevision);
+    } finally { setBusy(false); }
   };
   return <AlertDialog open={open} busy={busy} onOpenChange={(next) => { if (!busy) { onOpenChange(next); setError(false); } }}>
     <AlertDialogContent>
@@ -310,10 +324,10 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
         <AlertDialogTitle>{t("spaces.deleteTitle", { title: space.title })}</AlertDialogTitle>
         <AlertDialogDescription>{t("spaces.deleteBody")}</AlertDialogDescription>
       </AlertDialogHeader>
-      {error && <p role="alert" className="m-0 text-ui text-destructive">{t("spaces.deleteFailed")}</p>}
+      {error !== false && <p role="alert" className="m-0 text-ui text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error) }) : t("spaces.deleteFailed")}</p>}
       <AlertDialogFooter>
         <AlertDialogCancel>{t("spaces.cancel")}</AlertDialogCancel>
-        <AlertDialogAction disabled={busy} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>
+        <AlertDialogAction disabled={busy || held} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

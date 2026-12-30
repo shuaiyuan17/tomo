@@ -99,6 +99,7 @@ describe("a row's requests", () => {
 describe("an opened task's row of them", () => {
   it("has a chip for each, a link in a new tab: the number, with its state, title as plain text and lines in its name", () => {
     render(<PullRequestRow list={[pr(1, { state: "open", ci: "failed", title: "<b>Add</b> **it**", additions: 1234, deletions: 5 }), pr(2, { state: "draft", ci: "passed", title: "Two" }), mr(3), pr(4, { state: "merged" })]} />);
+    act(() => host.querySelector("button")!.click());
     expect(host.querySelectorAll("ul")).toHaveLength(1);
     expect(host.querySelector("ul")!.className).toContain("flex-wrap");
     expect(links().map((a) => a.querySelector("span")!.textContent)).toEqual(["#1", "#2", "!3", "#4"]);
@@ -116,6 +117,29 @@ describe("an opened task's row of them", () => {
     const titles = [...host.querySelectorAll<HTMLElement>("[data-pull-request-title]")];
     expect(titles.map((el) => el.textContent)).toEqual(["Add it", "acme/app"]);
     for (const el of titles) { expect(el.className).toContain("hidden"); expect(el.className).toContain("pointer-coarse:inline-block"); expect(el.className).toContain("truncate"); }
+  });
+  it("more than three are one line that does not wrap: two of them, those still going on, then the newest, without titles; the button has them all in their own order, and folds them again", () => {
+    const many = [pr(1, { state: "open", title: "One" }), pr(2, { state: "merged" }), pr(3, { state: "merged" }), pr(4, { state: "closed" }), pr(5, { state: "draft" }), pr(6, { state: "merged" })];
+    const numbers = () => links().map((a) => a.querySelector("span")!.textContent);
+    const button = () => host.querySelector("button")!;
+    render(<PullRequestRow list={many} />);
+    expect(numbers()).toEqual(["#5", "#1"]);
+    expect(host.querySelector("ul")!.className).toContain("flex-nowrap");
+    expect(host.querySelector("[data-pull-request-title]")!.className).not.toContain("inline-block");
+    expect([button().textContent, button().getAttribute("aria-label"), button().getAttribute("aria-expanded")]).toEqual(["+4", "Show all (6)", "false"]);
+    act(() => button().click());
+    expect(numbers()).toEqual(["#1", "#2", "#3", "#4", "#5", "#6"]);
+    expect(host.querySelector("ul")!.className).toContain("overflow-y-auto");
+    expect(host.querySelector("[data-pull-request-title]")!.className).toContain("pointer-coarse:inline-block");
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    act(() => button().click());
+    expect(numbers()).toEqual(["#5", "#1"]);
+    render(<PullRequestRow list={many.map((each) => each.number === 1 ? { ...each, state: "merged" as const } : each)} />);
+    expect(numbers()).toEqual(["#5", "#6"]);
+    // Three have no button.
+    render(<PullRequestRow list={many.slice(0, 3)} />);
+    expect(numbers()).toEqual(["#1", "#2", "#3"]);
+    expect(host.querySelector("button")).toBeNull();
   });
   it("is not there without any", () => {
     render(<PullRequestRow list={undefined} />);

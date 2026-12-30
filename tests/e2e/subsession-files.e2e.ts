@@ -88,7 +88,7 @@ it("opens a report's files: a picture in the viewer, text and a PDF in the previ
   await preview.getByRole("button", { name: "Close preview" }).click();
   await browserExpect(preview).toHaveCount(0);
 
-  const served = page.waitForResponse((r) => /\/attachments\/[a-f0-9]{32}\/pdf\?groups=1$/.test(r.url()) && r.request().resourceType() === "document");
+  const served = page.waitForResponse((r) => /\/attachments\/[a-f0-9]{32}\/pdf\?groups=1&projects=1$/.test(r.url()) && r.request().resourceType() === "document");
   await shown.getByRole("button", { name: "Preview report.pdf" }).click();
   await browserExpect(preview.locator("iframe[data-preview-pdf]")).toBeVisible();
   const response = await served;

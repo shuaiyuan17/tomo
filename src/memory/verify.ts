@@ -17,7 +17,7 @@ import { log } from "../logger.js";
 import { buildRecheckTools, buildVerifyTools, type VerifyRecallSource } from "../mcp/verify-tools.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { insertMemoryChecks } from "./checks.js";
-import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
+import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type IsProjectSpace, type MemoryScan, type OutsideResult } from "./outside.js";
 import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
 import type { MemoryStore } from "./store.js";
 import { ageOutUnverified, chunkVerifyRows, countVerifyAttempt, giveUpUnverified, hasVerifyRows, refundVerifyAttempt, selectVerifyRows, VERIFY_CHUNK_MAX_BYTES, VERIFY_CHUNK_MAX_ROWS, VERIFY_NIGHT_MAX_BYTES, verifyRowFile, type VerifyChunk } from "./verify-input.js";
@@ -64,6 +64,8 @@ export interface MemoryVerifyDeps {
   /** The re-check's file and byte limits (default RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES). */
   recheckMaxFiles?: number;
   recheckMaxBytes?: number;
+  /** Which spaces are projects: the scan walks their memory too. Unset: no space's. */
+  isProjectSpace?: IsProjectSpace;
   /** How often the folder scan hands the event loop back (default OUTSIDE_SCAN_YIELD_MS). */
   scanYieldMs?: number;
   /** Recall over the owner's DM; undefined when there is no owner (the run is skipped). */
@@ -238,7 +240,7 @@ async function scanBeforeClaim(deps: MemoryVerifyDeps, db: () => TomoDb, started
     // A walk that hands the event loop back, so chat handling goes on
     // meanwhile. A shutdown ends it early (an incomplete scan, looked at again
     // next night).
-    scan = await scanMemoryFilesAsync(deps.memoryDir, started, { signal, ...(deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {}) });
+    scan = await scanMemoryFilesAsync(deps.memoryDir, started, { signal, ...(deps.scanYieldMs !== undefined ? { yieldMs: deps.scanYieldMs } : {}), ...(deps.isProjectSpace ? { isProject: deps.isProjectSpace } : {}) });
   } catch (err) {
     log.warn({ err: errorMessage(err) }, "Memory check: the memory folder could not be scanned (no outside-edit scan, no re-check tonight)");
     return { due: [] };

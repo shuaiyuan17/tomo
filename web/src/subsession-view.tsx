@@ -17,7 +17,7 @@ import { SplitPage } from "./subsession-split.js";
 import { endsWithQuestion, ownerWroteLast } from "./task-story.js";
 import { OWNER_BUBBLE, When } from "./task-story-view.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { answered, askOf, sameAsk, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, type AskOf, type PendingSubsessionMessage } from "./subsessions.js";
+import { answered, askOf, sameAsk, canRetrySend, contextIsHigh, shownContext, contextReading, SUBSESSIONS_RETRY_MS, updatePending, usePending, subsessionState, subsessionStateLabel, isWorkingState, asksOwner, subsessionAsk, withListBackground, showableTime, subsessionGroupName, subsessionPlace, type AskOf, type PendingSubsessionMessage } from "./subsessions.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: tasks:subsession.error.*
@@ -87,6 +87,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
   const answer = (!marking?.error && sameAsk(marking?.answers, asked)) || pending.some((m) => m.state === "sending" && sameAsk(m.answers, asked));
   const shown = withListBackground(detail, answer ? answered(current) : current);
   const state = subsessionState(shown);
+  const place = subsessionPlace(shown);
   // Not before the conversation has been read: a message must have somewhere to show.
   const writable = !!send && shown.writable && status !== "gone" && !!detail;
   const running = isWorkingState(state);
@@ -148,7 +149,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
           <p className="m-0 min-w-0 text-meta text-muted-foreground [overflow-wrap:anywhere] short:truncate" data-testid="subsession-state">
             <span className={cn("font-medium", asksOwner(state) ? "text-warn" : running && "text-primary")}>{subsessionStateLabel(shown)}</span>
             {/* A group's task: which group started it (its words and report go back there). */}
-            {shown.group ? <> · <span data-testid="subsession-group">{t("subsession.inGroup", { group: subsessionGroupName(shown.group) })}</span></> : null}
+            {place ? <> · <span data-testid="subsession-group">{place.label}</span></> : null}
             {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
             {showableTime(shown.lastActivityAt) ? <> · <When at={shown.lastActivityAt} className="text-meta" /></> : null}
             {/* Only when it is filling up: what the task is now has it always. */}

@@ -523,6 +523,11 @@ export class SubsessionService {
       delete r.planRenewed;
     } });
     // The turn that reopened it is running now; its end decides what follows.
+    // Active again with nothing pending to mark a next turn: a "continue" is
+    // owed from this write (task_finish took it back), or a retry after that
+    // turn's result cannot be written plans nothing and the task holds its
+    // slot with no driver (S5).
+    if (outcome.ok) this.runtimes.of(record.id).continueOwed = true;
     return outcome;
   }
 

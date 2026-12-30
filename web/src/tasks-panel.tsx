@@ -17,7 +17,7 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subsessionPlace, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, railSubsessionSplit, rowPlace, subsessionAsk, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
@@ -34,9 +34,7 @@ const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }
 
 /** The list offers nothing to act on; an opened task of the owner conversation can be stopped or backgrounded (`control`). */
-export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub, project }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
-  /** The project whose conversation is open (its session id): the sub-sessions listed are its own, the owner's others folded under them. */
-  project?: string;
+export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
   /** When the page keeps it (a card's "Open task"); otherwise the rail keeps its own. */
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
   /** Asking again for the one already open still brings it to the front. */
@@ -56,10 +54,6 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
   /** Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
-  /** The groups' own tasks start folded each time the rail opens: they are the groups' work, not the owner's. */
-  const [showGroups, setShowGroups] = useState(false);
-  const [showElsewhere, setShowElsewhere] = useState(false);
-  const projectTitle = project !== undefined ? sessions.find((s) => s.id === project)?.title : undefined;
   const today = useToday();
   // As for a task: a sub-session that leaves the list (archived) keeps its last copy while open.
   const lastSub = useRef<WebSubsession | undefined>(undefined);
@@ -73,7 +67,9 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a conversation without a title is named in the active language
   const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient, language]);
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
-  const { own: subs, asking, rest, elsewhere, inGroups } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today, project), [subsessions?.tasks, today, project]);
+  const { asking, rest, earlier } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
+  const titles = useMemo(() => new Map(sessions.map((session) => [session.id, session.title])), [sessions]);
+  const card = (task: WebSubsession, motion?: string) => <SubsessionCard key={task.id} task={task} place={rowPlace(task, titles)} motion={motion} onOpen={() => setOpenedSub(task.id)} />;
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
   const askingIds = useMemo(() => asking.map((task) => task.id), [asking]);
   // Only a row that moves while the rail is looked at animates, not the list as it first comes.
@@ -133,43 +129,21 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
             {answered.length > 0 && <div className="mb-4" data-testid="subsessions-asking">
               <GroupHeading>{t("subsession.asking")}</GroupHeading>
               <ul className="m-0 list-none space-y-0.5 p-0">
-                {answered.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} here={project} motion={subMotion(task.id, exiting, arrived)} onOpen={() => setOpenedSub(task.id)} />)}
+                {answered.map(({ item: task, exiting }) => card(task, subMotion(task.id, exiting, arrived)))}
               </ul>
             </div>}
-            {sections.map((group) => group === "subsessions" ? <Fragment key="subsessions">{(leaving.length > 0 || subs.earlier.length > 0) && <div className="[&+&]:mt-4" data-testid="subsessions">
-            <GroupHeading>{projectTitle !== undefined ? t("subsession.groupOf", { project: projectTitle }) : t("subsession.group")}</GroupHeading>
+            {sections.map((group) => group === "subsessions" ? (leaving.length > 0 || earlier.length > 0) && <div key="subsessions" className="[&+&]:mt-4" data-testid="subsessions">
+            <GroupHeading>{t("subsession.group")}</GroupHeading>
             <ul className="m-0 list-none space-y-0.5 p-0">
-              {leaving.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} here={project} motion={subMotion(task.id, exiting, settled)} onOpen={() => setOpenedSub(task.id)} />)}
-              {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
+              {leaving.map(({ item: task, exiting }) => card(task, subMotion(task.id, exiting, settled)))}
+              {earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                 className={FOLD_ROW}>
-                <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: subs.earlier.length, n: formatNumber(subs.earlier.length) })}</button>
+                <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: earlier.length, n: formatNumber(earlier.length) })}</button>
                 <Collapsible open={showEarlier}><CollapsibleContent>
-                  <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">
-                    {subs.earlier.map((task) => <SubsessionCard key={task.id} task={task} here={project} onOpen={() => setOpenedSub(task.id)} />)}
-                  </ul>
+                  <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">{earlier.map((task) => card(task))}</ul>
                 </CollapsibleContent></Collapsible></li>}
             </ul>
-          </div>}
-          {elsewhere.length > 0 && <div className="[&+&]:mt-4" data-testid="subsessions-elsewhere">
-            <button type="button" data-press="row" data-testid="subsessions-elsewhere-toggle" aria-expanded={showElsewhere} onClick={() => setShowElsewhere((old) => !old)}
-              className={cn(RAIL_HEADING, "flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-offset-0")}>
-              <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showElsewhere && "rotate-90")} />{t("subsession.elsewhere", { count: elsewhere.length, n: formatNumber(elsewhere.length) })}</button>
-            <Collapsible open={showElsewhere}><CollapsibleContent>
-              <ul className="m-0 list-none space-y-0.5 p-0">
-                {elsewhere.map((task) => <SubsessionCard key={task.id} task={task} here={project} onOpen={() => setOpenedSub(task.id)} />)}
-              </ul>
-            </CollapsibleContent></Collapsible>
-          </div>}
-          {inGroups.length > 0 && <div className="[&+&]:mt-4" data-testid="subsessions-groups">
-            <button type="button" data-press="row" data-testid="subsessions-groups-toggle" aria-expanded={showGroups} onClick={() => setShowGroups((old) => !old)}
-              className={cn(RAIL_HEADING, "flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-offset-0")}>
-              <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showGroups && "rotate-90")} />{t("subsession.inGroups", { count: inGroups.length, n: formatNumber(inGroups.length) })}</button>
-            <Collapsible open={showGroups}><CollapsibleContent>
-              <ul className="m-0 list-none space-y-0.5 p-0">
-                {inGroups.map((task) => <SubsessionCard key={task.id} task={task} here={project} onOpen={() => setOpenedSub(task.id)} />)}
-              </ul>
-            </CollapsibleContent></Collapsible>
-          </div>}</Fragment> : <div className="[&+&]:mt-4" key={group.sessionId}>
+          </div> : <div className="[&+&]:mt-4" key={group.sessionId}>
             <GroupHeading tag={group.kind === "group" ? t("groupTag") : undefined}>{group.title}</GroupHeading>
             <GroupRows sessionId={group.sessionId} rows={group.rows} openFolds={openFolds} setOpenFolds={setOpenFolds}
               onOpen={handleOpenTask} />
@@ -308,26 +282,22 @@ function useRowFocusKept(groups: string) {
   }, [groups]);
 }
 
-/** The place a row names: none for a task of the project whose page this is. */
-function placeNamed(task: WebSubsession, here: string | undefined): string | undefined {
-  return here !== undefined && task.parent?.sessionId === here ? undefined : subsessionPlace(task)?.name;
-}
-
 /**
  * A sub-session's row: its title with how long ago it was last active at the end of the line, and
  * the small line: its state in a word, where it runs when that is not here (a cloud, an agent CLI's
  * name), and the one thing to know (the plan step it is on; once it has ended, what came of it);
- * at the line's end its pull requests, in a few characters, and its id. The model is not in the
- * list: the row's card and the opened task have it.
+ * at the line's end its pull requests, in a few characters, and whose it is when not the main
+ * conversation's: its project's name or its group's, cut short (`place`). Neither its id nor its model is
+ * in the list: the row's card and the opened task have them.
  *
  * One that asks the owner something (waiting for them, or its report needs them) stands under
  * "Needs you", so its small line does not say that again: it is what is asked, in the warn colour
  * (nothing else in the rail's text has it), and to a screen reader the state and the ask as one
  * sentence. Where no pointer can hover for the rest (a touch screen) the ask has two lines.
- * A group's task names its group before all else. Opens as a chat.
+ * Opens as a chat.
  */
-export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion, here }: { task: WebSubsession; onOpen: () => void;
-  /** The project whose page the rail is on (its session id): its own tasks do not name it again under its heading. */ here?: string;
+export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion, place }: { task: WebSubsession; onOpen: () => void;
+  /** Its project or its group, by name; none for the main conversation's. */ place?: string;
   /** The entrance or exit it plays (the rail's lists set it). */ motion?: string }) {
   const { t } = useTranslation("tasks");
   const state = subsessionState(task);
@@ -336,9 +306,6 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const label = subsessionStateLabel(task);
   const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
     : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
-  // A group's task names its group (its chat's name), a project's its project, cut short, and shorter before an ask, which needs the room; whole in the row's card.
-  const groupName = placeNamed(task, here);
-  const group = groupName !== undefined ? <span data-row-group className={cn("inline-block truncate align-bottom font-medium", asks ? "max-w-[5em]" : "max-w-[9em]")}>{groupName}</span> : null;
   // The long name of a state is the opened task's; the row has a word.
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>
     {state === "background" ? <><span aria-hidden="true">{t("subsession.short.background")}</span><span className="sr-only">{label}</span></> : label}</span>;
@@ -356,10 +323,10 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
           <LastActive at={task.lastActivityAt} working={state === "working"} /></span>
         <span className={cn(SMALL, "mt-px flex min-w-0 items-baseline gap-2")}>
           <span data-row-meta data-lines={asks ? 2 : undefined} className="fade-end min-w-0 flex-1">
-            {asks ? <>{group}{group ? DOT : null}<Asked task={task} /></>
-              : <>{word}{group ? <>{DOT}{group}</> : null}{where ? <>{DOT}{where}</> : null}{about !== undefined ? <>{DOT}<span data-row-detail>{about}</span></> : null}</>}</span>
+            {asks ? <Asked task={task} />
+              : <>{word}{where ? <>{DOT}{where}</> : null}{about !== undefined ? <>{DOT}<span data-row-detail>{about}</span></> : null}</>}</span>
           {task.pullRequests?.length ? <PullRequestSummary list={task.pullRequests} /> : null}
-          <span data-subsession-id className="shrink-0 font-mono text-micro leading-none">{task.id}</span></span>
+          {place !== undefined ? <>{" "}<span data-row-group className="max-w-[min(9em,40%)] shrink-0 truncate">{place}</span></> : null}</span>
       </span>
     </button></HoverCardTrigger>
       <HoverCardContent side={beside ? "left" : "bottom"} sideOffset={beside ? 14 : 4} align="start" collisionPadding={12} hideWhenDetached data-beside={beside}

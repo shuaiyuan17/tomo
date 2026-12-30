@@ -1755,3 +1755,19 @@ it("an earlier report led to on a page still at its top stays where it is read w
   await browserExpect(rail().getByTestId("subsession-offer")).toHaveText("New report");
   expect(Math.abs((await settledBox(reading)).y - at)).toBeLessThanOrEqual(1);
 });
+
+it("a report's line leads to that report while another, a long one, is open at the foot: its start is at the top of the view", async () => {
+  const view = await openTask({ ...two, status: "active", plan: steps, updates: updates(3) });
+  const { status } = view;
+  await view.tab("Conversation");
+  for (const round of [2, 1, 2]) {
+    await view.scroll.locator(`[data-marker=report][data-round='${round}']`).click();
+    await selected("Now");
+    const row = status.getByRole("button", { name: new RegExp(`^Report ${round}`) });
+    await settledBox(status.getByTestId("subsession-foot"));
+    const down = (await settledBox(row)).y - (await settledBox(status)).y;
+    expect(down).toBeGreaterThanOrEqual(0);
+    expect(down).toBeLessThan(10);
+    await view.tab("Conversation");
+  }
+});

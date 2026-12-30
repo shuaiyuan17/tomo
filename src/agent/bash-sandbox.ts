@@ -35,7 +35,12 @@ export const SANDBOX_SHELL_FLAGS: readonly string[] = ["-f", "-c"];
  * Mach services a group shell may not look up. A deny list, because a narrow
  * allow list broke the system `curl`'s TLS: the keychain daemon (second lock
  * after the file deny), Apple Events and LaunchServices, the pasteboard, TCC,
- * the window server and screen capture.
+ * the window server and screen capture; and the two that find the user's own
+ * folders (group-temp.ts): without them macOS cannot work out the user's temp
+ * directory, so what asks it for one (`mktemp`, xcrun's tool cache behind
+ * Apple's git and clang) is given `$TMPDIR`, the group's own folder. Apple's
+ * own programs ignore `DIRHELPER_USER_DIR_SUFFIX` where macOS restricts their
+ * environment (27.3.1 does): they would get the user's temp directory, closed.
  */
 export const SANDBOX_MACH_DENY: readonly string[] = [
   "com.apple.SecurityServer",
@@ -48,7 +53,19 @@ export const SANDBOX_MACH_DENY: readonly string[] = [
   "com.apple.tccd.system",
   "com.apple.windowserver.active",
   "com.apple.ScreenCaptureKit.service",
+  "com.apple.system.opendirectoryd.membership",
+  "com.apple.bsd.dirhelper",
 ];
+
+/**
+ * The automounter's folder inside `/System`, which a group shell may read.
+ * LaunchServices being closed, an Apple tool that needs it (`xcodebuild`, run
+ * by xcrun the first time git or clang starts in a fresh temp folder; `open`)
+ * builds its database in its own process and reads extended attributes at the
+ * top of the data volume. On this folder that read waits for `automountd`,
+ * which on some Macs never answers; denied, it fails at once.
+ */
+const SANDBOX_AUTOMOUNT_DIRS: readonly string[] = ["/System/Volumes/Data/home"];
 
 /** A {@link GroupPathPolicy} with every path resolved the way the kernel sees it. */
 export interface ResolvedSandboxPolicy {
@@ -126,6 +143,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
       `(deny file-write* (prefix ${sandboxLiteral(prefix)}))`,
     ]),
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
+    ...SANDBOX_AUTOMOUNT_DIRS.map((dir) => `(deny file-read* ${sub(dir)})`),
     ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
     ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
     ...fileNameDenies(policy),

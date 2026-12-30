@@ -130,6 +130,18 @@ export class PendingNotesStore {
     });
   }
 
+  /** Replace two sessions' notes with `also`, in one transaction: all three commit or none (a note leaving one queue for the other). */
+  setBothWith(a: string, aNotes: string[], b: string, bNotes: string[], also: () => void): void {
+    if (this.opts.readOnly) throw new Error("Read-only session store");
+    const db = this.ready();
+    if (db.inWriteTransaction()) throw new Error("PendingNotesStore.setBothWith must not run inside another transaction");
+    db.transaction(() => {
+      writeNotes(db, a, aNotes);
+      writeNotes(db, b, bNotes);
+      also();
+    });
+  }
+
   /** `oldKey`'s notes go after `newKey`'s, under `newKey`, in one transaction. */
   rekey(oldKey: string, newKey: string): void {
     if (this.opts.readOnly) throw new Error("Read-only session store");

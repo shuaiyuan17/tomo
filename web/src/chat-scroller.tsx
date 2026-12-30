@@ -1,11 +1,11 @@
-import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { ArrowDown } from "lucide-react";
 import {
   MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport,
   useMessageScroller, useMessageScrollerScrollable, useMessageScrollerVisibility,
 } from "@/components/ui/message-scroller";
-import { openingAnchors, type ChatRow as Row } from "./chat-rows.js";
+import type { ChatRow as Row } from "./chat-rows.js";
 import { jumpLabel, jumpVisible, unseenKeys } from "./inline-tools.js";
 import { useChatGlide } from "./chat-glide.js";
 import { reducedMotion, useMountedFor } from "./motion.js";
@@ -13,8 +13,8 @@ import { endOf, pastEnd, useRubberBand } from "./rubber-band.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /**
- * shadcn's Message Scroller plus Tomo's "N new messages" pill and quoted-message jump. A new turn is not
- * anchored near the top (chat-rows.ts); the view follows the end while the reader is there. Motion:
+ * shadcn's Message Scroller plus Tomo's "N new messages" pill and quoted-message jump. It opens at the last
+ * message, whoever wrote it, and follows the end while the reader is there. Motion:
  * chat-glide.ts. Key it per conversation: the opening position is applied once.
  */
 export interface ChatScrollerHandle {
@@ -27,8 +27,6 @@ export interface ChatScrollerHandle {
 }
 
 const NONE: ReadonlySet<string> = new Set();
-/** The rows that may be scroll anchors: those the conversation opened with. */
-const Anchors = createContext<ReadonlySet<string>>(NONE);
 const DOWN_KEYS: ReadonlySet<string> = new Set(["End", "PageDown", "ArrowDown", " "]);
 const RELEASE = ["pointerup", "pointercancel", "blur"] as const;
 
@@ -46,7 +44,7 @@ function inUseAbove(view: HTMLElement, row: Element): boolean {
 /** `keys`: messageKey / pendingKey / blockKey, so a streamed reply and its recorded copy count once. `top`: not rows. `firstCall`: the oldest tool call kept. */
 export function ChatScroller(props: { keys: readonly string[]; firstCall?: string; lastRowId?: string; busy: boolean; top: ReactNode; handle: Ref<ChatScrollerHandle>; children: ReactNode;
   /** The entrance (intro.ts) for the rows and what is above them, as one. */ intro?: { className?: string; style?: CSSProperties } }) {
-  return <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor"><Frame {...props} /></MessageScrollerProvider>;
+  return <MessageScrollerProvider autoScroll defaultScrollPosition="end"><Frame {...props} /></MessageScrollerProvider>;
 }
 
 function Frame({ keys, firstCall, lastRowId, busy, top, handle, children, intro }: Parameters<typeof ChatScroller>[0]) {
@@ -58,9 +56,6 @@ function Frame({ keys, firstCall, lastRowId, busy, top, handle, children, intro 
   // What was there when the reader was last at the end; only what came after it counts.
   const baseline = useRef<Set<string> | null>(null);
   if (!baseline.current) baseline.current = new Set(keys);
-  const claimed = useRef(new Set<string>());
-  const opening = useRef<ReadonlySet<string> | null>(null);
-  if (!opening.current && keys.length) opening.current = openingAnchors(keys, claimed.current);
   useImperativeHandle(handle, () => ({
     scrollToRow: (id) => scrollToMessage(id, { align: "center", behavior: reducedMotion() ? "auto" : "smooth" }),
     idleAbove: (id) => {
@@ -69,7 +64,7 @@ function Frame({ keys, firstCall, lastRowId, busy, top, handle, children, intro 
       const row = el.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
       return !!row && !inUseAbove(el, row);
     },
-    claim: (key) => { baseline.current?.add(key); claimed.current.add(key); scrollToEnd({ behavior: "auto" }); },
+    claim: (key) => { baseline.current?.add(key); scrollToEnd({ behavior: "auto" }); },
   }), [scrollToMessage, scrollToEnd]);
   // Behind another view it has no size to tell the end by: how it was left counts.
   const leftAtEnd = useRef(false);
@@ -96,7 +91,7 @@ function Frame({ keys, firstCall, lastRowId, busy, top, handle, children, intro 
     viewport.current?.focus({ preventScroll: true });
   }, [scrollToEnd]);
   // The scroller only hears wheel, touch and keys: a scrollbar drag sends a synthetic wheel event, or a view
-  // anchored to a turn would snap back at the next layout change.
+  // that follows the end would snap back at the next layout change.
   const dragging = useRef(false);
   const release = useRef<() => void>(() => {});
   useEffect(() => () => release.current(), []);
@@ -123,7 +118,7 @@ function Frame({ keys, firstCall, lastRowId, busy, top, handle, children, intro 
       onScroll={(e) => { if (dragging.current) { dragging.current = false; e.currentTarget.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); } }}>
       {top}
       {/* The gap under the last row is the stage's, so what comes up from below is clipped at the view's edge. */}
-      <div ref={stage} data-slot="chat-stage" className="-mt-1 overflow-y-clip pt-1 pb-6"><MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0"><Anchors.Provider value={opening.current ?? NONE}>{children}</Anchors.Provider></MessageScrollerContent></div>
+      <div ref={stage} data-slot="chat-stage" className="-mt-1 overflow-y-clip pt-1 pb-6"><MessageScrollerContent aria-busy={busy} className="min-h-0 gap-0">{children}</MessageScrollerContent></div>
     </MessageScrollerViewport>
     {/* An overlay, never a mask: an ancestor's mask clips fixed descendants such as the Lightbox. */}
     <div aria-hidden="true" data-slot="chat-fade-top" className="pointer-events-none absolute top-0 right-4 left-0 h-5 bg-linear-to-t from-transparent to-background max-phone:right-2" />
@@ -151,8 +146,7 @@ function JumpOverlay({ keys, lastRowId, baseline, onJump }: {
 
 /** The box inside it is what glides (chat-glide.ts). */
 export const ChatRow = memo(function ChatRow({ row, children }: { row: Row; children: ReactNode }) {
-  const anchors = useContext(Anchors);
-  return <MessageScrollerItem messageId={row.id} scrollAnchor={row.anchor && anchors.has(row.key)}><div data-slot="chat-row-box">{children}</div></MessageScrollerItem>;
+  return <MessageScrollerItem messageId={row.id}><div data-slot="chat-row-box">{children}</div></MessageScrollerItem>;
 });
 
 /** At the column's right edge, not its middle, where it would cover the line being read. */

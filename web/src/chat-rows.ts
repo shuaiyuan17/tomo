@@ -11,14 +11,13 @@ import type { DayStamp } from "./message-meta.js";
  * - What a turn left behind rides under its reply, in the reply's row (`after`).
  * - Live content rides in the last row; what came before a message of the owner's, in that message's row.
  * - A web message keeps one id (`sent:<requestId>`) from pending to recorded, so its element stays.
- * - Only the latest user message the conversation opened with is a scroll anchor (`openingAnchors`); a
- *   later turn is followed at the end, with no near-screen spacer under it.
+ * - No row is a scroll anchor: a conversation opens at its end and is followed there, with no spacer under it.
  */
 export type ChatRow =
-  | { kind: "message"; id: string; key: string; anchor: boolean; before: TurnOutput[]; message: HistoryMessage; parts?: ReplyPart[]; /** What its turn put out after its last words. */ after: TurnOutput[] }
-  | { kind: "pending"; id: string; key: string; anchor: boolean; before: TurnOutput[]; request: WebRequest }
+  | { kind: "message"; id: string; key: string; before: TurnOutput[]; message: HistoryMessage; parts?: ReplyPart[]; /** What its turn put out after its last words. */ after: TurnOutput[] }
+  | { kind: "pending"; id: string; key: string; before: TurnOutput[]; request: WebRequest }
   /** Live content with no row to ride in (an empty conversation). */
-  | { kind: "live"; id: string; key: string; anchor: false };
+  | { kind: "live"; id: string; key: string };
 
 export function rowId(message: Pick<HistoryMessage, "id" | "role" | "requestId">): string {
   return message.role === "user" && message.requestId ? `sent:${message.requestId}` : message.id;
@@ -34,15 +33,11 @@ export function chatRows(entries: readonly TimelineEntry[], pending: readonly We
       continue;
     }
     const { message, parts } = entry;
-    rows.push({ kind: "message", id: rowId(message), key: messageKey(message), anchor: false, before, after: [], message, ...(parts ? { parts } : {}) });
+    rows.push({ kind: "message", id: rowId(message), key: messageKey(message), before, after: [], message, ...(parts ? { parts } : {}) });
     before = [];
   }
-  for (const [i, request] of pending.entries()) rows.push({ kind: "pending", id: pendingKey(request), key: pendingKey(request), anchor: false, before: beforePending[i] ?? [], request });
-  if (live && !rows.length) rows.push({ kind: "live", id: "live", key: "live", anchor: false });
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (row?.kind === "pending" || (row?.kind === "message" && row.message.role === "user")) { rows[i] = { ...row, anchor: true }; break; }
-  }
+  for (const [i, request] of pending.entries()) rows.push({ kind: "pending", id: pendingKey(request), key: pendingKey(request), before: beforePending[i] ?? [], request });
+  if (live && !rows.length) rows.push({ kind: "live", id: "live", key: "live" });
   return rows;
 }
 
@@ -55,15 +50,6 @@ export function rowStamps(rows: readonly ChatRow[], hidden: (message: HistoryMes
   return rows.map((row) => row.kind === "message"
     ? { at: row.message.timestamp, empty: !row.before.length && !row.after.length && hidden(row.message) }
     : { at: row.kind === "pending" ? row.request.timestamp : undefined, late: true });
-}
-
-/**
- * The keys that may be scroll anchors: the rows the conversation opened with
- * (its first non-empty `keys`), less any this tab sent (`claimed`): a first
- * message into an empty conversation is followed like any other.
- */
-export function openingAnchors(keys: readonly string[], claimed: ReadonlySet<string>): ReadonlySet<string> {
-  return new Set(keys.filter((key) => !claimed.has(key)));
 }
 
 /**

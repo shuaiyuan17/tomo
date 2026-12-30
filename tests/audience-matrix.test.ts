@@ -35,7 +35,7 @@ import { CREDENTIAL_SCOPE_REFUSAL } from "../src/mcp/credential-tools.js";
 import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
 import { ASK_OWNER_REFUSAL } from "../src/mcp/question-tools.js";
-import { PROJECT_CREATE_REFUSAL, PROJECT_TOOL_REFUSAL } from "../src/mcp/project-tools.js";
+import { PROJECT_CREATE_REFUSAL, PROJECT_TOOL_REFUSAL, TASK_MOVE_REFUSAL } from "../src/mcp/project-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
 import { AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, PRIVATE_SOURCES, SEND_TARGET_KINDS, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
@@ -94,6 +94,7 @@ const TOOL_PROBES: Record<string, { args: Record<string, unknown>; refused: RegE
   project_list: { args: {}, refused: escape(PROJECT_TOOL_REFUSAL) },
   project_read: { args: { project: "space:c1" }, refused: escape(PROJECT_TOOL_REFUSAL) },
   ask_owner: { args: { question: "A probe?", options: [{ label: "Yes" }, { label: "No" }] }, refused: escape(ASK_OWNER_REFUSAL) },
+  task_move: { args: { id: "s1", to: "space:c1" }, refused: escape(TASK_MOVE_REFUSAL), onOwnersWord: true },
   browser_takeover: { args: { space: "probe", tab: "p1", reason: "a probe" }, refused: escape(TAKEOVER_NOT_OWN) },
   request_permission: { args: { path: "/opt/probe", access: "read", reason: "a probe" }, refused: anyOf(PERMISSION_NOT_SANDBOXED, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED) },
   ...Object.fromEntries(["task_spawn", "task_status", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {

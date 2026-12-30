@@ -14,6 +14,7 @@ import { sharedTomoDb } from "../src/db/index.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
 import { spacesDir } from "../src/spaces/store.js";
+import { webSessionId } from "../src/web/owner.js";
 
 // A question with options from ask_owner or task_ask, through the real Agent:
 // shown in the owner's chat as numbered text, and settled by the message they
@@ -351,6 +352,165 @@ describe("a task's question", () => {
     await waitingTask(`telegram:${GROUP}`);
     expect(states()).toEqual([]);
     expect(prompts(`telegram:${GROUP}`).join("\n") + peekPendingNotes(agent, `telegram:${GROUP}`).join("\n")).toContain('1. "Pay the deposit"');
+  });
+});
+
+describe("a task's question when the task is moved (task_move)", () => {
+  let moves = 0;
+  /** The owner asks for the move in their chat, and the main conversation makes it on that turn. */
+  const move = (task: string, to: string) => {
+    const text = `move it, please (${++moves})`;
+    return onOwnersTurn(text, text, () => call(DM, "task_move", { id: task, to }));
+  };
+  const click = (id: number, option: number) => web.answerDecision(id, { requestId: `00000000-0000-4000-8000-${String(900 + ++moves).padStart(12, "0")}`, option }).decision;
+  const decision = () => web.decisionsFor().at(-1)!;
+  const parent = (task: string) => agent.subsessions!.get(task)!.parentKey;
+  /** The question goes out and the task is moved on one turn: the owner's message came before the question, so it answers nothing. */
+  const askThenMove = (task: string, to: string) => {
+    const text = `ask me, then move it (${++moves})`;
+    return onOwnersTurn(text, text, async () => {
+      expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: false });
+      return call(DM, "task_move", { id: task, to });
+    });
+  };
+  async function withProject(): Promise<void> {
+    await boot();
+    agent.webSpaces()!.create("Launch", undefined, true);
+  }
+
+  it.each(["a digit", "a button"] as const)("into a project is taken back where it was shown: %s there picks nothing, and the project gets it in words", async (how) => {
+    await withProject();
+    const task = await waitingTask();
+    const moved = await askThenMove(task, PROJECT);
+    expect(moved, moved.text).toMatchObject({ isError: false });
+    const { id } = decision();
+    expect(parent(task)).toBe(PROJECT);
+    // The page's buttons fold with it.
+    expect(stateOf("Which venue?")).toBe("ended");
+    expect(decision()).toMatchObject({ id, state: "withdrawn" });
+    if (how === "a digit") {
+      await say("1");
+      expect(prompts(DM).at(-1)).not.toContain("The owner picked");
+    } else {
+      expect(click(id, 0)).toMatchObject({ state: "withdrawn" });
+    }
+    expect(picks()).toEqual([]);
+    expect(states()).toHaveLength(1);
+    // The project asks on its page, in words: ask_owner is not its tool.
+    await waitFor(() => expect(prompts(PROJECT).join("\n")).toContain("Which venue?\n\nOptions:\n1. \"Pay the deposit\"\n2. \"Hold off\""));
+    expect(prompts(PROJECT).join("\n")).not.toContain("ask_owner");
+    expect(agent.subsessions!.get(task)!.status).toBe("waiting");
+  });
+
+  it.each(["a digit", "a button"] as const)("out of a project is void there and asked again by the main conversation as it stands: %s picks it", async (how) => {
+    await withProject();
+    const task = await waitingTask(PROJECT);
+    // Kept with the project's name, and never shown: a project has no ask_owner, and the main conversation's does not reach its task.
+    expect(states()).toMatchObject([{ state: "open" }]);
+    expect(toolsOf(PROJECT).map((t) => t.name)).not.toContain("ask_owner");
+    expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: true, text: expect.stringContaining("is no sub-session of yours") });
+    expect(web.decisionsFor()).toEqual([]);
+    // So no digit picks it: the "pass the answer on first" refusal is the main conversation's own tasks' only.
+    await say("1");
+    expect(picks()).toEqual([]);
+    expect(states()).toMatchObject([{ state: "open" }]);
+    expect((await move(task, "main")).isError).toBe(false);
+    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["ended"]);
+    await waitFor(() => expect(prompts(DM).join("\n") + peekPendingNotes(agent, DM).join("\n")).toContain(`ask_owner with task "${task}" asks it as it stands`));
+    expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: false });
+    expect(shown()).toEqual(["Task “Find a venue”:\nWhich venue?\n1. Pay the deposit\n2. Hold off\nReply with a number, or just say."]);
+    if (how === "a digit") await say("2");
+    else expect(click(decision().id, 1)).toMatchObject({ state: "picked", picked: [1] });
+    await waitFor(() => expect(prompts(DM).at(-1)).toContain(`It was asked for sub-session ${task}`));
+    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["ended", "picked"]);
+    expect(picks()).toEqual(["Hold off"]);
+    expect(agent.subsessions!.relay(task, "Hold off.").ok).toBe(true);
+  });
+
+  it.each(["a digit", "a button"] as const)("when %s came first, the answer stands: the task stays until it is passed on, and nothing is asked twice", async (how) => {
+    await withProject();
+    const task = await waitingTask();
+    await call(DM, "ask_owner", { task });
+    let refused: { text: string; isError: boolean };
+    if (how === "a digit") {
+      // The move is tried on the very turn the pick is read.
+      refused = await onOwnersTurn("1", "The owner picked", () => call(DM, "task_move", { id: task, to: PROJECT }));
+    } else {
+      expect(click(decision().id, 0)).toMatchObject({ state: "picked" });
+      refused = await move(task, PROJECT);
+    }
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining(`Pass the answer on first (task_message ${task}), then move it. Nothing changed.`) });
+    expect(parent(task)).toBe(DM);
+    expect(stateOf("Which venue?")).toBe("picked");
+    expect(peekPendingNotes(agent, PROJECT)).toEqual([]);
+    // Passed on, the task no longer waits on it and moves; the project is not handed a question that was answered.
+    answer = (p, key) => (key === `task:${task}` && p.includes("Pay the deposit.") ? call(key, "task_finish", { report: "Booked." }).then(() => "") : undefined);
+    expect(agent.subsessions!.relay(task, "Pay the deposit.").ok).toBe(true);
+    await waitFor(() => expect(agent.subsessions!.get(task)!.status).toBe("finished"));
+    await waitFor(() => expect(agentInternals(agent).liveSessionManager.hasTurnInFlight?.(`task:${task}`) ?? false).toBe(false));
+    const moved = await move(task, PROJECT);
+    expect(moved, moved.text).toMatchObject({ isError: false });
+    expect(parent(task)).toBe(PROJECT);
+    expect(picks()).toEqual(["Pay the deposit"]);
+    await waitFor(() => expect(prompts(PROJECT).length).toBeGreaterThan(0));
+    expect(prompts(PROJECT).join("\n")).not.toContain("asks you (task_ask)");
+    expect(states()).toHaveLength(1);
+  });
+
+  it("still unread in a project goes along as one note, worded for the main conversation: ask_owner asks it as it stands", async () => {
+    await withProject();
+    // The project's turn never ends: what its task hands it stays unread.
+    answer = (_p, key) => (key === PROJECT ? new Promise<string>(() => {}) : undefined);
+    void web.receive({ requestId: "00000000-0000-4000-8000-000000000777", text: "think it over", targetId: webSessionId(PROJECT) });
+    await waitFor(() => expect(prompts(PROJECT).length).toBe(1));
+    const keep = answer;
+    const task = await waitingTask(PROJECT);
+    answer = keep;
+    const unread = peekPendingNotes(agent, PROJECT).filter((n) => n.includes("asks you (task_ask)"));
+    expect(unread).toHaveLength(1);
+    expect(unread[0]).not.toContain("ask_owner");
+    expect((await move(task, "main")).isError).toBe(false);
+    const seen = () => prompts(DM).join("\n") + peekPendingNotes(agent, DM).join("\n");
+    await waitFor(() => expect(seen()).toContain(`ask_owner with task "${task}" asks it as it stands`));
+    expect(seen().match(/asks you \(task_ask\)/g)).toHaveLength(1);
+    expect(peekPendingNotes(agent, PROJECT).join("\n")).not.toContain("asks you (task_ask)");
+  });
+
+  it("that the owner answered in words when they asked for the move is over there, and the project gets it again", async () => {
+    await withProject();
+    const task = await waitingTask();
+    await call(DM, "ask_owner", { task });
+    expect((await move(task, PROJECT)).isError).toBe(false);
+    expect(stateOf("Which venue?")).toBe("typed");
+    await waitFor(() => expect(prompts(PROJECT).join("\n")).toContain("asks you (task_ask):\nWhich venue?"));
+    await say("1");
+    expect(picks()).toEqual([]);
+  });
+
+  it("takes no digit or click in the conversation the task left, though the question was left open there", async () => {
+    await withProject();
+    const task = await waitingTask();
+    expect((await askThenMove(task, PROJECT)).isError).toBe(false);
+    const open = () => sharedTomoDb(mockConfig.dbPath).run("UPDATE owner_questions SET state = 'open', withdrawn = NULL");
+    open();
+    await say("1");
+    expect(stateOf("Which venue?")).toBe("ended");
+    open();
+    expect(click(decision().id, 0)).toMatchObject({ state: "withdrawn" });
+    expect(picks()).toEqual([]);
+  });
+
+  it("is not moved when the question cannot be taken back: nothing changes", async () => {
+    await withProject();
+    const task = await waitingTask();
+    const { OwnerQuestionStore } = await import("../src/owner-questions/store.js");
+    const withdraw = vi.spyOn(OwnerQuestionStore.prototype, "withdraw").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(await askThenMove(task, PROJECT)).toMatchObject({ isError: true, text: expect.stringContaining("could not be saved; nothing changed") });
+    withdraw.mockRestore();
+    expect(parent(task)).toBe(DM);
+    expect(stateOf("Which venue?")).toBe("open");
+    await say("2");
+    expect(picks()).toEqual(["Hold off"]);
   });
 });
 

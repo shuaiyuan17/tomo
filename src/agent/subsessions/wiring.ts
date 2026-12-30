@@ -27,7 +27,7 @@ import { createTaskBridgeHost } from "../acp/task-bridge-wiring.js";
 import { acpPlaceNow, createAcpBackend, removeAcpScratchNow } from "../acp/wiring.js";
 import type { LiveSessionManager } from "../live-session-manager.js";
 import { createManagedBackend } from "../managed/wiring.js";
-import type { PendingNotesQueue } from "../pending-notes-queue.js";
+import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "../pending-notes-queue.js";
 import { profileQuotaReading } from "../profile-usage.js";
 import type { SessionContext } from "../sdk-options.js";
 import type { createSessionRuntime } from "../session-runtime.js";
@@ -53,7 +53,7 @@ export interface SubsessionWiringDeps {
   quotaGate: QuotaGateReader;
   turnRunner: Pick<TurnRunner, "runTurn">;
   liveSessionManager: Pick<LiveSessionManager, "lastResult" | "stopTurn" | "hasTurnInFlight" | "closeToResume" | "hasLiveSession" | "stopTurnsForGood">;
-  pendingNotesQueue: Pick<PendingNotesQueue, "queueNoteWith" | "withdrawNote" | "hasNote" | "persistNow">;
+  pendingNotesQueue: Pick<PendingNotesQueue, "queueNoteWith" | "withdrawNote" | "hasNote" | "persistNow" | "moveNotesWith">;
   wakes: Pick<SubsessionWakes, "mirror" | "message">;
   opencodeTasks: ReturnType<typeof createSessionRuntime>["tasks"];
   taskScopeIsGroup: (key: string) => boolean;
@@ -304,6 +304,8 @@ export class SubsessionWiring {
     const bridges = createTaskBridgeHost(() => this.service, config.tomoHome);
     const acp = createAcpBackend(store, () => this.service, bridges);
     this.acpTasks = { backend: acp, bridges };
+    // A note written with a companion change, or moved, into the owner's conversation is the owner's alone there.
+    const forKey = (key: string, note: string): string => (isDmSessionKey(key) ? markOwnerAudience(note) : note);
     return new SubsessionService({
       store,
       config: () => config.subsessions,
@@ -333,10 +335,21 @@ export class SubsessionWiring {
       noticeOwner: (text) => this.deps.notifyOwner(text),
       ownerKey: () => this.deps.router.ownerSessionKey(),
       queuePendingNote: (key, note) => this.deps.queuePendingNote(key, isDmSessionKey(key) ? markOwnerAudience(note) : note),
-      queuePendingNoteWith: (key, note, also) => this.deps.pendingNotesQueue.queueNoteWith(key, isDmSessionKey(key) ? markOwnerAudience(note) : note, also),
+      queuePendingNoteWith: (key, note, also) => this.deps.pendingNotesQueue.queueNoteWith(key, forKey(key, note), also),
       withdrawPendingNote: (key, match) => this.deps.pendingNotesQueue.withdrawNote(key, match),
       questions: this.deps.questions,
       hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
+      movePendingNotes: (from, to, match, rewrite, add, also) => {
+        // A note a cut-short turn had taken keeps saying so where it goes: the owner may have been asked already.
+        const carried = (note: string): string => {
+          if (!note.startsWith(INTERRUPTED_NOTE_MARKER)) return forKey(to, rewrite(note));
+          return `${INTERRUPTED_NOTE_MARKER}\n${forKey(to, rewrite(note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "")))}`;
+        };
+        return this.deps.pendingNotesQueue.moveNotesWith(from, to, match, carried, (moved) => {
+          const added = add(moved);
+          return { from: added.from.map((n) => forKey(from, n)), to: added.to.map((n) => forKey(to, n)) };
+        }, also);
+      },
       persistPendingNotes: (key) => this.deps.pendingNotesQueue.persistNow(key),
       wakeScope: (parentKey, prompt, taskId) => {
         this.deps.enqueueForSession(parentKey, () => this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionReport"), taskId))

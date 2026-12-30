@@ -10,7 +10,7 @@ interface Line { element: Element; offset: number }
 /** Where everything was after the last change, and how far it is scrolled. */
 interface Place {
   lines: Line[]; top: number; height: number; room: number; scrollTop: number;
-  /** Pressed by its reader, who has not scrolled since. */
+  /** Pressed by its reader, or where the keyboard was put, and not scrolled since. */
   pressed?: Line;
   /** What a browser that scrolls by whole pixels could not put back: made up the next time, or many small changes would add up. */
   owed: number;
@@ -109,14 +109,17 @@ export class StoryScroll extends Component<StoryScrollProps> {
       }
       if (this.#due) this.#answer(scroller);
     };
-    // What is pressed stays under the pointer while it opens or closes, at the end of the page too.
+    // What is pressed stays under the pointer while it opens or closes, at the end of the page too. So does what the
+    // keyboard is put on: a report led to on a page too short to have scrolled is being read, though the page is at its top.
     const pressed = (event: Event) => {
       const button = event.target instanceof Element ? event.target.closest("button") : null;
+      if (button && !this.#place) this.#look(scroller);
       if (button && this.#place) this.#place.pressed = { element: button, offset: button.getBoundingClientRect().top - this.#place.top + this.#place.scrollTop };
     };
     scroller.addEventListener("scroll", scrolled, { passive: true });
     scroller.addEventListener("click", pressed, true);
-    this.#unwatch = () => { sizes.disconnect(); scroller.removeEventListener("scroll", scrolled); scroller.removeEventListener("click", pressed, true); };
+    scroller.addEventListener("focusin", pressed);
+    this.#unwatch = () => { sizes.disconnect(); scroller.removeEventListener("scroll", scrolled); scroller.removeEventListener("click", pressed, true); scroller.removeEventListener("focusin", pressed); };
   }
   override componentWillUnmount(): void { this.#unwatch?.(); }
 

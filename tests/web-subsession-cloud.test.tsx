@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RunsOn } from "../web/src/task-story-view.js";
+import { SubsessionView } from "../web/src/subsession-view.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { RowCard } from "../web/src/row-card.js";
 import { i18n } from "../web/src/i18n/index.js";
@@ -10,10 +10,8 @@ import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
 import { taskRecord } from "./helpers/subsession-record.js";
 
 // A cloud task (Claude Managed Agents) shows a cloud next to its model name, in the rail and in its opened view.
-/** What an opened task runs on, at the foot of what it is now. */
-function OpenedRunsOn({ task }: { task: WebSubsession }) {
-  return <RunsOn task={task} detail={{ ...task, brief: "Do it.", conversation: [] }} />;
-}
+/** An opened task's page before its detail is read: its header, which says what it runs on. */
+const opened = (task: WebSubsession) => renderToStaticMarkup(<SubsessionView summary={task} revision={1} onBack={() => {}} />);
 
 describe("cloud tasks in the web UI", () => {
   const task = (over: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s3", title: "Read a README", status: "active", working: true,
@@ -34,10 +32,10 @@ describe("cloud tasks in the web UI", () => {
 
   it("marks it in the opened task too, where it says what it runs on", async () => {
     await i18n.changeLanguage("zh-Hans");
-    const view = renderToStaticMarkup(<OpenedRunsOn task={cloud} />);
+    const view = opened(cloud);
     expect(view).toContain("data-cloud");
     expect(view).toContain("在云端运行");
-    expect(renderToStaticMarkup(<OpenedRunsOn task={task()} />)).not.toContain("data-cloud");
+    expect(opened(task())).not.toContain("data-cloud");
     await i18n.changeLanguage("en");
   });
 

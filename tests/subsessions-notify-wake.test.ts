@@ -16,7 +16,8 @@ function harness() {
   });
   const hand = (name: string) => { queue.set("dm:owner", [...(queue.get("dm:owner") ?? []), note(name)]); };
   const readAll = () => { queue.set("dm:owner", []); };
-  return { limiter, wakes, hand, readAll, close: () => { open = false; } };
+  const handTo = (key: string, name: string) => { queue.set(key, [...(queue.get(key) ?? []), note(name)]); };
+  return { limiter, wakes, hand, handTo, readAll, close: () => { open = false; } };
 }
 
 const task = { id: "s1", parentKey: "dm:owner" };
@@ -70,6 +71,22 @@ describe("NotifyWakeLimiter", () => {
     h.hand("a");
     expect(h.limiter.wake(task, "a")).toBeUndefined();
     expect(h.wakes).toEqual([]);
+  });
+
+  it("a held wake follows a task that moved: the end of its window wakes the conversation it answers to now", () => {
+    const h = harness();
+    h.hand("a");
+    h.limiter.wake(task, "a");
+    h.readAll();
+    h.hand("b");
+    expect(h.limiter.wake(task, "b")).toBeDefined();
+    // The task moves, and its unread note with it.
+    h.readAll();
+    h.handTo("space:c1", "b");
+    h.limiter.moved("s1", "space:c1");
+    h.limiter.moved("s9", "space:c1");
+    vi.advanceTimersByTime(NOTIFY_WAKE_WINDOW_MS);
+    expect(h.wakes).toEqual(["dm:owner", "space:c1"]);
   });
 
   it("windows are per task", () => {

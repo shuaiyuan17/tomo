@@ -94,7 +94,7 @@ const TOOL_PROBES: Record<string, { args: Record<string, unknown>; refused: RegE
   project_list: { args: {}, refused: escape(PROJECT_TOOL_REFUSAL) },
   project_read: { args: { project: "space:c1" }, refused: escape(PROJECT_TOOL_REFUSAL) },
   ask_owner: { args: { question: "A probe?", options: [{ label: "Yes" }, { label: "No" }] }, refused: escape(ASK_OWNER_REFUSAL) },
-  task_move: { args: { id: "s1", to: "space:c1" }, refused: escape(TASK_MOVE_REFUSAL) },
+  task_move: { args: { id: "s1", to: "space:c1" }, refused: escape(TASK_MOVE_REFUSAL), onOwnersWord: true },
   browser_takeover: { args: { space: "probe", tab: "p1", reason: "a probe" }, refused: escape(TAKEOVER_NOT_OWN) },
   request_permission: { args: { path: "/opt/probe", access: "read", reason: "a probe" }, refused: anyOf(PERMISSION_NOT_SANDBOXED, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED) },
   ...Object.fromEntries(["task_spawn", "task_status", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatStartEvent } from "../src/agent/subsessions/prompt.js";
@@ -65,6 +65,16 @@ describe("where a project and its tasks are told the folder is", () => {
     symlinkSync(join(workspace, "memory", "private"), folder("c1"));
     expect(ensureProjectFiles(workspace, "c1")).toBe(false);
     expect(spaceContextFor(store, workspace, "space:c1")!.staticPrompt).not.toContain("Files: project-files");
+  });
+
+  it("makes nothing behind a link: with project-files itself a link, the place it points to gains no folder", () => {
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(workspace, PROJECT_FILES_DIR));
+    expect(ensureProjectFiles(workspace, "c1")).toBe(false);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(spaceContextFor(store, workspace, "space:c1")!.staticPrompt).not.toContain("Files: project-files");
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 
   it("is in the start message of a project's own local task, and of no other task", () => {

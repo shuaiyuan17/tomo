@@ -27,9 +27,13 @@ export function projectFilesPath(spaceId: string): string {
  */
 export function ensureProjectFiles(workspaceDir: string, spaceId: string): boolean {
   try {
-    const dir = join(realpathSync.native(workspaceDir), projectFilesPath(spaceId));
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    return lstatSync(dir).isDirectory() && realpathSync.native(dir) === dir;
+    const workspace = realpathSync.native(workspaceDir);
+    // One level at a time, each a real directory before the next is made: nothing is made behind a link.
+    for (const dir of [join(workspace, PROJECT_FILES_DIR), join(workspace, projectFilesPath(spaceId))]) {
+      try { mkdirSync(dir, { mode: 0o700 }); } catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
+      if (!lstatSync(dir).isDirectory() || realpathSync.native(dir) !== dir) return false;
+    }
+    return true;
   } catch (err) {
     log.warn({ err, spaceId }, "Could not make the project's files folder");
     return false;

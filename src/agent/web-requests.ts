@@ -5,6 +5,7 @@
  */
 import { log } from "../logger.js";
 import type { OwnerRouter } from "../router.js";
+import type { OwnerQuestion } from "../owner-questions/store.js";
 import type { SessionStore } from "../sessions/index.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 
@@ -23,6 +24,24 @@ export function recordedWebRequests(router: Pick<OwnerRouter, "resolve">, sessio
     // Found as none: each keeps its interrupted text, the safe side.
     log.warn({ err }, "Could not read the owner's transcript to match browser requests; treating them as not recorded");
     return new Set();
+  }
+}
+
+/**
+ * Is the browser request that answered `question` in the conversation it was
+ * asked in? Undefined when that cannot be told: "no" takes the question's own
+ * record among what was read, since the answer's comes after it. The recent
+ * tail alone, or nothing (as a transcript that cannot be opened reads), is no
+ * evidence that the answer is missing.
+ */
+export function answerRecorded(sessions: Pick<SessionStore, "get">, question: Pick<OwnerQuestion, "id" | "conversation">, request: string): boolean | undefined {
+  try {
+    const { messages } = sessions.get(question.conversation);
+    if (messages.some((m) => m.role === "user" && (m.requestId === request || m.picked?.id === question.id))) return true;
+    return messages.some((m) => m.asks === question.id) ? false : undefined;
+  } catch (err) {
+    log.warn({ err, id: question.id }, "Could not read whether the answer to a question arrived; it stays answered");
+    return undefined;
   }
 }
 

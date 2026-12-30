@@ -18,6 +18,7 @@ import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { textResult } from "./define-tool.js";
 import { OWN_THREAD_CALL } from "../runtime/types.js";
 import type { ProjectMessages } from "../agent/project-messages.js";
+import type { ProjectNotes } from "../agent/project-notes.js";
 import type { AskOwner } from "./subsession-tools.js";
 
 /** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`toolPorts` in agent/agent-parts.ts). */
@@ -39,6 +40,8 @@ export interface TomoToolPorts {
   subsessions: SubsessionService | undefined;
   /** The owner's projects, as their main conversation reaches them (agent/project-messages.ts). */
   projects: Pick<ProjectMessages, "create" | "list" | "read" | "send">;
+  /** A project's notes for the main conversation, and its one answer to each (agent/project-notes.ts). */
+  projectNotes: Pick<ProjectNotes, "reply" | "toMain">;
   /** ask_owner (agent/owner-questions.ts). */
   questions: Pick<OwnerQuestions, "ask">;
   permissionBroker: PermissionBroker;
@@ -83,6 +86,8 @@ export interface CallerScope extends TomoToolPorts {
   groupOf: (bar: PrivateMemoryBar) => string | undefined;
   /** The owner's own DM, this call made by the session's own thread on a turn a message of the owner's is part of, no group in it. Asked once per call (`extra`: the tool handler's). */
   onOwnersMessage: (extra: unknown) => boolean;
+  /** The owner's own DM, this call made by the session's own thread on a turn no group has a part in, whatever started it. Asked once per call. */
+  onOwnThread: (extra: unknown) => boolean;
   /** Judged by the turn's group, also on the owner's session; undefined when no single group can be asked. */
   askOwner: AskOwner;
   /** `askOwner` for task_spawn, which can also be asked about for a turn several chats share, when each group in it may ask. */
@@ -102,6 +107,9 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
     const groupKey = bar ? groupOf(bar) : undefined;
     return groupKey ? [groupKey] : undefined;
   };
+  // A subagent may have been started by a turn the owner had no part in: a call not known to be the thread's own counts as one.
+  const onOwnThread = (extra: unknown): boolean => ownerSession && turns.isOwnAudienceTurn(key)
+    && (extra === OWN_THREAD_CALL || turns.takeMainThreadCall(key, callIdOf(extra)));
   const askingAs = (askingGroups: () => string[] | undefined): AskOwner => async (request, run) => {
     const [groupKey, ...otherGroups] = askingGroups() ?? [];
     // Judged with the limits of every group in the turn (barredGroupAccess).
@@ -126,9 +134,8 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
     scheduleScope: () => (fullAccessTurn() ? key : turns.scopedCallerKey(key)),
     barFor,
     groupOf,
-    // A subagent may have been started by a turn the owner had no part in: a call not known to be the thread's own counts as one.
-    onOwnersMessage: (extra) => ownerSession && turns.isOwnAudienceTurn(key)
-      && (extra === OWN_THREAD_CALL || turns.takeMainThreadCall(key, callIdOf(extra))) && turns.hasOwnerMessage(key),
+    onOwnersMessage: (extra) => onOwnThread(extra) && turns.hasOwnerMessage(key),
+    onOwnThread,
     askOwner: askingAs(askingGroup),
     askOwnerToSpawn: askingAs(() => askingGroup() ?? (barFor() ? turns.liveGroups(key) : undefined)),
   };

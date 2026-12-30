@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { plainWords } from "../markdown-plain.js";
 import { MemoryReadError, type MemoryReader, type MemoryScan } from "../workspace/memory-reader.js";
 import {
   coreSize, descriptionProblem, isArchiveMemoryPath, isCoreMemoryPath, isIncomingMemoryPath, isJournalMemoryPath, isPeopleMemoryPath,
@@ -54,28 +55,6 @@ const topOf = (path: string) => {
 };
 const clip = (text: string) => Array.from(text).length > CLIP ? Array.from(text).slice(0, CLIP - 1).join("") + "…" : text;
 
-/** What of one line is read for its words: far more than a card shows, and little enough that unmatched marks cost nothing. */
-const LINE_READ = 2_000;
-/**
- * Emphasis marks round words, never the `*` or `_` of a sum, a name or a path: `2**10`, `*.png`,
- * `snake_case`, `__init__.py` and `src/__tests__/x` stay as written.
- */
-const STRONG = /(?:(?<![A-Za-z0-9*])\*\*|(?<=[A-Za-z0-9])\*\*(?![A-Za-z0-9]))(?=\S)(.+?)(?<=\S)\*\*|~~(?=\S)(.+?)(?<=\S)~~|(?<![\p{L}\p{N}_/])__(?=\S)(.+?)(?<=\S)__(?!\.?[\p{L}\p{N}_]|\/)/gu;
-const SOFT = /(?<![\p{L}\p{N}*])\*(?![\s./*])([^*]+?)(?<=\S)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_/])_(?=[^\s_])([^_]+?)(?<=\S)_(?!\.?[\p{L}\p{N}_]|\/)/gu;
-/**
- * One markdown line as the plain words a card shows: no list marker, task box or quote mark, a link or a
- * picture by its text, emphasis without its marks, code without its backticks (and left as written).
- */
-function plainWords(line: string): string {
-  const code: string[] = [];
-  // Code is set aside first, so a mark round it goes and a mark in it stays.
-  let words = line.slice(0, LINE_READ).replace(/[\uE000\uE001]/g, "").replace(/`([^`]+)`/g, (_all, held: string) => `\uE000${code.push(held) - 1}\uE001`)
-    .replace(/^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
-  const inner = (_all: string, ...held: unknown[]) => held.slice(0, 3).find((part): part is string => typeof part === "string") ?? "";
-  // Twice: `***both***` is one mark inside another.
-  for (let i = 0; i < 2; i++) words = words.replace(STRONG, inner).replace(SOFT, inner);
-  return words.replace(/\uE000(\d+)\uE001/g, (_all, i: string) => code[Number(i)] ?? "").trim();
-}
 /** The first `count` lines that still say something as plain words; the rest of a long file is not read for them. */
 function firstWords(lines: string[], count: number, keep: (words: string) => boolean = () => true): string[] {
   const out: string[] = [];

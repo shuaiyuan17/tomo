@@ -116,9 +116,9 @@ export function subsessionWork(tasks: readonly WebTask[], subsessionId: string):
   return { rows, running: rows.filter(atWork).length, ...(latest ? { latest } : {}) };
 }
 
-/** What one task started itself (not what those started in turn), as rows, for its own view. Watchers only with `showAmbient`. */
+/** What one task started itself (not what those started in turn), as rows, for its own view; `parent` may have left `tasks`. Watchers only with `showAmbient`. */
 export function startedRows(tasks: readonly WebTask[], parent: WebTask, showAmbient: boolean): TaskRow[] {
-  return rowsOf(tasks.filter((task) => task.sessionId === parent.sessionId && task.subsessionId === parent.subsessionId && (showAmbient || !task.ambient || task.taskId === parent.taskId)), parent.taskId);
+  return rowsOf([parent, ...tasks.filter((task) => task.sessionId === parent.sessionId && task.subsessionId === parent.subsessionId && task.taskId !== parent.taskId && (showAmbient || !task.ambient))], parent.taskId);
 }
 
 /** A row of the rail with the conversation it belongs to (`place`: named for any but the owner's own). */
@@ -216,12 +216,13 @@ function unreached(list: readonly WebTask[], roots: readonly WebTask[], children
 
 /**
  * The topbar badge: the rows of the rail that are at work, so the number is what the list shows. A task
- * with something it started still running is one, however many it started; watchers are none.
+ * with something it started still running is one, however many it started; watchers count only
+ * while the rail shows them (`showAmbient`).
  * Not a sub-session's own: the sub-session is counted once, as itself.
  */
-export function runningCount(tasks: WebTask[]): number {
+export function runningCount(tasks: WebTask[], showAmbient: boolean): number {
   let count = 0;
-  for (const list of bySession(tasks.filter((task) => !task.ambient && task.subsessionId === undefined)).values()) count += rowsOf(list).filter(atWork).length;
+  for (const list of bySession(tasks.filter((task) => (showAmbient || !task.ambient) && task.subsessionId === undefined)).values()) count += rowsOf(list).filter(atWork).length;
   return count;
 }
 

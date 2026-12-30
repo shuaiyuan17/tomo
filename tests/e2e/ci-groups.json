@@ -1,6 +1,6 @@
 {
   "shelf": ["shelf"],
-  "chat": ["chat", "chat-glide", "small-transitions"],
+  "chat": ["chat", "chat-glide", "small-transitions", "question"],
   "home": ["home", "home-real", "home-models", "message-menu", "composer-accept"],
   "panel": ["subsessions-panel", "chat-long", "shelf-sandbox", "study-cron"],
   "media": ["chat-history", "chat-media", "stale-chunks", "takeover"],

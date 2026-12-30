@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { linkKind, LINK_URL_MAX, type AppleMusicLink } from "../link-kind.js";
-import type { WebLinkPreview } from "../protocol.js";
+import type { WebLinkPreview } from "../link-preview-protocol.js";
 import { clean, decodeHtml, dropEmpty, headEnded, readPageMeta, type PageMeta } from "./html-meta.js";
 import { acceptAudio, acceptImage, AUDIO_MAX_BYTES, checkedAudio, checkedImage, IMAGE_MAX_BYTES } from "./media.js";
 import { applePlace, googlePlace, type Place } from "./places.js";

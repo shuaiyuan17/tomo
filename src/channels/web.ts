@@ -32,6 +32,8 @@ import type { ModelSwitchOutcome, ModelSwitchRefusal } from "../agent/model-swit
 import type { WebSpaceCreated, WebSpaceInstructions } from "../web/space-protocol.js";
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsession, WebSubsessionDetail, WebSubsessionDoneResult, WebSubsessionList, WebSubsessionMessageResult } from "../web/protocol.js";
 import type { WebCredentialRequest, WebCredentialResult, WebCredentialSubmit, WebHome, WebModelChangeResult, WebModelView, WebPermissionDecision, WebPermissionRequest, WebPermissionResult, WebPermissionRevokeResult, WebVoiceSettings } from "../web/protocol.js";
+import type { WebDecision, WebDecisionAnswer, WebDecisionResult } from "../web/decision-protocol.js";
+import { choiceMessage, decisionView, type WebQuestionAccess } from "./web-decisions.js";
 import type { WebTakeover, WebTakeoverEnding, WebTakeoverTarget } from "../web/takeover-protocol.js";
 import { modelLabel } from "../models.js";
 import type { PushDevice } from "../push/device.js";
@@ -39,7 +41,7 @@ import type { PushService } from "../push/service.js";
 import { shelfRefAt } from "../shelf/ask.js";
 import type { ShelfRef } from "../shelf/files.js";
 import { todoRef } from "./todo-ask.js";
-import { audioFiles, filedFiles, hasMoreThanPictures, pictureRefusal, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
+import { audioFiles, choiceDigest, filedFiles, hasMoreThanPictures, isClick, pictureRefusal, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
 import { canSeeTodo } from "../todos/format.js";
 import { TodoStore, TodoStoreError, type TodoItem } from "../todos/store.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";
@@ -283,6 +285,8 @@ export interface WebChannelOptions {
   credentials?: WebCredentialAccess;
   /** The permission broker's cards; absent: 409 on an answer. */
   permissions?: WebPermissionAccess;
+  /** The owner's questions with options; absent: none is shown or answered. */
+  questions?: WebQuestionAccess;
   /** The browser takeover card; absent: no takeover can be asked for or answered. */
   takeovers?: WebTakeoverAccess;
   /** The owner's sub-sessions (Tasks rail, and writing to one); absent: sub-sessions are off. */
@@ -365,6 +369,7 @@ export class WebChannel implements Channel {
   private readonly homeAccess: WebHomeAccess | undefined;
   private readonly credentials: WebCredentialAccess | undefined;
   private readonly permissions: WebPermissionAccess | undefined;
+  private readonly questions: WebQuestionAccess | undefined;
   private readonly takeovers: WebTakeoverAccess | undefined;
   private readonly push: WebPushAccess | undefined;
   private readonly subsessionAccess: WebSubsessionAccess | undefined;
@@ -393,6 +398,7 @@ export class WebChannel implements Channel {
     this.credentials = options.credentials;
     this.permissions = options.permissions;
     this.takeovers = options.takeovers;
+    this.questions = options.questions;
     this.push = options.push;
     this.subsessionAccess = options.subsessions;
     this.models = options.models;
@@ -421,8 +427,12 @@ export class WebChannel implements Channel {
     this.owner = owner;
     this.ownerId = this.owner ? webSessionId(ownerSessionKey(this.owner)) : null;
     this.unsubscribe = this.bus.subscribe((event) => this.observe(event));
+    this.questions?.onChange((view) => {
+      const sessionId = this.sessionId(view.conversation);
+      if (sessionId) this.publishQuietly({ type: "decision", decision: decisionView(view, sessionId) });
+    });
     this.journal = options.journal;
-    if (this.journal) this.restore(this.journal);
+    if (this.journal) { this.restore(this.journal); this.reopenCutOff(); }
     if (options.reactionsPath) this.loadReactions(options.reactionsPath);
     // Uploads claimed when the last run stopped: recorded ones go, the rest return to staging.
     if (this.uploads) recoverClaims(this.uploads.dir, (requestId) => this.receipts.has(requestId));
@@ -465,6 +475,7 @@ export class WebChannel implements Channel {
     this.state(messageId, outcome);
     receipt.settled = true;
     this.clearRequestText(receipt);
+    this.questions?.notArrived({ id: messageId, refused: outcome === "refused" });
   }
   onCommand(_handler: CommandHandler): void { /* No command endpoint; chat remains ordinary Agent input. */ }
 
@@ -551,6 +562,7 @@ export class WebChannel implements Channel {
     try {
       const accepted = await handoff;
       if (!accepted) { this.state(requestId, "refused"); throw new WebError(503, "ingress_refused"); }
+      if (this.questions?.pickedBy(requestId)) request.picked = true;
       this.events.publish({ type: "request", request: { ...request } });
       return { ...request };
     } catch (err) {
@@ -558,6 +570,7 @@ export class WebChannel implements Channel {
       if (request.state !== "refused") this.state(requestId, "unknown");
       this.receipts.get(requestId)!.settled = true;
       this.clearRequestText(this.receipts.get(requestId)!);
+      this.questions?.notArrived({ id: requestId, refused: request.state === "refused" });
       throw err instanceof WebError ? err : new WebError(503, "handoff_failed");
     } finally { this.handoffs.delete(handoff); }
   }
@@ -566,7 +579,7 @@ export class WebChannel implements Channel {
    * Whether a message can be taken now, and where it goes: the space it is written in (absent: the owner's DM).
    * `picturesOnly`: a space that is no project, with no tool to read a file; a picture is in the message itself.
    */
-  private admittedTarget(input: MessageInput): { space: string | undefined; ownerId: string; picturesOnly: boolean } {
+  private admittedTarget(input: Pick<MessageInput, "targetId" | "files" | "refiled" | "shelf" | "todo">): { space: string | undefined; ownerId: string; picturesOnly: boolean } {
     if (this.closed || this.tornDown || !this.handler) throw new WebError(503, "ingress_closed");
     if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
     const space = input.targetId !== undefined && input.targetId !== this.ownerId ? this.writableSpace(input.targetId) : undefined;
@@ -574,6 +587,62 @@ export class WebChannel implements Channel {
     if (picturesOnly && hasMoreThanPictures(input)) throw new WebError(400, "space_attachments");
     if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
     return { space, ownerId: this.ownerId, picturesOnly };
+  }
+
+  /** The owner's questions `ids` names, of conversations the page may show; without `ids`, the open ones and the latest. */
+  decisionsFor(ids?: readonly number[]): WebDecision[] {
+    let views;
+    try { views = this.questions?.views(ids) ?? []; } catch (err) {
+      log.warn({ err }, "The owner's questions could not be read for the web");
+      throw new WebError(503, "decisions_unavailable");
+    }
+    return views.flatMap((view) => { const sessionId = this.sessionId(view.conversation); return sessionId ? [decisionView(view, sessionId)] : []; });
+  }
+
+  private decision(id: number): WebDecision {
+    const [decision] = this.decisionsFor([id]);
+    if (!decision) throw new WebError(404, "decision_unknown");
+    return decision;
+  }
+
+  /**
+   * The owner's click on an option: a request like any message of theirs, with
+   * the label from the store. A question that is over stays as it was settled,
+   * and is returned so. Nothing here waits, so no other answer comes between
+   * the look and the pick.
+   */
+  answerDecision(id: number, input: WebDecisionAnswer): WebDecisionResult {
+    const { ownerId } = this.admittedTarget({});
+    const { requestId, option } = input;
+    const digest = choiceDigest(id, option);
+    const previous = this.receipts.get(requestId);
+    if (previous && previous.digest !== digest) throw new WebError(409, "request_id_conflict");
+    const decision = this.decision(id);
+    const label = decision.options[option]?.label;
+    if (label === undefined) throw new WebError(400, "invalid_answer");
+    if (previous || decision.state !== "open") return { decision };
+    this.makeRoom(0);
+    const request: WebRequest = { requestId, state: "queued", sessionId: ownerId, timestamp: this.now(), responseTurnId: requestId, picked: true };
+    const receipt: Receipt = { digest, request, settled: false };
+    this.receipts.set(requestId, receipt);
+    try { this.journal?.recordReceived(requestId, digest, label, request.timestamp!); } catch (err) {
+      log.warn({ err, requestId }, "A pick could not be recorded; refused");
+      this.receipts.delete(requestId);
+      throw new WebError(503, "persist_failed");
+    }
+    let outcome: "taken" | "over" | "refused" | "unknown" = "unknown";
+    try { outcome = this.questions!.choose(this, choiceMessage(input, label), id, option); } catch (err) { log.warn({ err, id }, "A pick could not be taken"); }
+    if (outcome === "taken") {
+      this.events.publish({ type: "request", request: { ...request } });
+      return { decision: this.decision(id) };
+    }
+    // No page was told of this request, and none needs to be: its own page hears it from the answer.
+    this.journal?.recordState(requestId, outcome === "unknown" ? "unknown" : "refused");
+    this.receipts.delete(requestId);
+    this.questions!.notArrived({ id: requestId, refused: outcome !== "unknown" });
+    const after = this.decision(id);
+    if (after.state === "open") throw new WebError(503, "ingress_refused");
+    return { decision: after };
   }
 
   /** Refuses a new request the snapshot has no room for; at the receipt cap, the oldest settled one the owner is not owed goes. */
@@ -707,8 +776,15 @@ export class WebChannel implements Channel {
       ...(this.reactions.size ? { reactions: Object.fromEntries(this.reactions) } : {}),
       ...(this.credentialRequest() ? { credentialRequest: this.credentialRequest() } : {}),
       ...(this.permissionRequests().length ? { permissionRequests: this.permissionRequests() } : {}),
+      ...this.snapshotDecisions(),
       ...(this.takeoverViews().length ? { takeovers: this.takeoverViews() } : {}),
       ...(this.push?.available() ? { push: { available: true } } : {}) };
+  }
+
+  /** Unreadable: left out, and the page goes by its history. */
+  private snapshotDecisions(): { decisions?: WebDecision[] } {
+    if (!this.questions) return {};
+    try { return { decisions: this.decisionsFor() }; } catch { return {}; }
   }
 
   registerPushDevice(device: PushDevice): { ok: true } {
@@ -1402,6 +1478,18 @@ export class WebChannel implements Channel {
       if (!note(items, chat)) continue;
       try { this.journal?.markNotified(items.map((e) => e.requestId)); } catch { /* Not recorded: the next start repeats it. */ }
     }
+  }
+  /** Picks a restart cut off open their question again. That is all the owner needs to see, so neither a bubble nor a notice tells of them. */
+  private reopenCutOff(): void {
+    if (!this.questions || this.journalUnavailable) return;
+    const requestIds = this.questions.reopenUnread([...this.receipts.values()].filter(({ request }) => request.state !== "completed")
+      .map(({ digest, request }) => ({ id: request.requestId, refused: request.state === "refused", click: isClick(digest) })));
+    const told = this.unnotifiedAtStart.filter((entry) => requestIds.includes(entry.requestId));
+    for (const id of requestIds) {
+      try { this.resolveInterrupted(id, "dismissed"); } catch { /* Kept as a message the owner can send again. */ }
+    }
+    for (const entry of told) this.unnotifiedAtStart.splice(this.unnotifiedAtStart.indexOf(entry), 1);
+    try { this.journal?.markNotified(told.map((entry) => entry.requestId)); } catch { /* The next start tells of it. */ }
   }
   /** Interrupted requests (this run's restart or earlier ones) still awaiting the owner. */
   interruptedAwaiting(): string[] {

@@ -23,6 +23,9 @@ import { MachineMonitor } from "../src/machine/monitor.js";
 import { HomeService } from "../src/home/service.js";
 import { UsageCache } from "../src/web/usage.js";
 import { fetchUsage } from "../src/agent/usage.js";
+import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
+import { OWN_THREAD_CALL } from "../src/runtime/types.js";
+import { WEB_DECISION_STATES } from "../src/web/decision-protocol.js";
 import { watchBus } from "../src/watch/bus.js";
 import { formatGroupLineHead, formatGroupTag } from "../src/agent/inbound-markers.js";
 import type { HistoryMessage, RequestState, WebSession, WebSubsessionStatus, WebTask } from "../src/web/protocol.js";
@@ -183,6 +186,7 @@ const SUBSESSION_STATUSES = all({ queued: true, active: true, waiting: true, fin
 /** Per endpoint: what its responses' paths are, beyond plain JSON. */
 const RULES: Record<string, Rules> = {
   "GET /api/v1/bootstrap": { maps: ["$.reactions", "$.suggestions"], enums: { "$.sessions[].kind": SESSION_KINDS, "$.sessions[].attachments": ATTACHMENT_KINDS } },
+  "POST /api/v1/decisions/:id/answer": { enums: { "$.decision.state": WEB_DECISION_STATES } },
   "GET /api/v1/sessions": { enums: { "$.sessions[].kind": SESSION_KINDS, "$.sessions[].attachments": ATTACHMENT_KINDS } },
   "GET /api/v1/sessions/:id/messages": { maps: ["$.messages[].pictureSizes"], enums: { "$.messages[].role": ROLES } },
   "GET /api/v1/messages/:id": { enums: { "$.state": REQUEST_STATES } },
@@ -318,6 +322,7 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     push: agent.push,
     home: { view: () => home.web(), snapshot: (input) => home.deliverSnapshot(input) },
     subsessions: agent.webSubsessions(),
+    questions: agent.webQuestions(),
   });
   agent.addChannel(channel);
   agent.addChannel(new MockChannel("telegram"));
@@ -429,6 +434,16 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     await vi.waitFor(() => expect(channel.snapshot().tasks.length).toBeGreaterThan(0), { timeout: 5_000, interval: 20 });
     await read("GET /api/v1/sessions/:id/tasks/:taskId/command", `/api/v1/sessions/${OWNER_ID}/tasks/bash1/command`);
 
+    // Questions with options, put to the owner in the app: one is open as the stream below starts.
+    const askOwner = async (args: Record<string, unknown>) => {
+      const tools = (createTomoInternalMcpServer(agent.toolPorts, OWNER_KEY) as unknown as { tools: Array<{ name: string; handler: (args: unknown, extra: unknown) => Promise<{ isError?: boolean; content: unknown }> }> }).tools;
+      const asked = await tools.find((tool) => tool.name === "ask_owner")!.handler(args, OWN_THREAD_CALL);
+      expect(asked.isError, JSON.stringify(asked.content)).not.toBe(true);
+      return channel.decisionsFor().at(-1)!.id;
+    };
+    const choices = [{ label: "Merge now" }, { label: "Wait for the docs", detail: "tomorrow at the earliest" }];
+    await askOwner({ question: "Which day?", options: choices, recommended: 1 });
+
     // The stream as a first login opens it, while the suggestion stands (the next turn takes it back).
     const first = openStream(web, "?bootstrap=1");
     await vi.waitFor(() => expect(first.text()).toContain("event: bootstrap"), { timeout: 5_000, interval: 20 });
@@ -489,6 +504,18 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     await read("GET /api/v1/subsessions/:id", "/api/v1/subsessions/s3?groups=1");
     await write("POST /api/v1/subsessions/:id/messages", "POST", "/api/v1/subsessions/s1/messages?groups=1", { requestId: randomUUID(), text: "Yes, a draft" });
     await write("POST /api/v1/subsessions/:id/done", "POST", "/api/v1/subsessions/s2/done?groups=1", { report: finished.reportSeq });
+
+    // The questions: a task's one picked, one of Tomo's own answered in words before a late pick, one open.
+    expect(service.spawn(OWNER_KEY, { title: "Cut the release", brief: "Cut it." }).ok).toBe(true);
+    await vi.waitFor(() => expect(service.get("s4")?.lastTurnAt).toBeDefined(), { timeout: 10_000, interval: 20 });
+    expect((await service.ask("task:s4", "Merge it?", { options: choices })).ok).toBe(true);
+    const ofTask = await askOwner({ task: "s4" });
+    await write("POST /api/v1/decisions/:id/answer", "POST", `/api/v1/decisions/${ofTask}/answer`, { requestId: randomUUID(), option: 1 });
+    const inWords = await askOwner({ question: "Which venue?", options: choices, recommended: 1 });
+    await send({ text: "Neither, keep looking" });
+    await write("POST /api/v1/decisions/:id/answer", "POST", `/api/v1/decisions/${inWords}/answer`, { requestId: randomUUID(), option: 0 });
+    await askOwner({ question: "Which caterer?", options: choices });
+    await read("GET /api/v1/sessions/:id/messages", `/api/v1/sessions/${OWNER_ID}/messages`);
 
     // Home and Now: the room once its file is broken (the last good scene, with the problem).
     writeFileSync(join(mockConfig.workspaceDir, "home", "scene.json"), "{ not json");

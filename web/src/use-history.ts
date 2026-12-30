@@ -17,9 +17,9 @@ function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
   return !!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
-/** Every field of a message but `toolsUsed` (a list), `group`, `pictureSizes` and `said` (objects). A record, so a field added to the protocol does not compile until it is compared here. */
+/** Every field of a message but `toolsUsed` (a list), `group`, `pictureSizes`, `said`, `decision` and `picked` (objects). A record, so a field added to the protocol does not compile until it is compared here. */
 const SCALARS = Object.keys({ id: 0, role: 0, content: 0, timestamp: 0, channel: 0, requestId: 0, turnId: 0, mediaRef: 0, senderName: 0, seq: 0,
-  sdkMessageUuid: 0, toolCallCount: 0, fromMain: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said">[];
+  sdkMessageUuid: 0, toolCallCount: 0, fromMain: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said" | "decision" | "picked">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said" | "decision" | "picked">[];
 
 function sameGroup(a?: HistoryMessage["group"], b?: HistoryMessage["group"]): boolean {
   if (a === b) return true;
@@ -36,9 +36,16 @@ function sameSaid(a?: HistoryMessage["said"], b?: HistoryMessage["said"]): boole
   return !!a && !!b && a.length === b.length && a.every((block, i) => block.start === b[i]!.start && block.at === b[i]!.at);
 }
 
+/** By what can change: a question's words and options never do. */
+function sameDecision(a?: HistoryMessage["decision"], b?: HistoryMessage["decision"]): boolean {
+  if (a === b) return true;
+  return !!a && !!b && a.id === b.id && a.state === b.state && a.answeredOn === b.answeredOn && a.picked?.join() === b.picked?.join() && a.task?.title === b.task?.title;
+}
+
 /** Avoids per-message JSON.stringify on every history poll. */
 function sameMessage(a: HistoryMessage, b: HistoryMessage): boolean {
-  return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed) && sameGroup(a.group, b.group) && sameSizes(a.pictureSizes, b.pictureSizes) && sameSaid(a.said, b.said);
+  return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed) && sameGroup(a.group, b.group) && sameSizes(a.pictureSizes, b.pictureSizes) && sameSaid(a.said, b.said)
+    && sameDecision(a.decision, b.decision) && a.picked?.id === b.picked?.id;
 }
 
 /** So rows that read an unchanged message skip re-rendering. */

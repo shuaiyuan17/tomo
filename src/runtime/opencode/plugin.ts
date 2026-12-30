@@ -30,6 +30,7 @@ import { isRecord } from "../../is-record.js";
 import { log } from "../../logger.js";
 import { composeGates, type NamedGate, type ToolCall, type ToolGate } from "../tool-gate.js";
 import { OWN_THREAD_CALL, type RuntimeTool, type RuntimeToolContent } from "../types.js";
+import { withoutCutShortImages } from "./cut-short-images.js";
 import { INSTRUCTION_FILES, sessionPermissions, type PermissionRule } from "./host.js";
 import { OPENCODE_HOME_ENV } from "./load.js";
 import { droppedRead, readAsOnDisk } from "./read-target.js";
@@ -423,7 +424,8 @@ const SHELL_NOTE = " In this session a command always runs in the foreground unt
 /**
  * The binding's system prompt in place of OpenCode's, only its tools (none on
  * a barred turn: offered, the model would spend calls on refusals), and no
- * instruction file the gates would not let it read.
+ * instruction file the gates would not let it read, nor a picture cut short
+ * (cut-short-images.ts).
  */
 function contextHook(bindings: SessionBindings): (event: unknown) => Promise<void> {
   return async (input) => {
@@ -451,7 +453,7 @@ function contextHook(bindings: SessionBindings): (event: unknown) => Promise<voi
     if (Array.isArray(event.messages)) {
       const stored: unknown[] = event.messages;
       const messages = binding.view ? binding.view(stored, { system: event.system, tools: event.tools }) : stored;
-      event.messages = await withoutUnreadableInstructions(binding, messages);
+      event.messages = withoutCutShortImages(await withoutUnreadableInstructions(binding, messages));
     }
   };
 }

@@ -117,6 +117,7 @@ export const chat = {
     },
   },
   card: { timeLeft: "剩余时间", close: "关闭" },
+  question: { task: "任务「{{title}}」", recommended: "推荐", chosen: "（已选）", via: " · {{channel}}", typed: "打字回答了", withdrawn: "不用回答了", failed: "没发出去，再点一次。" },
   permission: {
     error: {
       closed: "这个请求已经结束：已回复或已过期。", unknown: "这个请求已经不在了。",

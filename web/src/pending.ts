@@ -9,7 +9,7 @@ export function recordedReplyIds(history: HistoryPage, gone: Gone = NOTHING_GONE
 export function pendingUserMessages(requests: WebRequest[], history: HistoryPage, sessionId: string, withImages: ReadonlySet<string> = new Set(), gone: Gone = NOTHING_GONE): WebRequest[] {
   const recorded = new Set(history.messages.filter((m) => m.role === "user").map((m) => m.requestId));
   // Attachment-only messages and reactions have no text but still show.
-  return requests.filter((r) => r.sessionId === sessionId && (r.text || r.images?.length || r.files?.length || r.reply?.reaction || withImages.has(r.requestId)) && !recorded.has(r.requestId) && !gone.sent.has(r.requestId) && r.state !== "refused");
+  return requests.filter((r) => r.sessionId === sessionId && !r.picked && (r.text || r.images?.length || r.files?.length || r.reply?.reaction || withImages.has(r.requestId)) && !recorded.has(r.requestId) && !gone.sent.has(r.requestId) && r.state !== "refused");
 }
 export function pendingLabel(request: WebRequest): string {
   if (request.joined) return i18n.t("chat:pending.joined");

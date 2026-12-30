@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import type { HistoryMessage, WebReaction, WebRequest } from "../../src/web/protocol.js";
+import type { HistoryMessage, WebDecision, WebReaction, WebRequest } from "../../src/web/protocol.js";
 import { CopyAction, MessageActions, ReactAction, ReactionPills, ReplyAction, TapbackLine } from "@/components/ai/message-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
 import { awaitingOwner, historyBadge, pendingLabel, readReceipt } from "./pending.js";
 import { parseTapback, quoteFor, reactionKind, type ShownReaction } from "./reactions.js";
 import { ReadReceiptMark } from "./read-receipt.js";
+import { Question, type ChooseOption } from "./question.js";
 import { TurnBlock } from "./tool-calls.js";
 import { sentPictures } from "./sent-pictures.js";
 import { findQuoted, messageText, parseReply, type ReplyContext } from "./reply.js";
@@ -31,6 +32,7 @@ export interface RowActions {
   /** Asks to confirm a dismiss (null: back to the plain buttons). */
   confirmDismiss(requestId: string | null): void;
   showMessage(id: string): void;
+  choose: ChooseOption;
 }
 
 export interface ParsedMessage { sent?: SendMarker; reply?: ReplyContext; body: string; tapback?: ReturnType<typeof parseTapback> }
@@ -39,7 +41,8 @@ function parseMessage(message: HistoryMessage): ParsedMessage {
   let parsed = parsedCache.get(message);
   if (!parsed) {
     // A summoned group's line: its words, without the head naming group and sender (shown apart).
-    const words = message.group?.text ?? message.content;
+    // The owner's pick of an option: what they chose, not the line Tomo reads about it.
+    const words = message.picked?.labels.join(", ") ?? message.group?.text ?? message.content;
     const { sent, body: content } = parseSendMarker(message.role, words);
     const { reply, body } = parseReply(content);
     const tapback = message.role === "user" ? parseTapback(words) : undefined;
@@ -58,9 +61,9 @@ export function parseHistory(messages: readonly HistoryMessage[]): Array<{ messa
   });
 }
 
-/** A pilled tapback (unless awaiting Resend / Dismiss) or `NO_REPLY`. A failed turn records its error text, so it still shows. */
+/** A pilled tapback (unless awaiting Resend / Dismiss), a pick its question shows, or `NO_REPLY`. A failed turn records its error text, so it still shows. */
 export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, pilled: boolean, interrupted: boolean): boolean {
-  if (parsed.tapback) return pilled && !interrupted;
+  if (role === "user" && pilled) return !interrupted;
   return role === "assistant" && parsed.body.trim() === "NO_REPLY";
 }
 
@@ -125,8 +128,10 @@ export interface RecordedMessageProps {
   request?: WebRequest;
   /** Shown reactions; compared by content, not identity. */
   reactions: readonly ShownReaction[];
-  /** reactions.ts reactionState's `pilled`: no line of its own. */
+  /** reactions.ts reactionState's `pilled`, or a pick its question shows: no line of its own. */
   pilled: boolean;
+  /** The question it puts to the owner, as it stands now. */
+  decision?: WebDecision;
   /** message-meta.ts metaShown; otherwise on hover or focus only. */
   showTime: boolean; showChannel: boolean;
   /** Highlighted: its quote was just clicked. */ flash: boolean;
@@ -136,7 +141,7 @@ export interface RecordedMessageProps {
 }
 
 export const RecordedMessage = memo(function RecordedMessage(props: RecordedMessageProps) {
-  const { message, parsed, parts, steps, quotedId, request, reactions, pilled, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
+  const { message, parsed, parts, steps, quotedId, request, reactions, pilled, decision, showTime, showChannel, flash, confirming, receipts, agent, group, writable, live, sessionId, actions } = props;
   // Memoized: subscribe, so a language switch re-renders the row.
   useTranslation();
   const { sent, reply, body, tapback } = parsed;
@@ -186,7 +191,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     {sent?.kind === "summoned" && <Badge variant="soft" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
     {groupBadge}
     {badge && <Badge variant="soft" className={metaBadge}>{badge}</Badge>}</>;
-  const text = messageText(message.role, groupLine?.text ?? message.content);
+  const text = messageText(message.role, message.picked ? body : groupLine?.text ?? message.content);
   const canAnswer = actionable && writable && live;
   const startReply = () => actions.startReply(message), react = (kind: WebReaction) => actions.react(quoteFor(message), kind);
   const offer = { text: actionable ? text : "", current: mine, ...(canAnswer ? { reply: startReply, react } : {}) };
@@ -203,6 +208,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       {badges}
       {messageActions}</div>
     {user ? <UserMessage side="left" {...userProps}>{(above, last) => <div className="flex max-w-[85%] flex-col items-start">{above}<LastPiece piece={last} reactions={reactions} agent={agent} side="left" /></div>}</UserMessage>
+      : decision ? <><Question decision={decision} onChoose={actions.choose} />
+        <ReactionPills reactions={reactions} agent={agent} className="mt-1" /></>
       : parts && steps ? <>{parts.map((part, i) => part.kind === "words"
           // The gap a reply still being written leaves under its words (LiveReply), so nothing moves as it is recorded.
           ? <div key={part.key} className={cn("markdown reading", i < parts.length - 1 && "mb-7")}><MessageBody body={part.text} sessionId={sessionId} thinking="joined" /></div>

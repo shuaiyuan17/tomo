@@ -256,6 +256,7 @@ export const WEB_EVENTS: Record<string, string> = {
   "permission-requests": "web-feed",
   "credential-request": "web-feed",
   takeovers: "web-feed",
+  decision: "web-feed",
   home: "web-feed",
   "home-status": "web-feed",
   "home-look": "web-feed",

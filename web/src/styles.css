@@ -429,6 +429,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .picture-edge { filter: drop-shadow(0 0 1px color-mix(in srgb, var(--foreground) 45%, transparent)); }
   /* A bubble is as wide as its longest line (snug.ts), which needs lines filled one by one. */
   [data-slot="user-bubble"] :is(p, li, h1, h2) { text-wrap: wrap; }
+  /* A line the main conversation left on a project's page (main-line.tsx): markdown at the size of a note, set close. */
+  .markdown.main-line-text { @apply text-ui leading-relaxed; }
+  .markdown.main-line-text :is(p, ul, ol, pre, blockquote) { @apply my-1.5; }
+  .markdown.main-line-text :is(h1, h2, h3, h4, h5, h6) { @apply mt-2 mb-1 font-sans text-[1em] font-semibold text-muted-foreground; }
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown p, .markdown ul, .markdown ol { @apply my-3; }

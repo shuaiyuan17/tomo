@@ -73,6 +73,7 @@ const ROUTES: Record<string, Route> = {
   "answer a credential card": { method: "POST", path: `/credentials/${ID}`, body: { cancel: true }, checks: FULL },
   "take back a permission": { method: "POST", path: "/permissions/revoke", body: { grantId: "G-ABCDEF" }, checks: FULL },
   "answer a permission card": { method: "POST", path: `/permissions/${ID}`, body: { decision: "deny" }, checks: FULL },
+  "pick an option of a question": { method: "POST", path: "/decisions/1/answer", body: { requestId: ID, option: 0 }, checks: FULL },
   "take over the browser": { method: "POST", path: `/takeovers/${ID}/accept`, body: {}, checks: FULL },
   "a new takeover ticket": { method: "POST", path: `/takeovers/${ID}/token`, body: {}, checks: FULL },
   "drive the taken-over tab": { method: "POST", path: `/takeovers/${ID}/input`, body: { viewer: "v".repeat(22), nav: 0, events: [{ t: "release" }] }, checks: FULL },

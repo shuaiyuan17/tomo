@@ -1,5 +1,6 @@
 import { SMOOTHABLE, WALK_RULE_FACTOR, WALK_SPEED_LIMITS, WANDER_EVERY_LIMITS, type HomeMover, type HomePart, type HomeReaction, type HomeScene, type HomeSpot, type HomeWalk, type HomeWander } from "./scene.js";
 import { centre, num, placeScene, vec, whatOf, type Box, type Placement, type Vec3 } from "./geometry.js";
+import type { HomeModelMeta } from "./model.js";
 import { landings, NAV_PET, NAV_WALKER, type NavGrid, type RouteResult, type WalkerSize } from "./nav.js";
 import { characterReach, moverName, moversOf, SceneReach, walkerOf, wanderOnly, type CharacterPlace, type CharacterReach, type Mover } from "./reach.js";
 
@@ -71,7 +72,10 @@ export function describeReaction(reaction: HomeReaction): string {
   }
 }
 
-function describePart(part: HomePart): string {
+/** The models a scene draws, by file name (check.ts); a model not among them is said to be not drawn. */
+type Models = ReadonlyMap<string, HomeModelMeta>;
+
+function describePart(part: HomePart, models?: Models): string {
   const what = whatOf(part);
   const size = part.size ?? [1, 1, 1];
   const dims = `${num(size[0])}×${num(size[1])}×${num(size[2])} m`;
@@ -81,6 +85,10 @@ function describePart(part: HomePart): string {
   if (what.includes("picture")) bits.push(`picture ${part.picture} ${num(size[0])}×${num(size[1])} m`);
   if (what.includes("sign")) bits.push(`sign ${JSON.stringify(part.sign)} ${num(size[0])}×${num(size[1])} m`);
   if (what.includes("window")) bits.push(`window ${num(size[0])}×${num(size[1])} m (the app draws the sky in it)${part.color ? `, frame ${part.color}` : ""}`);
+  if (part.model !== undefined) {
+    const model = models?.get(part.model);
+    bits.push(model ? `model ${part.model} ${num(model.size[0])}×${num(model.size[1])}×${num(model.size[2])} m before scale, ${model.triangles} triangles` : `model ${part.model} (not drawn)`);
+  }
   if (what.length === 0) bits.push(`group of ${part.parts?.length ?? 0} part${part.parts?.length === 1 ? "" : "s"}`);
   if (part.color && !what.includes("window")) bits.push(part.color);
   if (part.background) bits.push(`on ${part.background}`);
@@ -102,8 +110,8 @@ function region(point: Readonly<Vec3>, scene: HomeScene): string {
   return `${deep} ${across}`;
 }
 
-export function renderFloorPlan(scene: HomeScene): string {
-  const plan = new FloorPlan(scene);
+export function renderFloorPlan(scene: HomeScene, models?: Models): string {
+  const plan = new FloorPlan(scene, models);
   const lines = [...plan.room(), "", ...plan.floorMap(), "", ...plan.walkableMaps(), ...plan.objectList(), "", ...plan.kindList(), ...plan.spotList(), "", ...plan.whoGoesWhere()];
   let text = lines.join("\n");
   if (text.length > MAX_PLAN_CHARS) text = `${text.slice(0, MAX_PLAN_CHARS - 40)}\n…(floor plan cut short here)`;
@@ -138,10 +146,10 @@ class FloorPlan {
   private readonly reach: SceneReach;
   private readonly reached: CharacterReach[];
 
-  constructor(private readonly scene: HomeScene) {
+  constructor(private readonly scene: HomeScene, private readonly models?: Models) {
     [this.w, this.h, this.d] = scene.room.size;
     const { w, d } = this;
-    this.placement = placeScene(scene);
+    this.placement = placeScene(scene, models);
     this.cols = Math.max(8, Math.min(MAP_COLUMNS, Math.round((MAP_COLUMNS * w) / Math.max(w, d))));
     this.rows = Math.max(4, Math.min(MAP_ROWS, Math.round((MAP_ROWS * d) / Math.max(w, d))));
     this.placement.objects.forEach((o, i) => { if (o.box) this.marks.set(o.index, MARKS[i] ?? "#"); });
@@ -240,7 +248,7 @@ class FloorPlan {
     const part = object.part;
     const mark = this.marks.get(object.index);
     // What it really takes up, where its own size does not say: a kind or group (sized by its parts), or anything scaled.
-    const shaped = whatOf(part).some((w) => w !== "kind");
+    const shaped = whatOf(part).some((w) => w !== "kind" && w !== "model");
     const extent = object.box && (!shaped || (part.scale ?? 1) !== 1)
       ? `, takes up ${num(object.box.max[0] - object.box.min[0])} m wide × ${num(object.box.max[2] - object.box.min[2])} m deep × ${num(object.box.max[1] - object.box.min[1])} m high` : "";
     const where = object.box ? `${region(centre(object.box), scene)}, base at ${vec(object.frame.t)}, top at ${num(object.box.max[1])} m${extent}` : `base at ${vec(object.frame.t)}, draws nothing`;
@@ -248,7 +256,7 @@ class FloorPlan {
     if (object.on !== undefined) on = `; on ${this.label(object.on)}`;
     else if (part.on) on = `; on ${part.on} (not found: on the floor)`;
     const marked = mark ? `[${mark}] ` : "";
-    const lines = [`- ${marked}${this.label(object.index)}: ${describePart(part)}; ${where}${on}.`];
+    const lines = [`- ${marked}${this.label(object.index)}: ${describePart(part, this.models)}; ${where}${on}.`];
     for (const reaction of part.reactions ?? []) lines.push(`    ${describeReaction(reaction)}`);
     let listed = 0;
     let more = 0;
@@ -260,7 +268,7 @@ class FloorPlan {
         const name = sub.id ? ` ${sub.id}` : "";
         const reactions = (sub.reactions ?? []).map(describeReaction);
         const reacts = reactions.length ? `; ${reactions.join("; ")}` : "";
-        lines.push(`${indent}  part${name}: ${describePart(sub)} at ${vec(sub.at ?? [0, 0, 0])}${reacts}`);
+        lines.push(`${indent}  part${name}: ${describePart(sub, this.models)} at ${vec(sub.at ?? [0, 0, 0])}${reacts}`);
         walk(sub.parts, depth + 1);
       }
     };
@@ -272,7 +280,7 @@ class FloorPlan {
   kindList(): string[] {
     const kinds = Object.entries(this.scene.kinds ?? {});
     if (!kinds.length) return [];
-    return [`Kinds (${kinds.length}): ${kinds.map(([name, kind]) => `${name} (${kind.parts.length} part${kind.parts.length === 1 ? "" : "s"}: ${kind.parts.slice(0, 3).map(describePart).join("; ")}${kind.parts.length > 3 ? "; …" : ""})`).join(", ")}.`, ""];
+    return [`Kinds (${kinds.length}): ${kinds.map(([name, kind]) => `${name} (${kind.parts.length} part${kind.parts.length === 1 ? "" : "s"}: ${kind.parts.slice(0, 3).map((part) => describePart(part, this.models)).join("; ")}${kind.parts.length > 3 ? "; …" : ""})`).join(", ")}.`, ""];
   }
 
   /** Each spot: where, facing which way, and how each character stands there. */

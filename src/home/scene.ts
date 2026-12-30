@@ -32,6 +32,8 @@ export const SIZE_MAX = 20;
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/;
 /** A file in `home/assets/`. */
 export const ASSET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}\.(png|jpe?g|webp|svg)$/;
+/** A 3D model file in `home/assets/` (binary glTF; what one may hold: model.ts). */
+export const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}\.glb$/;
 
 const slug = z.string().regex(SLUG);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
@@ -85,7 +87,7 @@ export const SIGN_VALUES = ["subagents", "tasks", "tool", "idle", "next_job", "s
 export interface HomePart {
   /** Names this part, so something else can sit `on` it. Unique among top-level objects. */
   id?: string;
-  /** Exactly one of shape / kind / picture / sign / window says what this part is; none of them makes it an empty group of `parts`. */
+  /** Exactly one of shape / kind / picture / sign / window / model says what this part is; none of them makes it an empty group of `parts`. */
   shape?: HomeShape;
   /** A reusable group defined under `kinds`. */
   kind?: string;
@@ -96,6 +98,8 @@ export interface HomePart {
   background?: string;
   /** A panel showing the real sky, drawn by the app; `size` is [width, height, thickness], `color` the frame. */
   window?: true;
+  /** A ready-made 3D model, `home/assets/<model>` (a .glb), standing with the base centre of its bounding box at `at`. Its size is the file's: only `scale` changes it. Optional; a model that cannot be used is left out and the rest is drawn. */
+  model?: string;
   /** Bounding size [width, height, depth] of a shape or panel. A cylinder or cone stands on its base; a sphere is faceted unless `smooth`. Default [1, 1, 1]. Not for groups or kind instances: see `scale`. */
   size?: [number, number, number];
   /** A sphere, cylinder or cone drawn round instead of faceted (SMOOTHABLE). This part only: not passed on to `parts`. */
@@ -121,6 +125,7 @@ const partFields = {
   sign: z.string().min(1).max(MAX_SIGN_CHARS).optional(),
   background: color.optional(),
   window: z.literal(true).optional(),
+  model: z.string().regex(MODEL_NAME).optional(),
   size: size3.optional(),
   smooth: z.boolean().optional(),
   scale: z.number().finite().min(0.1).max(10).optional(),

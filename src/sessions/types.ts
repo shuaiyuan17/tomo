@@ -32,6 +32,8 @@ export interface SessionMessage {
   toolCallCount?: number;
   /** A summoned group's message in the owner's conversation (`dm:` keys only). */
   groupOrigin?: SummonedGroupOrigin;
+  /** What the owner's main conversation left a project (a project's record only): Tomo's words there, not the coordinator's (sessions/main-conversation-line.ts). */
+  fromMain?: true;
 }
 
 /**

@@ -101,6 +101,7 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/v1/home", gate: "read", handle: home.home },
   { method: "GET", path: "/api/v1/home/page", gate: "read", handle: home.homePage },
   { method: "GET", path: /^\/api\/v1\/home\/assets\/([^/]+)$/, gate: "read", handle: home.homeAsset },
+  { method: "GET", path: /^\/api\/v1\/home\/models\/([^/]+)$/, gate: "read", handle: home.homeModel },
   { method: "POST", path: "/api/v1/home/snapshot", gate: "owner", handle: home.homeSnapshot },
 
   // Shelf

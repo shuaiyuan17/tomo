@@ -77,13 +77,18 @@ describe("the conversation", () => {
 
 describe("what the task is now", () => {
   it("at work: the plan of the round under way, without the earlier rounds' steps", () => {
-    expect(livePlan(working)).toEqual({ done: [step(1, "Reproduce")], ahead: [{ text: "Test", status: "in_progress" }, { text: "PR", status: "pending" }] });
-    expect(livePlan(reopened)).toEqual({ done: [step(5, "Reproduce rotation")], ahead: [{ text: "Keep cells", status: "in_progress" }] });
+    expect(livePlan(working)).toEqual({ done: [step(1, "Reproduce")], doneCount: 1, ahead: [{ text: "Test", status: "in_progress" }, { text: "PR", status: "pending" }] });
+    expect(livePlan(reopened)).toEqual({ done: [step(5, "Reproduce rotation")], doneCount: 1, ahead: [{ text: "Keep cells", status: "in_progress" }] });
     expect(pastSteps(reopened)).toEqual({ done: [step(1, "Reproduce", true), step(2, "Test", true), step(3, "PR", true)], left: [] });
     // A step a round left undone is behind it, not ahead.
     const left = { ...reopened, plan: [{ text: "Old", status: "left" as const }, { text: "Keep cells", status: "in_progress" as const }] };
     expect(livePlan(left)!.ahead).toEqual([{ text: "Keep cells", status: "in_progress" }]);
     expect(pastSteps(left).left).toEqual(["Old"]);
+  });
+  it("counts every step done, also those the server no longer lists", () => {
+    const long = { ...working, doneSteps: Array.from({ length: 20 }, (_, i) => step(i + 8, `Step ${i + 8}`)), progress: { done: 27, total: 29 } };
+    expect(livePlan(long)).toMatchObject({ doneCount: 27, done: { length: 20 } });
+    expect(nowOf(long, undefined)).toEqual({ kind: "step", at: 28, total: 29, text: "Test" });
   });
   it("ended, or with no step: no plan; every step is behind it, those not ticked as left", () => {
     expect(livePlan(finished)).toBeUndefined();

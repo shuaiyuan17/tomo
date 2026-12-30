@@ -765,6 +765,8 @@ const REGRESSIONS: Array<[Op[], Partial<SubsessionConfig>]> = [
   [[{ k: "finish", t: 0 }, { k: "note", t: 0 }, { k: "crash", downMs: 1_000 }, { k: "reopen", t: 0 }, { k: "ask", t: 0 }, { k: "end", t: 0, how: "ok" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
   // A completed turn's result cannot be written, then the quota gate pauses the task: after a restart its input still goes out marked as possibly seen.
   [[{ k: "note", t: 0 }, { k: "end", t: 0, how: "ok" }, { k: "faultStore", n: 1, skip: 0 }, { k: "quota", pct: 95 }, { k: "end", t: 0, how: "ok" }, { k: "advance", ms: 31 * 60_000 }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
+  // task_finish then task_reopen in a continue turn whose result cannot be written: the retry still has a turn to run, and the task spawned behind it starts.
+  [[{ k: "cancel", t: 0 }, { k: "spawn" }, { k: "end", t: 0, how: "ok" }, { k: "faultNote", n: 1 }, { k: "faultStore", n: 1, skip: 3 }, { k: "finish", t: 0 }, { k: "finish", t: 0 }, { k: "mainReads" }, { k: "ownerMessage", t: 0, again: false }, { k: "reopen", t: 0 }, { k: "end", t: 0, how: "ok" }, { k: "ask", t: 0 }, { k: "end", t: 0, how: "ok" }, { k: "end", t: 0, how: "ok" }, { k: "spawn" }], { maxRunning: 1 }],
 ];
 
 const cfgArb: fc.Arbitrary<Partial<SubsessionConfig>> = fc.record({

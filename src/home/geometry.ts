@@ -73,7 +73,7 @@ function union(a: Box | undefined, b: Box): Box {
 export function centre(box: Box): Vec3 { return perAxis(box.min, box.max, (lo, hi) => (lo + hi) / 2); }
 
 /** What a part is: exactly one of these, or a group. */
-export type PartWhat = "shape" | "kind" | "picture" | "sign" | "window" | "group";
+export type PartWhat = "shape" | "kind" | "picture" | "sign" | "window" | "model" | "group";
 export function whatOf(part: HomePart): PartWhat[] {
   const out: PartWhat[] = [];
   if (part.shape !== undefined) out.push("shape");
@@ -81,7 +81,16 @@ export function whatOf(part: HomePart): PartWhat[] {
   if (part.picture !== undefined) out.push("picture");
   if (part.sign !== undefined) out.push("sign");
   if (part.window !== undefined) out.push("window");
+  if (part.model !== undefined) out.push("model");
   return out;
+}
+
+/** The bounding size of each model that is drawn, by file name (model.ts). A model not listed takes up no room: it is not drawn. */
+export type ModelSizes = ReadonlyMap<string, { readonly size: Readonly<Vec3> }>;
+/** What has a size of its own: a shape, a panel, or a model that is drawn. */
+function sizeOf(part: HomePart, what: readonly PartWhat[], models: ModelSizes | undefined): Readonly<Vec3> | undefined {
+  if (what.includes("shape") || what.includes("picture") || what.includes("sign") || what.includes("window")) return part.size ?? [1, 1, 1];
+  return part.model !== undefined ? models?.get(part.model)?.size : undefined;
 }
 
 /** A drawn part (shape, picture, sign or window) in world space. */
@@ -90,7 +99,7 @@ interface PlacedLeaf {
   object: number;
   part: HomePart;
   box: Box;
-  /** A shape (pictures, signs and windows are flat panels, not solid). */
+  /** A shape or a model (pictures, signs and windows are flat panels, not solid). */
   solid: boolean;
   /** The show and hide reactions on it and on what it is part of: when present, it is drawn only some of the time. */
   toggles?: HomeReaction[];
@@ -117,13 +126,12 @@ export function edgeRadius(shape: HomeShape, size: Readonly<Vec3>): number {
 }
 
 /** The local box of a leaf part (before its frame). */
-function leafBox(part: HomePart): Box {
-  const [w, h, d] = part.size ?? [1, 1, 1];
+function leafBox([w, h, d]: Readonly<Vec3>): Box {
   return { min: [-w / 2, 0, -d / 2], max: [w / 2, h, d / 2] };
 }
 
 /** A missing or recursive kind places nothing more; a dangling or cyclic `on` lands on the floor. */
-export function placeScene(scene: HomeScene): Placement {
+export function placeScene(scene: HomeScene, models?: ModelSizes): Placement {
   let budget = WALK_BUDGET;
   let truncated = false;
   // Own entries only: a kind named like an Object.prototype key ("constructor") is not defined by that.
@@ -136,9 +144,8 @@ export function placeScene(scene: HomeScene): Placement {
     const what = whatOf(part);
     const own = (part.reactions ?? []).filter((r) => r.do === "show" || r.do === "hide");
     const toggles = own.length ? [...above, ...own] : above;
-    if (what.includes("shape") || what.includes("picture") || what.includes("sign") || what.includes("window")) {
-      leaves.push({ object, part, box: boxIn(frame, leafBox(part)), solid: what.includes("shape"), ...(toggles.length ? { toggles } : {}) });
-    }
+    const size = sizeOf(part, what, models);
+    if (size) leaves.push({ object, part, box: boxIn(frame, leafBox(size)), solid: what.includes("shape") || what.includes("model"), ...(toggles.length ? { toggles } : {}) });
     const kind = part.kind !== undefined ? kinds.get(part.kind) : undefined;
     if (part.kind !== undefined && kind && !stack.includes(part.kind)) {
       for (const sub of kind.parts) walk(sub, child(frame, sub.at, sub.turn, sub.scale), object, leaves, [...stack, part.kind], toggles);
@@ -160,7 +167,7 @@ export function placeScene(scene: HomeScene): Placement {
       const below = place(target, targetPart);
       on = target;
       // Its top, in its turned frame, but not its scale: what rests on it is not part of it.
-      base = { ...child(below.frame, [0, topOf(below), 0], undefined), s: 1 };
+      base = { ...child(below.frame, [0, topOf(below, models), 0], undefined), s: 1 };
     }
     placing.delete(index);
     const frame = child(base, part.at, part.turn, part.scale);
@@ -176,10 +183,10 @@ export function placeScene(scene: HomeScene): Placement {
   return { objects, truncated };
 }
 
-/** Its size for a shape or panel, else the top of what it draws. */
-function topOf(object: PlacedObject): number {
-  const what = whatOf(object.part);
-  if (what.includes("shape") || what.includes("picture") || what.includes("sign") || what.includes("window")) return (object.part.size ?? [1, 1, 1])[1];
+/** Its size for a shape, panel or model, else the top of what it draws. */
+function topOf(object: PlacedObject, models: ModelSizes | undefined): number {
+  const size = sizeOf(object.part, whatOf(object.part), models);
+  if (size) return size[1];
   if (!object.box) return 0;
   // Its drawn box is in world units; the frame scales again, so undo its scale.
   return Math.max(0, object.box.max[1] - object.frame.t[1]) / object.frame.s;

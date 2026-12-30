@@ -423,6 +423,11 @@ function phrasingsOf(queries: string[] | undefined, query: string | undefined): 
   return [...new Set(all)];
 }
 
+/** The scope a call asked for; "this" where the tool has none to ask for (`ownOnly`). */
+function scopeOf(args: object): "this" | "all" {
+  return (args as { scope?: "this" | "all" }).scope ?? "this";
+}
+
 /** The transcript survives SDK compaction, restarts and rotation: history out of the context window. */
 export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
   return [
@@ -458,7 +463,7 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
         ),
       },
       async ({ queries, query, after, before, limit, ...rest }) => {
-        const scope = (rest as { scope?: "this" | "all" }).scope ?? "this";
+        const scope = scopeOf(rest);
         // Checked before any argument parsing: for a turn that may not read
         // this transcript, the refusal is the only observable outcome,
         // whatever the arguments.

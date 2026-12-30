@@ -1,9 +1,10 @@
 /** The Study's shell and its Memory, MCP and Config pages, plus the page states they share. */
 export const study = {
-  page: { todos: "Todos", memory: "Memory", context: "Context", model: "Model", cost: "Cost", cron: "Cron", mcp: "MCP servers", skills: "Skills", machine: "Machine", groups: "Groups", config: "Config" },
+  page: { todos: "Todos", memory: "Memory", files: "Project files", context: "Context", model: "Model", cost: "Cost", cron: "Cron", mcp: "MCP servers", skills: "Skills", machine: "Machine", groups: "Groups", config: "Config" },
   intro: {
     todos: "What {{agent}} is keeping track of, and who moves next. Read-only here: todos change in conversation or with /todo.",
     memory: "What {{agent}} remembers, as it is written in the workspace. Private memory is never shown in the browser.",
+    files: "The files each project keeps in its folder. Read-only.",
     context: "How full the selected conversation's context window is, what fills it, and what has been rolled up.",
     model: "Which model the selected conversation runs on. Your own conversation can be switched here.",
     cost: "What {{agent}}'s work would cost at API prices, day by day, and how much of your plan it is using.",
@@ -14,6 +15,7 @@ export const study = {
     groups: "What each group chat may do on this machine.",
     config: "This browser's language, and the saved config.json. Only known non-sensitive text is shown; everything else is hidden.",
   },
+  projectFiles: { empty: "No project has files yet.", failed: "Couldn't read this project's folder.", more: "There is more in the folder than is listed here.", large: "That is a lot: ask the project to clear out what it no longer needs." },
   group: { conversation: "This conversation", running: "Running", setup: "Setup" }, choosePage: "{{page}}: choose a page",
   refresh: "Refresh", sections: "Study sections", chooseConversation: "Choose a conversation in the sidebar.",
   error: {

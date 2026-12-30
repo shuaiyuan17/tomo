@@ -25,7 +25,7 @@ import { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "./outgo
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import type { OpenVideo } from "./api/video.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebProjectFiles, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -46,7 +46,7 @@ import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfF
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade, todoClosed, todoReopened } from "../owner-actions/recorders.js";
-import { listProjectFiles, projectFilesAt } from "./project-files.js";
+import { listProjectFiles, projectFilesAt, type WebProjectFiles } from "./project-files.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";

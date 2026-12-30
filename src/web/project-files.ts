@@ -9,7 +9,13 @@ import { isProjectSessionKey } from "../spaces/project.js";
 import { SpaceStore } from "../spaces/store.js";
 import { readShelf, ShelfUnreadableError } from "../shelf/files.js";
 import { webSessionId } from "./owner.js";
-import { WebError, type WebProjectFiles } from "./protocol.js";
+import { WebError, type WebShelfFolder, type WebShelfItem } from "./protocol.js";
+
+/**
+ * A project's folder of files (GET /api/v1/spaces/<id>/files), listed as the Shelf is. `path`: where it is in the workspace.
+ * `bytes`: the size of the files listed. Each opens from /api/v1/spaces/<id>/files/file, /pdf and /video (`?name=`), as a Shelf file does from /api/v1/shelf/….
+ */
+export interface WebProjectFiles { path: string; items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true; bytes: number }
 
 const notFound = () => new WebError(404, "project_files_not_found");
 

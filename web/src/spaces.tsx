@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Cpu, Ellipsis, FilePenLine, FolderOpen, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
+import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
 import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
 import { formatNumber } from "./i18n/format.js";
@@ -21,7 +21,6 @@ import { useTranslation } from "./i18n/index.js";
 import { lazyView } from "./lazy-view.js";
 import { useResource } from "./study-data.js";
 import { modelLabel } from "./tasks.js";
-import { ProjectFiles } from "./project-files.js";
 import { SpaceIcon } from "./space-icon.js";
 import { PHONE_QUERY, useMediaQuery } from "./layers.js";
 import type { WebStore } from "./use-web.js";
@@ -68,7 +67,7 @@ export function SpacesSection({ store, sessions, current, pill, onOpen }: {
   </section>;
 }
 
-type Editing = "instructions" | "files" | "model" | "rename" | "icon";
+type Editing = "instructions" | "model" | "rename" | "icon";
 
 function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; space: WebSession; current: boolean; pill: string; onOpen: (id: string) => void }) {
   const { t } = useTranslation();
@@ -85,8 +84,6 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
   const onMenu = (open: boolean) => { setMenuOpen(open); if (open) loadSpaceModel.once().catch(() => {}); };
   const items: MenuItem[] = [
     { key: "instructions", label: t("spaces.instructions"), icon: <FilePenLine strokeWidth={1.75} /> },
-    // A project's folder of files; a space that is no project has none.
-    ...(space.project ? [{ key: "files" as const, label: t("spaces.files"), icon: <FolderOpen strokeWidth={1.75} /> }] : []),
     { key: "model", label: t("spaces.model"), icon: <Cpu strokeWidth={1.75} />, value: model.state === "ready" ? modelLabel(model.value.model.id) : undefined },
     { key: "rename", label: t("spaces.rename"), icon: <PencilLine strokeWidth={1.75} /> },
     { key: "icon", label: t("spaces.changeIcon"), icon: <SmilePlus strokeWidth={1.75} /> },
@@ -123,12 +120,9 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
           {items.map((item) => <MenuEntry key={item.key} item={item} Item={ContextMenuItem} Separator={ContextMenuSeparator} onChoose={choose} />)}
         </ContextMenuContent>
       </ContextMenu>
-      {/* A file's preview opens over the panel: Escape closes the preview first, and leaves the panel. */}
       <PopoverContent align="start" side={phone ? "bottom" : "right"} collisionPadding={12}
-        onEscapeKeyDown={(event) => { if (editing === "files" && overlayOpen()) event.preventDefault(); }}
-        className={cn("rounded-xl p-3 text-ui", editing === "instructions" || editing === "files" ? "w-[min(26rem,calc(100vw-2rem))]" : editing === "model" ? "w-[min(19rem,calc(100vw-2rem))] p-1.5" : "w-[17rem]")}>
+        className={cn("rounded-xl p-3 text-ui", editing === "instructions" ? "w-[min(26rem,calc(100vw-2rem))]" : editing === "model" ? "w-[min(19rem,calc(100vw-2rem))] p-1.5" : "w-[17rem]")}>
         {editing === "instructions" && <Instructions store={store} space={space} onDone={close} />}
-        {editing === "files" && <ProjectFiles space={space} onDone={close} />}
         {editing === "model" && <ChunkBoundary what={t("spaces.model")}><SpaceModel store={store} space={space} resource={model} refetch={refetchModel} onDone={close} /></ChunkBoundary>}
         {editing === "rename" && <Rename store={store} space={space} onDone={close} />}
         {editing === "icon" && <ChangeIcon store={store} space={space} onDone={close} />}
@@ -137,9 +131,6 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
     <DeleteSpace store={store} space={space} open={deleting} onOpenChange={setDeleting} />
   </>;
 }
-
-/** A preview or a picture is open over the page (message-body.tsx): a modal dialog of its own. */
-const overlayOpen = (): boolean => document.querySelector('[role="dialog"][aria-modal="true"]:not([data-state="closed"])') !== null;
 
 /** `value`: what it is set to now, quiet at the row's end. */
 interface MenuItem { key: Editing | "delete"; label: string; icon: ReactNode; value?: string }

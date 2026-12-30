@@ -2,10 +2,11 @@ import type { Translation } from "../../../../../src/i18n/catalog.js";
 import type { study as en } from "../en/study.js";
 
 export const study = {
-  page: { todos: "待办", memory: "记忆", context: "上下文", model: "模型", cost: "费用", cron: "Cron", mcp: "MCP 服务器", skills: "Skill", machine: "机器", groups: "群权限", config: "配置" },
+  page: { todos: "待办", memory: "记忆", files: "项目文件", context: "上下文", model: "模型", cost: "费用", cron: "Cron", mcp: "MCP 服务器", skills: "Skill", machine: "机器", groups: "群权限", config: "配置" },
   intro: {
     todos: "{{agent}} 在跟进的事，以及下一步轮到谁。这里只读：待办在对话里或用 /todo 修改。",
     memory: "{{agent}} 记住的内容，和工作区里写的一样。私密记忆永远不会在浏览器里显示。",
+    files: "每个项目文件夹里的文件。只读。",
     context: "所选对话的上下文窗口用了多少、被什么占用，以及哪些已经汇总归档。",
     model: "所选对话用的是哪个模型。你自己的对话可以在这里切换。",
     cost: "按 API 价格算，{{agent}} 每天的工作值多少钱，以及用了多少套餐额度。",
@@ -16,6 +17,7 @@ export const study = {
     groups: "每个群聊能在这台机器上做什么。",
     config: "这个浏览器的界面语言，以及已保存的 config.json。只显示已知不敏感的文本，其余都隐藏。",
   },
+  projectFiles: { empty: "还没有项目存过文件。", failed: "读不到这个项目的文件夹。", more: "文件夹里还有更多，这里没有全部列出。", large: "占用不少了，可以让项目清掉不再需要的文件。" },
   group: { conversation: "当前对话", running: "运行", setup: "设置" }, choosePage: "{{page}}：选择页面",
   refresh: "刷新", sections: "书房分区", chooseConversation: "在侧边栏选一个对话。",
   error: {

@@ -656,11 +656,6 @@ export interface WebShelfFolder { name: string; count: number; updatedAt?: numbe
  * (at most 200 of 500 files each; older clients read `items` only).
  * `truncated`: a limit (10,000 entries looked at, 2,000 listed) cut something.
  * `pins`: what the owner pinned to the top, newest first: `<name>`, `<folder>/<name>`, or a folder `<folder>/` (absent from a server before pins). */
-/**
- * A project's folder of files (GET /api/v1/spaces/<id>/files), listed as the Shelf is. `path`: where it is in the workspace.
- * `bytes`: the size of the files listed. Each opens from /api/v1/spaces/<id>/files/file, /pdf and /video (`?name=`), as a Shelf file does from /api/v1/shelf/….
- */
-export interface WebProjectFiles { path: string; items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true; bytes: number }
 export interface WebShelf { items: WebShelfItem[]; folders: WebShelfFolder[]; truncated?: true; pins?: string[] }
 /** A shelf file moved to the trash (DELETE /api/v1/shelf/file, `{ name, updatedAt as shown, confirm }`): `id` puts it back (POST /api/v1/shelf/restore) until `expiresAt`; the restore answers `{ item }`, and `{ item: null }` when the file was put back but could not be listed just after. */
 export interface WebShelfTrashed { id: string; name: string; folder?: string; expiresAt: number }

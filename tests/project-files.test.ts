@@ -11,7 +11,7 @@ import { ensureProjectFiles, PROJECT_FILES_DIR } from "../src/spaces/files.js";
 import { SpaceStore } from "../src/spaces/store.js";
 import { WebData } from "../src/web/data.js";
 import { webSessionId } from "../src/web/owner.js";
-import type { WebProjectFiles } from "../src/web/protocol.js";
+import type { WebProjectFiles } from "../src/web/project-files.js";
 import { channelRpc, startWebService, type WebService } from "./helpers/web-http.js";
 
 // A project's folder of files, <workspace>/project-files/<id>/: where its

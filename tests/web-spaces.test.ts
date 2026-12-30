@@ -311,7 +311,7 @@ describe("a space", () => {
     expect(events.flatMap((e) => e.type === "block" ? [[e.sessionId, e.text]] : [])).toContainEqual([spaceId, "LATE-REPLY"]);
   });
 
-  it("takes no attachment", async () => {
+  it("takes no file from an earlier message, and nothing from the Shelf", async () => {
     web.createSpace("Rewrite");
     expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, refiled: ["/tmp/x.pdf"] }))).toBe("400 space_attachments");
     // Nor a Shelf file to ask about: it has no tool to open it with, and the path names the owner's files.

@@ -1,4 +1,4 @@
-import type { WebBootstrap, WebFiledFile } from "../../src/web/protocol.js";
+import type { WebBootstrap, WebFiledFile, WebSession } from "../../src/web/protocol.js";
 import { i18n } from "./i18n/index.js";
 import { deferred, say, type Message } from "./i18n/message.js";
 
@@ -7,14 +7,20 @@ import { deferred, say, type Message } from "./i18n/message.js";
  * the finished ids. Images go to the model; other files are filed for the agent by path. Limits come from bootstrap.
  */
 export const MAX_ATTACHMENTS = 6;
-/**
- * The conversation on screen, when the tray is its own: one the owner can
- * write in that takes attachments. A space that is no project takes none (it
- * has no tools to read a file with, and the server refuses them), nor does a
- * group that is only read.
- */
-export function trayOwner(session: { id: string; kind: string; writable?: boolean; project?: true } | undefined): string | undefined {
-  return session?.writable && (session.kind !== "space" || session.project) ? session.id : undefined;
+type Target = Pick<WebSession, "kind"> & Partial<Pick<WebSession, "writable" | "project" | "attachments">>;
+/** A space that is no project: pictures at most, since it has no tool to open a file with. */
+export function picturesAtMost(session: Target | undefined): boolean {
+  return session?.kind === "space" && !session.project;
+}
+/** What a message written there may carry, if one can be (trayOwner). A server too old to say (`attachments`) takes nothing in a space that is no project. */
+export function attachmentKinds(session: Target | undefined, capabilities: WebBootstrap["capabilities"]): { images: boolean; files: boolean } {
+  if (picturesAtMost(session)) return { images: session?.attachments === "images", files: false };
+  // Images are off with saveInboundImages (no durable copy to keep with the message), other files with saveInboundFiles.
+  return { images: capabilities?.uploads !== false, files: capabilities?.files === true };
+}
+/** The conversation on screen, when it can hold attachments: one the owner can write in that takes any. */
+export function trayOwner(session: (Target & { id: string }) | undefined): string | undefined {
+  return session?.writable && (!picturesAtMost(session) || session.attachments === "images") ? session.id : undefined;
 }
 /** The largest upload the server takes as an image, and as any other file. */
 export interface UploadLimits { image: number; file: number }
@@ -28,6 +34,8 @@ const TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "im
 type AttachmentStatus = "uploading" | "done" | "failed";
 export interface Attachment {
   key: string;
+  /** The conversation it was attached in: shown, sent and kept for a reload there alone. */
+  home: string;
   file: File;
   /** Revoked when the attachment goes; "" for a non-image file. */
   preview: string;
@@ -159,8 +167,8 @@ export function keptUploads(list: readonly Attachment[]): KeptUpload[] {
     ? [{ uploadId: item.uploadId, kind: item.kind ?? "image", name: item.file.name, type: item.file.type, size: item.file.size }] : []);
 }
 /** Counted, shown as uploading, and blocking Send like one. */
-export function restoringAttachment(key: string, kept: KeptUpload): Attachment {
-  return { key, file: { name: kept.name, type: kept.type, size: kept.size } as File, preview: "", kind: kept.kind, status: "uploading", progress: 0, uploadId: kept.uploadId, restore: kept };
+export function restoringAttachment(key: string, home: string, kept: KeptUpload): Attachment {
+  return { key, home, file: { name: kept.name, type: kept.type, size: kept.size } as File, preview: "", kind: kept.kind, status: "uploading", progress: 0, uploadId: kept.uploadId, restore: kept };
 }
 export function parseKeptUploads(raw: string | null): KeptUpload[] {
   if (!raw) return [];
@@ -173,7 +181,7 @@ export function parseKeptUploads(raw: string | null): KeptUpload[] {
       && typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0).slice(0, MAX_ATTACHMENTS);
   } catch { return []; }
 }
-export function restoredAttachment(key: string, kept: KeptUpload, preview: string, size = kept.size): Attachment {
+export function restoredAttachment(key: string, kept: KeptUpload, preview: string, size = kept.size): Omit<Attachment, "home"> {
   return { key, file: { name: kept.name, type: kept.type, size } as File, preview, kind: kept.kind, status: "done", progress: 1, uploadId: kept.uploadId };
 }
 
@@ -183,8 +191,8 @@ export function replaceItems(current: readonly Attachment[], dropKeys: readonly 
   return { next: [...current.filter((item) => !drop.has(item.key)), ...added], dropped: current.filter((item) => drop.has(item.key)) };
 }
 
-export function filedAttachment(key: string, filed: WebFiledFile): Attachment {
-  return { key, file: { name: filed.name, type: filed.type, size: filed.size } as File, preview: "", kind: "file", status: "done", progress: 1, filed };
+export function filedAttachment(key: string, home: string, filed: WebFiledFile): Attachment {
+  return { key, home, file: { name: filed.name, type: filed.type, size: filed.size } as File, preview: "", kind: "file", status: "done", progress: 1, filed };
 }
 
 /** The same form as the server's file marker (fileStore formatBytes). */

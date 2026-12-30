@@ -153,7 +153,7 @@ export const KIND_ROWS: KindRow[] = [
     summoned: p("agent-inbound-entry.test.ts", "a summoned group member's image and document reach the turn on the owner's session, and the model sees them"),
     group: p("agent-inbound-entry.test.ts", "a group member's image and document reach the group's own turn, and the model sees them"),
     task: p("subsessions-addressing.test.ts", "files the owner attached are named by path"),
-    space: p("web-channel.test.ts", "space_attachments, ahead of journal_unavailable"),
+    space: p("space-images.test.ts", "is shown to the model as a picture, and gives the space no tool it did not have"),
     legacyDm: NO_RAW_SESSION,
   } },
   { id: "permission-requests", behaviour: "`request_permission`", cells: {

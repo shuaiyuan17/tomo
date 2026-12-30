@@ -417,8 +417,10 @@ it("a project's Files: listed from its menu, opened over the panel, which stays;
   await browserExpect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-modals");
   expect(await frame.getAttribute("src")).toMatch(/^\/api\/v1\/spaces\/[A-Za-z0-9_-]{43}\/files\/file\?name=out%2Fchart\.html$/);
   await browserExpect(page.frameLocator("[data-file-preview] iframe").locator("#chart")).toHaveText("Chart body");
-  await page.keyboard.press("Escape");
+  // A click beside the preview closes it, and the panel is still there behind it.
+  await page.mouse.click(8, 8);
   await browserExpect(page.locator('[data-file-preview][data-state="open"]')).toHaveCount(0);
+  await browserExpect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Close" }).click();
   await browserExpect(panel).toHaveCount(0);
 

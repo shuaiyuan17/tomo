@@ -123,9 +123,8 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
           {items.map((item) => <MenuEntry key={item.key} item={item} Item={ContextMenuItem} Separator={ContextMenuSeparator} onChoose={choose} />)}
         </ContextMenuContent>
       </ContextMenu>
-      {/* A file's preview opens over the panel, outside it: the panel stays while one is open, and Escape closes the preview first. */}
+      {/* A file's preview opens over the panel: Escape closes the preview first, and leaves the panel. */}
       <PopoverContent align="start" side={phone ? "bottom" : "right"} collisionPadding={12}
-        onInteractOutside={(event) => { if (editing === "files" && overlayOpen()) event.preventDefault(); }}
         onEscapeKeyDown={(event) => { if (editing === "files" && overlayOpen()) event.preventDefault(); }}
         className={cn("rounded-xl p-3 text-ui", editing === "instructions" || editing === "files" ? "w-[min(26rem,calc(100vw-2rem))]" : editing === "model" ? "w-[min(19rem,calc(100vw-2rem))] p-1.5" : "w-[17rem]")}>
         {editing === "instructions" && <Instructions store={store} space={space} onDone={close} />}

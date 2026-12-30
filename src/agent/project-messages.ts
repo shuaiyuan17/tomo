@@ -70,6 +70,9 @@ const CREATE_REFUSALS = {
 /** For the project's page: the options the owner picked that stand for their asking, each with its question. */
 const onPicks = (picks: readonly string[]): string => (picks.length === 0 ? "" : `\n\nThe owner's word for it:\n${picks.map((p) => `> ${p}`).join("\n")}`);
 
+/** What the project was told of the options the owner picked. `offPage`: its page could not be written, so the owner does not see them there. */
+interface ToldPicks { picks: string[]; offPage?: true }
+
 export class ProjectMessages {
   /** Per main conversation, the owner's message the last project was made on: one message makes one project. In memory: a restart ends the turn that could make a second. */
   private readonly madeOn = new Map<string, number>();
@@ -91,7 +94,7 @@ export class ProjectMessages {
    * `from`. `quote`: the owner's own words asking for it, each of which must be
    * in a message the owner wrote in `from` (white space aside).
    */
-  send(from: string, key: string, message: string, quote: readonly string[]): ProjectResult<{ title: string; picks: string[] }> {
+  send(from: string, key: string, message: string, quote: readonly string[]): ProjectResult<{ title: string } & ToldPicks> {
     const project = this.project(key);
     if (!project) return { ok: false, error: `${key} is not a project (project_list shows them). A space that is no project takes no messages.` };
     if (quote.length === 0) return { ok: false, error: "A message to a project needs `quote`: the owner's own words asking for it, verbatim from this conversation." };
@@ -107,11 +110,19 @@ export class ProjectMessages {
     ].join("\n"), { name: "main" });
     if (!this.deps.queueNote(key, note)) return { ok: false, error: "The message could not be saved, so it was not sent. Try again." };
     // The owner sees on the project's page what reached it, as Tomo's line, never as a message of theirs.
-    try { this.deps.record(key, `${message}${onPicks(unsaid.picks)}`); } catch (err) {
-      log.warn({ err, key }, "Could not record a message from the main conversation on the project's page");
-    }
+    const onPage = this.recorded(key, `${message}${onPicks(unsaid.picks)}`);
     this.deps.wake(key);
-    return { ok: true, title: project.title, picks: unsaid.picks };
+    return { ok: true, title: project.title, picks: unsaid.picks, ...(onPage ? {} : { offPage: true as const }) };
+  }
+
+  private recorded(key: string, text: string): boolean {
+    try {
+      this.deps.record(key, text);
+      return true;
+    } catch (err) {
+      log.warn({ err, key }, "Could not record what came from the main conversation on the project's page");
+      return false;
+    }
   }
 
   /** The first of `quote` the owner did not write lately in `from`, or the reason none could be checked; else which message of theirs is the newest, and `markPicks` of the quotes. */
@@ -130,7 +141,7 @@ export class ProjectMessages {
    * words asking, checked as a message's are. Only ever a project: a plain
    * space is made on the page.
    */
-  create(from: string, input: { title: string; icon?: string; instructions?: string }, quote: readonly string[]): ProjectResult<{ key: string; title: string; picks: string[] }> {
+  create(from: string, input: { title: string; icon?: string; instructions?: string }, quote: readonly string[]): ProjectResult<{ key: string; title: string } & ToldPicks> {
     if (quote.length === 0) return { ok: false, error: "A project is made only when the owner asks for one: `quote` their own words asking, verbatim from this conversation. Nothing was made." };
     const unsaid = this.unsaid(from, quote);
     if ("unreadable" in unsaid) return { ok: false, error: "The owner's messages here could not be read, so the quote could not be checked. Nothing was made." };
@@ -142,12 +153,8 @@ export class ProjectMessages {
       if (unsaid.newest !== undefined) this.madeOn.set(from, unsaid.newest);
       const key = spaceSessionKey(space.id);
       // The project itself says what it was made on, when that was no words of the owner's own.
-      if (unsaid.picks.length > 0) {
-        try { this.deps.record(key, `Tomo made this project from the main conversation.${onPicks(unsaid.picks)}`); } catch (err) {
-          log.warn({ err, key }, "Could not record what a project was made on");
-        }
-      }
-      return { ok: true, key, title: space.title, picks: unsaid.picks };
+      const onPage = unsaid.picks.length === 0 || this.recorded(key, `Tomo made this project from the main conversation.${onPicks(unsaid.picks)}`);
+      return { ok: true, key, title: space.title, picks: unsaid.picks, ...(onPage ? {} : { offPage: true as const }) };
     } catch (err) {
       const code = (err as { code?: unknown }).code;
       const why = typeof code === "string" && code in CREATE_REFUSALS ? CREATE_REFUSALS[code as keyof typeof CREATE_REFUSALS] : undefined;

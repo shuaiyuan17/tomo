@@ -22,7 +22,7 @@ export interface OwnerQuestion {
   choices: Choices;
   /** Where the owner was shown it, and when that send began. Absent: not shown yet. */
   shown?: { channel: string; chatId: string; at: number };
-  /** The provider's ids of that message. Absent until the send is known to have gone out. */
+  /** The provider's ids of that message. Absent until the send is known to have gone out: only then was it certainly shown. */
   messageIds?: string[];
   state: QuestionState;
 }
@@ -112,12 +112,20 @@ export class OwnerQuestionStore {
 
   /** About to be sent there, or, sent before, to be shown there instead. False: it is over, and must not go out. */
   showing(id: number, channel: string, chatId: string): boolean {
-    return this.db.run("UPDATE owner_questions SET shown_channel = ?, shown_chat = ?, shown_at = ?, message_ids = NULL WHERE id = ? AND state = 'open'", channel, chatId, this.now(), id) > 0;
+    return this.db.run("UPDATE owner_questions SET shown_channel = ?, shown_chat = ?, shown_at = ?, message_ids = iif(message_ids IS NULL, NULL, '[]') WHERE id = ? AND state = 'open'", channel, chatId, this.now(), id) > 0;
   }
 
   /** The send went out, as these provider messages (none known: an empty list). */
   sent(id: number, messageIds: readonly string[]): void {
     this.db.run("UPDATE owner_questions SET message_ids = ? WHERE id = ?", JSON.stringify(messageIds), id);
+  }
+
+  /** Whatever a process that is gone was about to send, and may not have: a conversation's own question is void, a task's counts as not shown yet. */
+  dropUnconfirmed(): void {
+    this.db.transaction(() => {
+      this.db.run("UPDATE owner_questions SET state = 'withdrawn', withdrawn = 'unsent', settled_at = ? WHERE state = 'open' AND task IS NULL AND message_ids IS NULL", this.now());
+      this.db.run("UPDATE owner_questions SET shown_channel = NULL, shown_chat = NULL, shown_at = NULL WHERE state = 'open' AND task IS NOT NULL AND message_ids IS NULL");
+    });
   }
 
   pick(id: number, index: number, channel: string): boolean {

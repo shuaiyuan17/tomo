@@ -72,7 +72,7 @@ export class OwnerQuestions {
     return asked;
   }
 
-  /** Never rejects: the next question waits on it. */
+  /** Never rejects, and always ends, since the next question waits on it: each channel gives up on a send by itself (imsg's request timeout, grammY's client timeout). */
   private async askNow(conversation: string, input: AskInput): Promise<AskResult> {
     let draft: { id: number; text: string } | { error: string };
     try { draft = this.draft(conversation, input); } catch (err) {
@@ -123,7 +123,7 @@ export class OwnerQuestions {
       });
       if (!sent.ok) return this.unsent(id, sent.error);
       try { this.store.sent(id, sent.messageIds ?? []); } catch (err) {
-        log.warn({ err, id }, "A question reached the owner but could not be marked as sent; a reply threaded onto it will not count as a pick");
+        log.warn({ err, id }, "A question reached the owner but could not be marked as sent; a reply threaded onto it will not count as a pick, and a restart voids it");
       }
       return { ok: true, ...(sent.note ? { note: sent.note } : {}) };
     } catch (err) {
@@ -210,6 +210,11 @@ export class OwnerQuestions {
     } catch (err) {
       log.warn({ err, id }, "Could not withdraw a sub-session's question");
     }
+  }
+
+  /** At start, before any channel ingests: no digit may pick an option of a question the last run did not get to send. */
+  dropUnconfirmed(): void {
+    try { this.store.dropUnconfirmed(); } catch (err) { log.warn({ err }, "Could not check the questions the last run was sending"); }
   }
 
   /** At start: withdraw what a crash left open for a task that no longer waits on it. */

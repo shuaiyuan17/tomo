@@ -385,6 +385,17 @@ describe("a pick as the owner's word", () => {
     expect(onPage("space:c2")).toContain(source);
   });
 
+  it("says so when the project's page could not be written", async () => {
+    await withProject();
+    await ask();
+    const { sessions } = agentInternals(agent);
+    const append = sessions.append.bind(sessions);
+    vi.spyOn(sessions, "append").mockImplementation((key, m) => { if (key.startsWith("space:")) throw new Error("ENOSPC"); append(key, m); });
+    const [sent, made] = await onOwnersTurn("1", "The owner picked", async () => [await toProject("The barn"), await makeProject("The barn")]);
+    expect(sent).toMatchObject({ isError: false, text: expect.stringContaining("page could not be written") });
+    expect(JSON.parse(made!.text)).toMatchObject({ project: "space:c2", made_on: [expect.any(String)], not_on_page: expect.any(String) });
+  });
+
   it("is still a pick when they typed the same word about something else before", async () => {
     await withProject();
     await say("The barn has a leak");
@@ -542,6 +553,47 @@ describe("while a question is going out", () => {
     go(err);
     expect(await asked).toMatchObject({ isError: false });
     expect(stateOf("Which place?")).toBe("picked");
+    expect(picks()).toEqual(["The barn"]);
+    // However that send ended, the next question goes out.
+    expect(await ask("Next?")).toMatchObject({ isError: false });
+  });
+
+  /** Killed as the send began: it never comes back, and nothing after it runs. */
+  async function dieSending(args: Record<string, unknown>): Promise<void> {
+    const send = vi.spyOn(chat, "send").mockImplementation(() => new Promise(() => {}));
+    void call(DM, "ask_owner", args);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await agent.stop();
+    await boot();
+  }
+
+  it("the process dies before the send is known to have gone out: Tomo's own question is void after the restart", async () => {
+    await boot();
+    await dieSending({ question: "Own?", options: PLACES });
+    expect(stateOf("Own?")).toBe("unsent");
+    await say("1");
+    expect(picks()).toEqual([]);
+  });
+
+  it("the process dies before the send is known to have gone out: a task's question takes no digit until it is asked again", async () => {
+    await boot();
+    const task = await waitingTask();
+    await dieSending({ task });
+    await say("1");
+    expect(picks()).toEqual([]);
+    expect(stateOf("Which venue?")).toBe("open");
+    expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: false });
+    await say("1");
+    expect(picks()).toEqual(["Pay the deposit"]);
+  });
+
+  it("one that went out is still open after a restart", async () => {
+    await boot();
+    chat.sendIds = false;
+    await ask();
+    await agent.stop();
+    await boot();
+    await say("1");
     expect(picks()).toEqual(["The barn"]);
   });
 

@@ -929,7 +929,7 @@ export function buildAgentParts(state: AgentState) {
     promptVariantFor, opencodeHost, runtime, contextNudger, contextBlock, wakes, handleToolResult,
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
-    proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
+    proactive, subsessionWiring, subsessions, taskRouting, ownerQuestions, commands, inboundTurns, steering,
     inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, usageLimitWakes, toolPorts, groupPolicyPage, mcpWeb, toolImages,
   });
 }

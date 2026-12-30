@@ -41,7 +41,7 @@ import type { PushService } from "../push/service.js";
 import { shelfRefAt } from "../shelf/ask.js";
 import type { ShelfRef } from "../shelf/files.js";
 import { todoRef } from "./todo-ask.js";
-import { audioFiles, choiceDigest, filedFiles, hasMoreThanPictures, pictureRefusal, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
+import { audioFiles, choiceDigest, filedFiles, hasMoreThanPictures, isClick, pictureRefusal, requestDigest, webIncomingMessage, type FiledImages } from "./web-message.js";
 import { canSeeTodo } from "../todos/format.js";
 import { TodoStore, TodoStoreError, type TodoItem } from "../todos/store.js";
 import { MAX_BUFFER_BYTES, messageInputSchema, WEB_CHAT_ID, WEB_REACTIONS, WEB_REQUEST_QUOTE_LIMIT, WebError, type WebReaction, type WebReply, type MessageInput, type TaskOutput, type WebCompaction, type WebCompactResult, type WebCompactState, type WebEvent, type WebRateLimit, type TaskAction, type WebStopResult, type WebTaskActionResult, type WebTurnStatus, type WebUsage, type WebRequest, type WebTaskAccess, type WebFiledFile, type WebSentFile } from "../web/protocol.js";
@@ -475,7 +475,7 @@ export class WebChannel implements Channel {
     this.state(messageId, outcome);
     receipt.settled = true;
     this.clearRequestText(receipt);
-    this.questions?.notArrived(messageId);
+    this.questions?.notArrived({ id: messageId, refused: outcome === "refused" });
   }
   onCommand(_handler: CommandHandler): void { /* No command endpoint; chat remains ordinary Agent input. */ }
 
@@ -570,7 +570,7 @@ export class WebChannel implements Channel {
       if (request.state !== "refused") this.state(requestId, "unknown");
       this.receipts.get(requestId)!.settled = true;
       this.clearRequestText(this.receipts.get(requestId)!);
-      this.questions?.notArrived(requestId);
+      this.questions?.notArrived({ id: requestId, refused: request.state === "refused" });
       throw err instanceof WebError ? err : new WebError(503, "handoff_failed");
     } finally { this.handoffs.delete(handoff); }
   }
@@ -630,18 +630,19 @@ export class WebChannel implements Channel {
       this.receipts.delete(requestId);
       throw new WebError(503, "persist_failed");
     }
-    let outcome: "taken" | "over" | "refused" = "refused";
+    let outcome: "taken" | "over" | "refused" | "unknown" = "unknown";
     try { outcome = this.questions!.choose(this, choiceMessage(input, label), id, option); } catch (err) { log.warn({ err, id }, "A pick could not be taken"); }
     if (outcome === "taken") {
       this.events.publish({ type: "request", request: { ...request } });
       return { decision: this.decision(id) };
     }
     // No page was told of this request, and none needs to be: its own page hears it from the answer.
-    this.journal?.recordState(requestId, "refused");
+    this.journal?.recordState(requestId, outcome === "unknown" ? "unknown" : "refused");
     this.receipts.delete(requestId);
-    this.questions!.notArrived(requestId);
-    if (outcome === "refused") throw new WebError(503, "ingress_refused");
-    return { decision: this.decision(id) };
+    this.questions!.notArrived({ id: requestId, refused: outcome !== "unknown" });
+    const after = this.decision(id);
+    if (after.state === "open") throw new WebError(503, "ingress_refused");
+    return { decision: after };
   }
 
   /** Refuses a new request the snapshot has no room for; at the receipt cap, the oldest settled one the owner is not owed goes. */
@@ -1481,7 +1482,8 @@ export class WebChannel implements Channel {
   /** Picks a restart cut off open their question again. That is all the owner needs to see, so neither a bubble nor a notice tells of them. */
   private reopenCutOff(): void {
     if (!this.questions || this.journalUnavailable) return;
-    const requestIds = this.questions.reopenUnread((id) => this.receipts.get(id)?.request.state === "interrupted");
+    const requestIds = this.questions.reopenUnread([...this.receipts.values()].filter(({ request }) => request.state !== "completed")
+      .map(({ digest, request }) => ({ id: request.requestId, refused: request.state === "refused", click: isClick(digest) })));
     const told = this.unnotifiedAtStart.filter((entry) => requestIds.includes(entry.requestId));
     for (const id of requestIds) {
       try { this.resolveInterrupted(id, "dismissed"); } catch { /* Kept as a message the owner can send again. */ }

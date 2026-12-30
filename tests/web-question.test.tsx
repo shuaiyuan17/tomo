@@ -111,10 +111,24 @@ it("moves between the options with the arrow keys, round the ends, and keeps the
   expect(document.activeElement).toBe(answer());
 });
 
-it("takes no focus on being settled when the reader is elsewhere", async () => {
+it("is said aloud, in the page's words, when it is settled while the reader is elsewhere, and takes no focus", async () => {
   await show();
+  const said = host.querySelector('[role="status"]')!;
+  expect(said.textContent).toBe("");
+  await show({ state: "picked", picked: [0], answeredOn: "imessage" });
+  expect(said.textContent).toBe("The barn (chosen) · iMessage");
+  await show({ state: "withdrawn" });
+  expect(said.textContent).toBe("No answer needed");
+  await act(async () => { await i18n.changeLanguage("zh-Hans"); });
   await show({ state: "typed" });
+  expect(said.textContent).toBe("打字回答了");
+  expect(said.querySelector(":scope > :not(.sr-only)")).toBeNull();
   expect(document.activeElement).toBe(document.body);
+});
+
+it("says nothing of a question that was over before the page showed it", async () => {
+  await show({ state: "withdrawn" });
+  expect(host.querySelector('[role="status"]')!.textContent).toBe("");
 });
 
 it("leaves the owner's pick to its question, and shows its words where the question is not on the page", async () => {

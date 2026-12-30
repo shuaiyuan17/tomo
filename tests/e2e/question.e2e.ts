@@ -113,7 +113,7 @@ it("words answer it as well, and a digit in another chat; the next question with
   await ask("Which day, then?");
   const day = page.getByRole("group", { name: "Which day?" });
   await browserExpect(day).toHaveAttribute("data-state", "withdrawn");
-  await browserExpect(day.getByText("No answer needed")).toBeVisible();
+  await browserExpect(day.getByRole("button", { name: "No answer needed" })).toBeVisible();
 });
 
 it("a pick that does not get through gives the options back, with a line that says so", async () => {

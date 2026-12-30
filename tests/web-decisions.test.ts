@@ -8,8 +8,10 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
-import { Agent, MockChannel, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { WebChannel } from "../src/channels/web.js";
+import { OwnerQuestions } from "../src/agent/owner-questions.js";
+import { OwnerQuestionStore } from "../src/owner-questions/store.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
 import { webSessionId } from "../src/web/owner.js";
 import { sharedTomoDb } from "../src/db/index.js";
@@ -161,6 +163,19 @@ describe("the first answer stands", () => {
   });
 });
 
+it("takes no pick for a question of a group or a project: the page answers for the owner's own conversation alone", async () => {
+  const store = new OwnerQuestionStore(mockConfig.dbPath);
+  const sent = prompts().length;
+  for (const conversation of ["telegram:-100271", "space:c1"]) {
+    const { id } = store.open({ conversation, question: "Which place?", choices: { options: PLACES } });
+    store.showing(id, "telegram", "-100271");
+    store.sent(id, ["m1"]);
+    refusal(() => click(id, 0));
+    expect(store.get(id), conversation).toMatchObject({ state: "open" });
+  }
+  expect(prompts()).toHaveLength(sent);
+});
+
 describe("an answer that does not arrive", () => {
   it("is refused with the options back, when the message cannot be queued", async () => {
     const id = await ask();
@@ -231,6 +246,52 @@ describe("an answer that does not arrive", () => {
     const next = await ask("Which day?");
     await restart();
     expect([now(id).state, now(next).state]).toEqual(["withdrawn", "open"]);
+  });
+
+  it("stays given when the transcript cannot say that it is missing: unreadable, or read only past the question", async () => {
+    const id = await ask();
+    diesOnceQueued();
+    const requestId = randomUUID();
+    click(id, 0, requestId);
+    vi.restoreAllMocks();
+    await agent.stop();
+    const read = vi.spyOn(SessionStore.prototype, "get").mockImplementation(() => { throw new Error("unreadable"); });
+    agent = new Agent();
+    const questions = agent.webQuestions();
+    const unfinished = [{ id: requestId, refused: false, click: true }];
+    expect(questions.reopenUnread(unfinished)).toEqual([]);
+    // The file reads as nothing, or its tail begins after the question: no evidence either way.
+    read.mockImplementation((key) => ({ key, messages: [{ role: "user", content: "Later", channel: "web", timestamp: Date.now() }], createdAt: 0, updatedAt: 0 }));
+    expect(questions.reopenUnread(unfinished)).toEqual([]);
+    expect(questions.views([id])[0]).toMatchObject({ state: "picked", picked: [0] });
+    // Still to be told: a start that can read it opens the question.
+    read.mockRestore();
+    expect(questions.reopenUnread(unfinished)).toEqual([requestId]);
+    expect(questions.views([id])[0]!.state).toBe("open");
+    await boot();
+  });
+
+  it("opens its question again when the crash came between the refusal and that", async () => {
+    const id = await ask();
+    const dispatch = vi.spyOn(parts().inboundDispatcher.deps.queue, "dispatchInbound").mockReturnValue(false);
+    vi.spyOn(OwnerQuestions.prototype, "notArrived").mockImplementation(() => {});
+    click(id, 0);
+    expect(dispatch).toHaveBeenCalled();
+    expect(now(id).state).toBe("picked");
+    await restart();
+    expect(now(id).state).toBe("open");
+    expect(web.interruptedAwaiting()).toEqual([]);
+  });
+
+  it("leaves nothing to say of a click cut off before it picked", async () => {
+    const id = await ask();
+    // The process dies in the pick: whatever it would have written after is not.
+    vi.spyOn(OwnerQuestions.prototype, "choose").mockImplementation(() => { throw new Error("gone"); });
+    vi.spyOn(WebRequestJournal.prototype, "recordState").mockImplementation(() => {});
+    expect(refusal(() => click(id, 0))).toBe("ingress_refused");
+    await restart();
+    expect(now(id).state).toBe("open");
+    expect([web.interruptedAwaiting(), web.unnotifiedAtStart]).toEqual([[], []]);
   });
 
   it("leaves everything as it was when what became of the requests cannot be read", async () => {

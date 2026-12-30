@@ -10,6 +10,8 @@ import { matchesChannelBinding } from "../sessions/keys.js";
 import type { SubsessionRecord } from "./subsessions/types.js";
 import { prepareToolText } from "./block-render.js";
 import { DOORBELL_CHANNEL_NAME } from "./doorbell.js";
+import type { SessionStore } from "../sessions/index.js";
+import { answerRecorded } from "./web-requests.js";
 import type { ProactiveSendService } from "./proactive-send.js";
 import { extractAttachments } from "./text-utils.js";
 
@@ -23,7 +25,12 @@ interface OwnerQuestionsDeps {
   taskQuestion(id: string, conversation?: string): TaskQuestion | undefined;
   /** What the task is called, whatever became of it. */
   taskTitle(id: string): string | undefined;
+  /** Is the message that answered it, by this browser request, in the transcript? Undefined: cannot be told. */
+  answerRecorded(question: OwnerQuestion, request: string): boolean | undefined;
 }
+
+/** A browser request that did not come to a finished turn. `refused`: nothing took its message, so no transcript is needed to say so. */
+export interface UnfinishedRequest { id: string; refused: boolean }
 
 /** A question as the app shows it, wherever it was put to the owner. */
 export interface OwnerQuestionView {
@@ -246,31 +253,40 @@ export class OwnerQuestions {
     try { return this.store.settledBy(request)?.state === "picked"; } catch { return false; }
   }
 
-  /** This browser request will never be read: the question it settled is open again. */
-  notArrived(request: string): void {
+  /** This browser request was refused or failed: the question it settled is open again, if its message did not arrive. */
+  notArrived(request: UnfinishedRequest): void {
     try {
-      const question = this.store.settledBy(request);
-      if (question) this.store.reopen(question.id);
+      const question = this.store.settledBy(request.id);
+      if (question && this.missing(question, request)) this.store.reopen(question.id);
     } catch (err) { log.warn({ err }, "Could not open a question again whose answer never arrived"); }
   }
 
+  /** Only what is certain opens a question again: an answer sent twice is worse than one the owner sees they gave and says again. */
+  private missing(question: OwnerQuestion, { id, refused }: UnfinishedRequest): boolean {
+    const recorded = this.deps.answerRecorded(question, id);
+    return recorded === false || (refused && recorded === undefined);
+  }
+
   /**
-   * At start: opens again what a browser request settled that the last run
-   * accepted and never recorded. Returns the requests that had picked an
-   * option: the options being back is all there is to say about them.
+   * At start: opens again what a request settled that the last run did not
+   * finish, and whose message did not arrive. Returns the requests that had
+   * picked an option, or were clicks cut off before they did: the options
+   * being there is all there is to say about them.
    */
-  reopenUnread(interrupted: (request: string) => boolean, recorded: (requests: string[]) => ReadonlySet<string>): string[] {
+  reopenUnread(unfinished: ReadonlyArray<UnfinishedRequest & { click: boolean }>): string[] {
     try {
       const settled = this.store.settledByRequests();
-      const cutOff = settled.flatMap((q) => q.answeredRequest !== undefined && interrupted(q.answeredRequest) ? [q.answeredRequest] : []);
-      const arrived = recorded(cutOff);
-      const unread = settled.filter((q) => q.answeredRequest !== undefined && cutOff.includes(q.answeredRequest) && !arrived.has(q.answeredRequest));
+      const settling = new Set(settled.map((q) => q.answeredRequest));
+      const dropped = unfinished.filter(({ id, click }) => click && !settling.has(id)).map(({ id }) => id);
       for (const question of settled) {
-        if (unread.includes(question)) this.store.reopen(question.id);
-        else this.store.arrived(question.id);
+        const request = unfinished.find(({ id }) => id === question.answeredRequest);
+        if (request && this.missing(question, request)) {
+          this.store.reopen(question.id);
+          log.info({ id: question.id }, "A question is open again: the message that answered it never arrived");
+          if (question.state === "picked") dropped.push(request.id);
+        } else if (!request || this.deps.answerRecorded(question, request.id)) this.store.arrived(question.id);
       }
-      if (unread.length > 0) log.info({ ids: unread.map((q) => q.id) }, "Questions open again: a restart cut off the message that answered them");
-      return unread.flatMap((q) => q.state === "picked" ? [q.answeredRequest!] : []);
+      return dropped;
     } catch (err) {
       log.warn({ err }, "Could not check whether the answers to the owner's questions arrived");
       return [];
@@ -336,10 +352,11 @@ export class OwnerQuestions {
 }
 
 /** `task`: a sub-session's record, undefined for none; throws when the table cannot be read. */
-export function createOwnerQuestions(send: OwnerQuestionsDeps["send"], task: (id: string) => SubsessionRecord | undefined): OwnerQuestions {
+export function createOwnerQuestions(send: OwnerQuestionsDeps["send"], task: (id: string) => SubsessionRecord | undefined, sessions: Pick<SessionStore, "get">): OwnerQuestions {
   return new OwnerQuestions({
     openStore: (changed) => new OwnerQuestionStore(config.dbPath, Date.now, changed),
     taskTitle: (id) => task(id)?.title,
+    answerRecorded: (question, request) => answerRecorded(sessions, question, request),
     send,
     taskQuestion: (id, conversation) => {
       const record = task(id);

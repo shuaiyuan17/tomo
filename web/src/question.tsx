@@ -60,8 +60,14 @@ function Options({ decision, onChoose }: { decision: WebDecision; onChoose: Choo
     event.preventDefault();
     rows[(at + step + rows.length) % rows.length]!.focus();
   };
+  /** It was open here: how it ended is said, wherever that was and wherever the reader is. */
+  const [seenOpen, setSeenOpen] = useState(!settled);
+  if (!settled && !seenOpen) setSeenOpen(true);
   const toggle = () => setUnfolded((value) => !value);
   const via = decision.state === "picked" && decision.answeredOn && decision.answeredOn !== "web" ? channelLabel(decision.answeredOn) : undefined;
+
+  const ended = decision.state === "typed" ? t("question.typed") : t("question.withdrawn");
+  const outcome = picked === undefined ? ended : `${decision.options[picked]?.label ?? ""}${t("question.chosen")}${via ? t("question.via", { channel: via }) : ""}`;
 
   return <div ref={group} role="group" aria-label={decision.question} data-slot="question-options" data-state={open ? "open" : picked !== undefined ? "picked" : decision.state}
     onKeyDown={move} onFocus={() => { focused.current = true; }} onBlur={(event) => { if (event.relatedTarget) focused.current = false; }}
@@ -86,9 +92,10 @@ function Options({ decision, onChoose }: { decision: WebDecision; onChoose: Choo
     <Reveal open={settled && picked === undefined}>
       <button type="button" data-answer="none" aria-expanded={unfolded} onClick={toggle}
         className="flex items-start gap-2.5 rounded-xl py-0.5 text-left text-body text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-        <Ring mark="minus" />{decision.state === "typed" ? t("question.typed") : t("question.withdrawn")}</button></Reveal>
+        <Ring mark="minus" />{ended}</button></Reveal>
     {/* Always there, so a screen reader hears what comes into it. */}
-    <div role="status">{failed && open && <p className="m-0 pt-0.5 text-meta text-destructive">{t("question.failed")}</p>}</div>
+    <div role="status">{failed && open && <p className="m-0 pt-0.5 text-meta text-destructive">{t("question.failed")}</p>}
+      {settled && seenOpen && <span className="sr-only">{outcome}</span>}</div>
   </div>;
 }
 

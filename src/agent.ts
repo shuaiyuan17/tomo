@@ -9,7 +9,6 @@ import type { SessionMessage } from "./sessions/types.js";
 import type { StopOutcome } from "./runtime/session.js";
 import type { WebSpaceAccess, WebSubsessionAccess } from "./channels/web.js";
 import type { WebQuestionAccess } from "./channels/web-decisions.js";
-import { WEB_CHAT_ID } from "./web/protocol.js";
 import type { VoiceReplier } from "./voice/reply.js";
 import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
@@ -204,8 +203,8 @@ export class Agent {
       views: (ids) => ownerQuestions.views(ids),
       choose: (channel, message, id, option) => inboundDispatcher.chooseOption(channel, message, id, option),
       pickedBy: (requestId) => ownerQuestions.pickedBy(requestId),
-      notArrived: (requestId) => { if (!this.recordedWebRequests([requestId], WEB_CHAT_ID).has(requestId)) ownerQuestions.notArrived(requestId); },
-      reopenUnread: (interrupted) => ownerQuestions.reopenUnread(interrupted, (ids) => this.recordedWebRequests(ids, WEB_CHAT_ID)),
+      notArrived: (request) => ownerQuestions.notArrived(request),
+      reopenUnread: (requests) => ownerQuestions.reopenUnread(requests),
       onChange: (listener) => ownerQuestions.onChange(listener),
     };
   }

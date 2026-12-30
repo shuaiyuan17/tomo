@@ -1,4 +1,4 @@
-import type { OwnerQuestionView } from "../agent/owner-questions.js";
+import type { OwnerQuestionView, UnfinishedRequest } from "../agent/owner-questions.js";
 import type { WebDecision, WebDecisionAnswer } from "../web/decision-protocol.js";
 import { WEB_CHAT_ID } from "../web/protocol.js";
 import type { Channel, IncomingMessage } from "./types.js";
@@ -11,10 +11,10 @@ export interface WebQuestionAccess {
   choose(channel: Channel, message: IncomingMessage, id: number, option: number): "taken" | "over" | "refused";
   /** Did this request, a message of the owner's, pick an option? */
   pickedBy(requestId: string): boolean;
-  /** The request was refused or failed: what it answered is open again, unless its message was recorded. */
-  notArrived(requestId: string): void;
-  /** At start: opens again the questions whose answer a restart cut off. Returns the requests that had picked an option. */
-  reopenUnread(interrupted: (requestId: string) => boolean): string[];
+  /** The request was refused or failed: what it answered is open again, if its message certainly did not arrive. */
+  notArrived(request: UnfinishedRequest): void;
+  /** At start, with what the last run did not finish: opens again the questions whose answer never arrived. Returns the picks with nothing left to say about them. */
+  reopenUnread(unfinished: ReadonlyArray<UnfinishedRequest & { click: boolean }>): string[];
   /** Told of each question put to the owner, and of each change to one. */
   onChange(listener: (view: OwnerQuestionView) => void): void;
 }

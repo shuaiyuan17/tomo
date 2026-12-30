@@ -46,10 +46,12 @@ export function requestDigest(input: MessageInput, space: string | undefined): s
   return createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
 }
 
-/** The digest of a click on option `option` of question `id`: no message's, whose text holds no leading NUL. */
+const CLICK = "click:";
+/** The digest of a click on option `option` of question `id`. It says what it is, so a start can tell a click from a message. */
 export function choiceDigest(id: number, option: number): string {
-  return createHash("sha256").update(`\0decision:${id}:${option}`).digest("hex");
+  return CLICK + createHash("sha256").update(`${id}:${option}`).digest("hex");
 }
+export const isClick = (digest: string): boolean => digest.startsWith(CLICK);
 
 /** The files a request lists: those it attached again, then those it filed now (a notice without a saved copy filed nothing). */
 export function filedFiles(refiled: readonly WebFiledFile[], notices: readonly SavedFileNotice[]): WebFiledFile[] {

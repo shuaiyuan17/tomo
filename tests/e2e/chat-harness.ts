@@ -40,11 +40,12 @@ export function useChatPage(): void {
     const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
     store.setChatTitle("telegram:-1", "Test group");
     store.append("telegram:-1", { role: "user", content: "A shared group note.", channel: "telegram", timestamp: Date.now() });
-    agent = new Agent(); channel = new WebChannel(mockConfig.owner, undefined, { compact: (key, settled) => agent.requestOwnerCompact(key, settled), questions: agent.webQuestions(),
+    agent = new Agent(); channel = new WebChannel(mockConfig.owner, undefined, { compact: (key, settled) => agent.requestOwnerCompact(key, settled), questions: agent.webQuestions(), subsessions: agent.webSubsessions(),
       outgoingMedia: new OutgoingMediaStore(outgoingMediaDir(mockConfig.tomoHome), { isPrivate: (path) => path.includes("/memory/private/") }),
       uploads: { dir: uploadsDir(mockConfig.tomoHome), workspaceDir: mockConfig.workspaceDir, fileDir: mockConfig.workspaceDir } }); provider = new MockChannel("telegram");
     supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, fileUploadsEnabled: true });
     channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(provider);
+    agent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
     await channel.start();
     expect((await webPort(supervisor))).toBeTypeOf("number");
     url = `http://127.0.0.1:${(await webPort(supervisor))}`;

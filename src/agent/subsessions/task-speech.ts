@@ -113,7 +113,7 @@ export class TaskSpeech {
       // A group's question stays words: its members can read it, and only the owner's chat takes an answer.
       if (waiting && choices && !isGroupSessionKey(record.parentKey)) this.deps.questions?.taskAsked(record.parentKey, record.id, at, question, choices);
       return t.outcome.ok;
-    }, choices !== undefined);
+    }, choices && isDmSessionKey(record.parentKey) ? question : undefined);
     if (result.ok && waiting) this.host.safely(() => after?.(), "take back the question an ask replaced");
     if (!result.ok) return result;
     if (!waiting) {
@@ -208,8 +208,9 @@ export class TaskSpeech {
    * write is taken back and the task told to retry. Named by its words, so a
    * retry while the first is unread adds nothing. `commit` (task_ask's wait)
    * runs right after the save with no await; if it declines, the note goes.
+   * `bare`: the question without its options, for the task's conversation: its page shows those as rows.
    */
-  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, withOptions = false): SpeakResult {
+  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, bare?: string): SpeakResult {
     const at = this.host.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
@@ -241,7 +242,7 @@ export class TaskSpeech {
     const together = !already && !!commit;
     let refused = false;
     if (!already) {
-      const note = formatMessageNote(record, kind, body, name, this.host.inflight.get(record.id)?.retry === true, this.host.traitsOf(record).localFiles, withOptions && isDmSessionKey(record.parentKey));
+      const note = formatMessageNote(record, kind, body, name, this.host.inflight.get(record.id)?.retry === true, this.host.traitsOf(record).localFiles, bare !== undefined);
       let saved = false;
       try {
         saved = together
@@ -287,7 +288,7 @@ export class TaskSpeech {
       // the panel (marked so the mirror does not show it twice).
       this.host.safely(() => this.store.update(record.id, (r) => {
         r.sent.push({ at, kind, text: body, via: "main" });
-        pushConversation(r, { at, from: "task", kind, text: truncate(body, CONVERSATION_TEXT_MAX), noted: true });
+        pushConversation(r, { at, from: "task", kind, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
     if (kind === "notify") {
@@ -334,8 +335,9 @@ export class TaskSpeech {
   /**
    * The task stopped waiting on its question by anything but the answer: the
    * note is taken back if unread, else the session is told not to ask the owner.
+   * `picked`: they chose one of its options, and the task has that.
    */
-  retractQuestion(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, why: string): void {
+  retractQuestion(record: SubsessionRecord, ask: NonNullable<SubsessionRecord["askViaMain"]>, why: string, picked = false): void {
     const name = ask.note;
     if (name && this.withdrawMessageNote(record.parentKey, (n) => messageNoteNameOf(n) === name)) return;
     this.host.safely(() => {
@@ -343,7 +345,8 @@ export class TaskSpeech {
         `Sub-session ${record.id} ("${record.title}") no longer waits on its question (${why}):`,
         truncate(ask.text, REPORT_NOTE_EXCERPT),
         "",
-        "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
+        picked ? "The owner picked an option, and the sub-session has been told which. Don't ask them, and don't pass the pick on."
+          : "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
       ].join("\n")), { name: `${record.id}:retract-${ask.at}` }));
       // Soon, not with whatever turn comes next: the session may be about to ask.
       this.wakeForMessages(record.parentKey);

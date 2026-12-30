@@ -47,6 +47,9 @@ export interface OwnerQuestionView {
   answeredOn?: string;
 }
 
+/** `line`: the pick in the task's words; `label`: in the owner's. */
+interface TaskChoice { task: string; label: string; line: string; pick: () => void }
+
 interface AskInput {
   question?: string;
   choices?: Choices;
@@ -112,14 +115,16 @@ export class OwnerQuestions {
   /** Those of `ids` that were put to the owner; without `ids`, the open ones and the latest. Throws when they cannot be read. */
   views(ids?: readonly number[]): OwnerQuestionView[] {
     const questions = ids ? ids.flatMap((id) => this.store.get(id) ?? []) : this.store.shown(RECENT_SHOWN);
-    return questions.filter((q) => q.shown).map((q) => {
-      const task = q.task && this.deps.taskTitle(q.task.id);
-      return {
-        id: q.id, conversation: q.conversation, question: q.question, ...(task ? { task } : {}),
-        options: q.choices.options, ...(q.choices.recommended !== undefined ? { recommended: q.choices.recommended } : {}),
-        state: q.state, ...(q.picked ? { picked: q.picked } : {}), ...(q.answeredOn ? { answeredOn: q.answeredOn } : {}),
-      };
-    });
+    return questions.filter((q) => q.shown).map((q) => this.view(q));
+  }
+
+  private view(q: OwnerQuestion): OwnerQuestionView {
+    const task = q.task && this.deps.taskTitle(q.task.id);
+    return {
+      id: q.id, conversation: q.conversation, question: q.question, ...(task ? { task } : {}),
+      options: q.choices.options, ...(q.choices.recommended !== undefined ? { recommended: q.choices.recommended } : {}),
+      state: q.state, ...(q.picked ? { picked: q.picked } : {}), ...(q.answeredOn ? { answeredOn: q.answeredOn } : {}),
+    };
   }
 
   /** ask_owner. Resolves once the question is sent, never waiting for the answer. */
@@ -246,6 +251,58 @@ export class OwnerQuestions {
     if (question?.state !== "open" || !question.shown || question.conversation !== conversation) return undefined;
     if (!question.choices.options[index] || this.taskMovedOn(question)) return undefined;
     return this.settle(question, index, message, "web", message.id);
+  }
+
+  /**
+   * The question the task asked at `askedAt`, for the task's own page: put to
+   * the owner or not, while it takes an answer, or is picked and the task still
+   * waits to be told. `asksOwner`: they were asked, and have not answered.
+   */
+  onTaskPage(id: string, askedAt: number): { view: OwnerQuestionView; asksOwner: boolean } | undefined {
+    try {
+      const question = this.store.ofTask(id, askedAt);
+      if (question?.state !== "open" && question?.state !== "picked") return undefined;
+      return { view: this.view(question), asksOwner: question.state === "open" && question.shown !== undefined };
+    } catch (err) {
+      log.warn({ err, id }, "Could not read the options of a sub-session's question");
+      return undefined;
+    }
+  }
+
+  /**
+   * The owner chose option `index` on the page of the task that asks: what to
+   * tell that task, with `pick` for the write that does (it throws when the
+   * pick does not stand, so neither is kept without the other). `over`: the
+   * question was settled before. Throws when it cannot be read.
+   */
+  choiceForTask(id: number, index: number, conversation: string): TaskChoice | "unknown" | "no_option" | "over" {
+    const question = this.store.get(id);
+    if (!question?.task || question.conversation !== conversation) return "unknown";
+    const option = question.choices.options[index];
+    if (!option) return "no_option";
+    if (question.state !== "open" || this.taskMovedOn(question)) return "over";
+    return {
+      task: question.task.id, label: option.label, line: pickedLine(pickedAnswer(id, question.question, question.choices, index)),
+      pick: () => { if (!this.store.pick(id, index, "web")) throw new Error("the question was settled first"); },
+    };
+  }
+
+  /** What the owner picked for the question the task asked at `askedAt`, in the words a task reads; undefined when they picked nothing. */
+  pickForTask(id: string, askedAt: number): string | undefined {
+    try {
+      const question = this.store.ofTask(id, askedAt);
+      const index = question?.state === "picked" ? question.picked?.[0] : undefined;
+      return question && index !== undefined ? pickedLine(pickedAnswer(question.id, question.question, question.choices, index)) : undefined;
+    } catch (err) {
+      log.warn({ err, id }, "Could not read what the owner picked for a sub-session");
+      return undefined;
+    }
+  }
+
+  /** A task's question as it now stands, whether it was put to the owner or not. Throws when it cannot be read. */
+  taskQuestionView(id: number): OwnerQuestionView | undefined {
+    const question = this.store.get(id);
+    return question && this.view(question);
   }
 
   /** Did this browser request pick an option? */

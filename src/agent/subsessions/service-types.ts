@@ -80,7 +80,7 @@ export interface SubsessionServiceDeps {
   /** Take back a just-queued note whose write failed, so it cannot reach a turn from memory. */
   withdrawPendingNote?(key: string, match: (note: string) => boolean): boolean;
   /** The options of a task's question, kept for the owner (agent/owner-questions.ts). */
-  questions?: Pick<OwnerQuestions, "taskAsked" | "taskWentOn" | "taskHasOptions" | "taskMoved" | "withdrawEnded">;
+  questions?: Pick<OwnerQuestions, "taskAsked" | "pickForTask" | "taskWentOn" | "taskHasOptions" | "taskMoved" | "withdrawEnded">;
   hasPendingNote(key: string, predicate: (note: string) => boolean): boolean;
   /**
    * `from`'s unread notes that `match` go to `to`'s queue, each as `rewrite`

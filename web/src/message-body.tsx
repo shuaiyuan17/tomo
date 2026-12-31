@@ -268,6 +268,17 @@ interface FilePreviewState {
 }
 
 /**
+ * What gets focus back from an overlay: `from`, or the control drawn in its place since (`data-opens`: a
+ * reply is drawn anew once it is written); the conversation, when neither is there any more.
+ */
+function focusBack(from: HTMLElement | null): () => void {
+  const opens = from?.dataset.opens;
+  const alike = () => opens === undefined ? [] : [...document.querySelectorAll<HTMLElement>("[data-opens]")].filter((el) => el.dataset.opens === opens);
+  const at = from ? alike().indexOf(from) : -1;
+  return () => { if (from) (from.isConnected ? from : alike()[at] ?? document.getElementById("conversation"))?.focus(); };
+}
+
+/**
  * An overlay's keyboard contract: focus moves to its close button, Tab stays
  * inside, Escape closes, and closing hands focus back to what had it.
  */
@@ -278,13 +289,13 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
   onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const previous = focusOrigin();
+    const giveBack = focusBack(focusOrigin());
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key === "Tab" && dialog.current) trapTab(dialog.current, e);
     };
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
+    return () => { document.removeEventListener("keydown", onKey); giveBack(); };
   }, [open]);
   // After the effect above has noted what had focus. The overlay mounts a render after `open` (useMountedFor).
   useEffect(() => { if (open && mounted) close.current?.focus(); }, [open, mounted]);

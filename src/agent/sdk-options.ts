@@ -12,6 +12,7 @@ import { pluginHookSource } from "./bash-sandbox.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { claudeExecutableOption } from "./claude-login.js";
 import { lowerPriorityCli } from "./lower-priority.js";
 import { FILE_WRITE_TOOLS } from "./permission-paths.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
@@ -402,6 +403,7 @@ export function sdkOptions(
     ...buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) })),
     ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
+    ...claudeExecutableOption(),
     ...(unattended ? lowerPriorityCli(sdkEnv, config.workspaceDir) : {}),
     // Steering needs the CLI to re-emit consumed user messages as isReplay
     // events: that is how LiveSession tells whether a steered message merged

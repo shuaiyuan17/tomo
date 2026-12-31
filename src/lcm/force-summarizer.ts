@@ -1,6 +1,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
 import { profileMonitorForModel, requireAvailableProfile } from "../agent/subscription-routing.js";
+import { claudeExecutableOption } from "../agent/claude-login.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import { adaptiveThinkingFor, resolveModelName } from "../models.js";
 import { cumulativeModelCounters, type ModelTurnUsage, type SdkResultLike } from "../agent/sdk-result.js";
@@ -85,6 +86,7 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
           persistSession: false,
           cwd: tmpdir(),
           abortController,
+          ...claudeExecutableOption(),
           // No session title call (it would double the cost) and two retries:
           // the session is held meanwhile, and a failed stretch only waits.
           env: {

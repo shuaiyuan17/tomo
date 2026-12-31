@@ -23,7 +23,13 @@ export const errors = {
     noConversation: "没有可以回退的对话。",
     inProgress: "已经有一次回退在进行中。",
   },
+  claudeInstall: {
+    untrusted: "下载的文件没通过 {{check}} 校验，已删除",
+    unreachable: "连不上 npm（{{detail}}）",
+    diskFull: "磁盘满了",
+  },
   login: {
+    notDownloaded: "Claude 还没下载好，过几分钟再试",
     otherOwnerInProgress: "另一位 owner 正在进行 Claude 登录",
     expired: "Claude 登录已在 10 分钟后过期，请重新发送 /login",
     submitFailed: "无法提交 Claude 登录代码：{{detail}}",

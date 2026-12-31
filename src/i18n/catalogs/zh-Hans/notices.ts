@@ -77,6 +77,10 @@ export const notices = {
   webPortInUse: "⚠️ 网页版没能启动：它的端口（{{port}}）被别的程序占用了，网页链接打不开。我在这边照常工作，并会继续重试这个端口。修复：关掉那个程序，或在 ~/.tomo/config.json 里换一个 `web.port`，再运行 `tomo restart`。",
   webAssetsMissing: "⚠️ 网页版没能启动：这次安装的 Tomo 缺少网页文件，网页链接打不开。我在这边照常工作。请重新安装 Tomo（`npm install -g tomo-ai`），再运行 `tomo restart`。",
   webAssetsMissingApp: "⚠️ 网页版没能启动：这次安装的 Tomo 缺少网页文件，网页链接打不开。我在这边照常工作。请重新安装 {{app}}，再运行 `tomo restart`。",
+  claudeDownload: {
+    started: "正在下载 Claude（约 160 MB），下完就回你。",
+    failed: "⚠️ Claude 没下载成功，暂时没法回复：{{reason}}。我会继续重试；想马上再试，运行 `tomo restart`。",
+  },
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",
   mcpOAuth: {
     authorize: "{{server}} 需要 MCP 登录。\n",

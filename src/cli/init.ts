@@ -41,6 +41,7 @@ import {
   type InitChannel,
   type InitPromptPort,
 } from "./init-setup.js";
+import { claudeMissing } from "../agent/claude-login.js";
 
 /** @clack/prompts behind the port the channel step is tested through. */
 const initPrompts: InitPromptPort = {
@@ -551,7 +552,7 @@ function webEnabledIn(configPath: string): boolean {
  * outlast the trouble. `tasksFor`: the model tasks go to when there is none.
  */
 async function noClaudeLogin(existingConfig: Record<string, unknown> | undefined, tasksFor?: string): Promise<boolean> {
-  const check = await withSpinner("Checking for a Claude login", () => checkClaudeRuntime({ savedAuth: existingConfig?.auth }));
+  const check = await withSpinner(claudeCheckLabel("Checking for a Claude login"), () => checkClaudeRuntime({ savedAuth: existingConfig?.auth }));
   if (check.kind === "ok") return false;
   if (check.kind === "not-logged-in") {
     if (tasksFor) p.log.info(`No Claude login, so setup sets tasks to ${tasksFor} too (subsessions.defaultModel in config.json).`);
@@ -670,18 +671,28 @@ function existingImsgCliPath(config: Record<string, unknown> | undefined): boole
   return typeof channels?.imessage?.cliPath === "string" && channels.imessage.cliPath.trim() !== "";
 }
 
+function claudeCheckLabel(check: string): string {
+  return claudeMissing() ? "Downloading Claude Code (about 160 MB)" : check;
+}
+
+function claudeMissingAdvice(error: string): string {
+  return claudeMissing()
+    ? `Claude Code could not be downloaded: ${error}. Run \`tomo init\` to try again.`
+    : `Tomo's bundled Claude Code binary did not run. Reinstall ${reinstallTarget("with")}, or point TOMO_CLAUDE_PATH at a Claude Code binary.`;
+}
+
 /** `keeping`: the model the private chat stays on unless Claude turns out `ready`. */
 async function setupClaude(existingConfig: Record<string, unknown> | undefined, keeping: string | undefined): Promise<{ apiKeyToSave?: string; ready: boolean }> {
   let ready = false;
   // An API key to save to config.json: pasted below, or ANTHROPIC_API_KEY from this shell.
   let apiKeyToSave: string | undefined;
   const s0 = p.spinner();
-  s0.start("Checking the Claude Code runtime");
+  s0.start(claudeCheckLabel("Checking the Claude Code runtime"));
   // A key saved in config.json counts, as it does for the daemon.
   const runtime = await checkClaudeRuntime({ savedAuth: existingConfig?.auth });
   if (runtime.kind === "missing") {
     s0.stop("Claude Code runtime not found");
-    p.log.error(`Tomo's bundled Claude Code binary did not run. Reinstall ${reinstallTarget("with")}, or point TOMO_CLAUDE_PATH at a Claude Code binary.`);
+    p.log.error(claudeMissingAdvice(runtime.error));
     p.outro("Setup incomplete");
     process.exit(1);
   }

@@ -28,7 +28,13 @@ export const errors = {
     noConversation: "No active conversation to rewind.",
     inProgress: "A rewind is already in progress.",
   },
+  claudeInstall: {
+    untrusted: "the download failed its {{check}} check and was deleted",
+    unreachable: "npm could not be reached ({{detail}})",
+    diskFull: "the disk is full",
+  },
   login: {
+    notDownloaded: "Claude is not downloaded yet; try again in a few minutes",
     otherOwnerInProgress: "Another owner already has a Claude login in progress",
     expired: "Claude login expired after 10 minutes; run /login again",
     submitFailed: "Could not submit Claude login code: {{detail}}",

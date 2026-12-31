@@ -16,7 +16,7 @@
     "NOTICE"
   ],
   "scripts": {
-    "build": "tsc && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts && vite build --config web/vite.embed.config.ts && node scripts/precompress-web.mjs",
+    "build": "tsc && node scripts/claude-pin.mjs && tsc -p web/tsconfig.json && vite build --config web/vite.config.ts && vite build --config web/vite.embed.config.ts && node scripts/precompress-web.mjs",
     "dev": "tsx watch src/cli.ts -- start",
     "start": "node dist/cli.js start",
     "tomo": "tsx src/cli.ts",

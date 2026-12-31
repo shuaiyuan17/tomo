@@ -70,6 +70,8 @@ export interface DoctorEnv {
   imessageEnabled: boolean;
   imsgCliPath: string;
   webEnabled: boolean;
+  /** Its Claude Code program is one Tomo downloads, and it is not there. */
+  claudeDownloads?: boolean;
   claudeAuth: () => Promise<ClaudeAuthCheck>;
   telegramGetMe: (token: string) => Promise<TelegramTokenCheck>;
   /** `imsg --version`, or null when it does not run. */
@@ -136,14 +138,15 @@ function configCheck(env: DoctorEnv): CheckResult {
     : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" };
 }
 
+const claudeMissingFix = (env: DoctorEnv) => (env.claudeDownloads ? "Tomo downloads it when it starts, or `tomo login` does" : `Reinstall ${reinstallTarget("plain")}`);
+
 async function claudeCheck(env: DoctorEnv): Promise<CheckResult> {
   if (env.authError) return { name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" };
   const auth = await env.claudeAuth();
-  const missingFix = `Reinstall ${reinstallTarget("plain")}`;
   if (env.privateOpencode && (auth.kind === "missing" || (auth.kind === "logged-out" && env.authMethod !== "api-key"))) {
-    return { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: auth.kind === "missing" ? missingFix : "Run `tomo login` to use Claude" };
+    return { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: auth.kind === "missing" ? claudeMissingFix(env) : "Run `tomo login` to use Claude" };
   }
-  if (auth.kind === "missing") return { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: missingFix };
+  if (auth.kind === "missing") return { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: claudeMissingFix(env) };
   // No login needed, but turns still run on Tomo's Claude Code program.
   if (env.authMethod === "api-key") return { name: "Claude", status: "ok", detail: "using an Anthropic API key" };
   switch (auth.kind) {
@@ -569,7 +572,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
   const { execFile } = await import("node:child_process");
   const { release } = await import("node:os");
   const { config, configIssues, imessageConfigured, retiredConfigNotice, unknownConfigNotice } = await import("../config.js");
-  const { resolveClaudeExecutable } = await import("../agent/claude-login.js");
+  const { claudeMissing, resolveClaudeExecutable } = await import("../agent/claude-login.js");
   const { readClaudeCredentials } = await import("../agent/usage-credentials.js");
   const { isRecordedProcessLive, readPidFileRecord } = await import("./pidfile.js");
   const { readStartupReport, startupReportPath } = await import("../startup-report.js");
@@ -608,6 +611,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     webEnabled: Boolean(config.web?.enabled),
     web: { port: config.web.port, externalOrigin: config.web.externalOrigin ?? null },
     tailscaleServe: () => observeServe(),
+    claudeDownloads: claudeMissing(),
     claudeAuth: () => claudeLoginState(
       () => new Promise((resolve) => { execFile(resolveClaudeExecutable(), ["--version"], { timeout: 15_000 }, (err) => resolve(!err)); }),
       readClaudeCredentials,

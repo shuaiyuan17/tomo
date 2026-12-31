@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { errorMessage } from "../error-text.js";
 import { childEnv } from "../child-env.js";
 import { withoutCredentialEnv } from "./cli-credential-env.js";
+import { claudeInstalledAt, downloadedClaudePath } from "./claude-install.js";
 import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -35,6 +36,7 @@ interface PendingLogin {
 
 /** Why /login could not go on: a fixed kind, so the reply can say it in any language. */
 export type ClaudeLoginFailure =
+  | { kind: "not_downloaded" }
   | { kind: "other_owner_in_progress" } | { kind: "expired" }
   | { kind: "submit_failed"; detail: string } | { kind: "start_failed"; detail: string }
   | { kind: "exited"; signal?: string; code?: number | null }
@@ -44,6 +46,7 @@ export type ClaudeLoginFailure =
 /** The English text of each, used as the error's message. */
 function claudeLoginFailureMessage(failure: ClaudeLoginFailure): string {
   switch (failure.kind) {
+    case "not_downloaded": return "Claude is not downloaded yet; try again in a few minutes";
     case "other_owner_in_progress": return "Another owner already has a Claude login in progress";
     case "expired": return "Claude login expired after 10 minutes; run /login again";
     case "submit_failed": return `Could not submit Claude login code: ${failure.detail}`;
@@ -119,6 +122,7 @@ export class ClaudeLoginManager {
       };
     }
 
+    if (claudeMissing()) throw new ClaudeLoginError({ kind: "not_downloaded" });
     const child = this.spawnLogin();
     let resolveUrl!: (url: string) => void;
     let rejectUrl!: (err: Error) => void;
@@ -328,7 +332,8 @@ export function verifyClaudeLogin(env: NodeJS.ProcessEnv = withoutCredentialEnv(
 
 /**
  * The Claude Code binary for `auth login` and verification: TOMO_CLAUDE_PATH,
- * the SDK's bundled binary, then "claude" from PATH. Not PATH first: under
+ * the SDK's bundled binary, the one Tomo downloads in its place (on Apple
+ * silicon, there yet or not), then "claude" from PATH. Not PATH first: under
  * launchd PATH is minimal and /login would fail exactly when it is the only
  * way back; the bundled binary writes the credentials the sessions read.
  */
@@ -342,6 +347,17 @@ export function resolveClaudeExecutable(
 ): string {
   const explicit = env.TOMO_CLAUDE_PATH?.trim();
   if (explicit) return explicit;
+  return bundledClaude(resolvePackage, exists, platform, arch, isMusl) ?? downloadedClaudePath(platform, arch) ?? "claude";
+}
+
+/** The binary in the SDK's own package for this platform, when that is installed. */
+function bundledClaude(
+  resolvePackage: (id: string) => string = (id) => createRequire(import.meta.url).resolve(id),
+  exists: (path: string) => boolean = existsSync,
+  platform: string = process.platform,
+  arch: string = process.arch,
+  isMusl: () => boolean = detectMusl,
+): string | undefined {
   for (const name of bundledPackageNames(platform, arch, isMusl)) {
     try {
       const pkg = resolvePackage(`@anthropic-ai/${name}/package.json`);
@@ -351,7 +367,24 @@ export function resolveClaudeExecutable(
       // Package not installed for this platform: try the next candidate.
     }
   }
-  return "claude";
+  return undefined;
+}
+
+/** The program Tomo downloads, there yet or not, when it is the one in use: undefined with the SDK's own package installed. */
+export function downloadedClaude(): string | undefined {
+  return bundledClaude() === undefined ? downloadedClaudePath() : undefined;
+}
+
+/** Nothing can run until `installClaude` has. */
+export function claudeMissing(): boolean {
+  const path = downloadedClaude();
+  return path !== undefined && !claudeInstalledAt(path);
+}
+
+/** For every `query()`: the SDK finds its own package's binary by itself, and only that one. */
+export function claudeExecutableOption(): { pathToClaudeCodeExecutable?: string } {
+  const path = downloadedClaude();
+  return path === undefined ? {} : { pathToClaudeCodeExecutable: path };
 }
 
 /** The SDK's platform packages in its own resolver's order; on Linux musl first (a glibc build will not start there). */

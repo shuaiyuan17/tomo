@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -342,8 +342,16 @@ describe("resolveClaudeExecutable", () => {
   });
 
   it("falls back to claude on PATH when the bundled binary is missing", () => {
-    expect(resolveClaudeExecutable({}, () => "/nm/pkg/package.json", () => false)).toBe("claude");
-    expect(resolveClaudeExecutable({}, () => { throw new Error("MODULE_NOT_FOUND"); }, () => true)).toBe("claude");
+    for (const [platform, arch] of [["linux", "x64"], ["linux", "arm64"], ["darwin", "x64"], ["win32", "x64"]] as const) {
+      expect(resolveClaudeExecutable({}, () => "/nm/pkg/package.json", () => false, platform, arch)).toBe("claude");
+      expect(resolveClaudeExecutable({}, () => { throw new Error("MODULE_NOT_FOUND"); }, () => true, platform, arch)).toBe("claude");
+    }
+  });
+
+  it("on Apple silicon the missing binary is the one Tomo downloads, at the lockfile's version, never one from PATH", () => {
+    const lock = JSON.parse(readFileSync(join(process.cwd(), "package-lock.json"), "utf-8")) as { packages: Record<string, { version: string }> };
+    const { version } = lock.packages["node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64"]!;
+    expect(resolveClaudeExecutable({}, () => "/nm/pkg/package.json", () => false, "darwin", "arm64")).toBe(join(homedir(), ".tomo", "data", "claude", version, "claude"));
   });
 
   it("finds a real binary in this checkout", () => {

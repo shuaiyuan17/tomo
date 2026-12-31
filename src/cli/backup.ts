@@ -242,6 +242,11 @@ function isAcpData(src: string, dataSrc: string): boolean {
   return relative(dataSrc, src).split(sep)[0] === "acp";
 }
 
+/** The Claude Code program Tomo downloaded (340 MB): downloaded again where it is missing. */
+function isDownloadedClaude(src: string, dataSrc: string): boolean {
+  return relative(dataSrc, src).split(sep)[0] === "claude";
+}
+
 /** Phones and the keys their notifications are sealed with: the app registers again by itself. */
 function isPushDevices(src: string, dataSrc: string): boolean {
   return relative(dataSrc, src) === "push-devices.json";
@@ -254,7 +259,7 @@ function isToolImages(src: string, dataSrc: string): boolean {
 
 /** What of `data/` a backup copies. */
 export function dataBackupFilter(dataSrc: string, dbPath: string): (src: string) => boolean {
-  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc) && !isPushDevices(src, dataSrc) && !isToolImages(src, dataSrc);
+  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc) && !isDownloadedClaude(src, dataSrc) && !isPushDevices(src, dataSrc) && !isToolImages(src, dataSrc);
 }
 
 /** A path that cannot be looked at counts as there, so the restore takes the lock. */

@@ -168,9 +168,10 @@ export class BackgroundTurns {
    * A continuity heartbeat: runs on the owner's session, else the first
    * channel's last chat (queued). Held heartbeats are one turn, on the newest
    * clock; `carry` is what this one says once (a continuity script's output),
-   * handed to the newest when it runs in its place.
+   * handed to the newest when it runs in its place. `skip`: this one is not
+   * run (its session waits for Claude Code), and leaves what it carries.
    */
-  async handleContinuity(prompt: string, opts: { carry?: HeartbeatCarry } = {}): Promise<void> {
+  async handleContinuity(prompt: string, opts: { carry?: HeartbeatCarry; skip?: (key: string) => boolean } = {}): Promise<void> {
     const dmKey = this.deps.router.ownerSessionKey();
     let key: string;
 
@@ -186,6 +187,7 @@ export class BackgroundTurns {
 
     const heartbeat: HeldHeartbeat = { id: ++this.heartbeatSeq, ...(opts.carry ? { carry: opts.carry } : {}) };
     if (opts.carry) this.carriedFor(key).push({ id: heartbeat.id, text: opts.carry.text });
+    if (opts.skip?.(key)) { log.info({ sessionKey: key }, "Continuity: the session cannot take a turn yet, skipping"); return; }
     return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat", undefined, undefined, heartbeat))
       .then(() => {})
       .catch((err) => {

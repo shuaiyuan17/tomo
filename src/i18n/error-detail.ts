@@ -2,6 +2,7 @@ import { shortErrorMessage } from "../error-text.js";
 import { FileLockTimeoutError } from "../file-lock.js";
 import { TodoStoreConflictError, TodoStoreReadError } from "../todos/store.js";
 import { RewindError } from "../agent/session-rewind.js";
+import { ClaudeInstallError } from "../agent/claude-install.js";
 import { ClaudeLoginError } from "../agent/claude-login.js";
 import { McpLoginError } from "../mcp/oauth.js";
 import { McpOAuthError } from "../mcp/oauth-errors.js";
@@ -19,6 +20,7 @@ export function errorDetail(err: unknown, locale: Locale = ownerLocale()): strin
   if (err instanceof TodoStoreConflictError) return t("todoStore.conflict", { path: err.path });
   if (err instanceof RewindError) return rewindText(t, err);
   if (err instanceof ClaudeLoginError) return claudeLoginText(t, err);
+  if (err instanceof ClaudeInstallError) return claudeInstallText(t, err);
   if (err instanceof McpLoginError) return mcpLoginText(t, err);
   if (err instanceof McpOAuthError) return mcpOAuthReason(t, err);
   return shortErrorMessage(err);
@@ -46,6 +48,7 @@ function rewindText(t: OwnerT<"errors">, err: RewindError): string {
 function claudeLoginText(t: OwnerT<"errors">, err: ClaudeLoginError): string {
   const failure = err.failure;
   switch (failure.kind) {
+    case "not_downloaded": return t("login.notDownloaded");
     case "other_owner_in_progress": return t("login.otherOwnerInProgress");
     case "expired": return t("login.expired");
     case "submit_failed": return t("login.submitFailed", { detail: failure.detail });
@@ -63,6 +66,15 @@ function claudeLoginText(t: OwnerT<"errors">, err: ClaudeLoginError): string {
     case "verification_failed": return failure.detail
       ? t("login.verificationFailedDetail", { detail: failure.detail })
       : t("login.verificationFailed");
+  }
+}
+
+function claudeInstallText(t: OwnerT<"errors">, err: ClaudeInstallError): string {
+  const failure = err.failure;
+  switch (failure.kind) {
+    case "untrusted": return t("claudeInstall.untrusted", { check: failure.check });
+    case "unreachable": return t("claudeInstall.unreachable", { detail: failure.detail });
+    case "disk_full": return t("claudeInstall.diskFull");
   }
 }
 

@@ -13,6 +13,7 @@ import type { VoiceReplier } from "./voice/reply.js";
 import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
 import { log } from "./logger.js";
+import { ClaudeDownload } from "./agent/claude-download.js";
 import { startChannels } from "./agent/channel-starter.js";
 import { heldDroppedNotice } from "./agent/force-compactor.js";
 import type { HeartbeatCarry } from "./agent/background-turns.js";
@@ -47,6 +48,13 @@ const SPACE_STOP_TIMEOUT_MS = 10_000;
 export class Agent {
   private readonly state: AgentState = { channels: [], stopping: false, voiceReplier: undefined, taskSource: undefined };
   private readonly parts: AgentParts = buildAgentParts(this.state);
+  /** Turns wait while the Claude Code program is downloaded: never with the SDK's own package installed. */
+  private readonly claudeDownload = new ClaudeDownload({
+    sessionQueue: this.parts.sessionQueue,
+    needsClaude: (key) => !this.parts.runtime.providerModels.sessionOn(key),
+    ownerKey: () => this.parts.router.ownerSessionKey(),
+    notifyOwner: (text) => this.notifyOwner(text),
+  });
   private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
 
   /** The web's group permissions page (agent/group-policy-web.ts). */
@@ -264,7 +272,7 @@ export class Agent {
 
   /** `carry`: what this heartbeat says once, kept if a newer one runs in its place (BackgroundTurns.handleContinuity). */
   async handleContinuity(prompt: string, opts?: { carry?: HeartbeatCarry }): Promise<void> {
-    return this.parts.backgroundTurns.handleContinuity(prompt, opts);
+    return this.parts.backgroundTurns.handleContinuity(prompt, { ...opts, skip: (key) => this.claudeDownload.holds(key) });
   }
 
   /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */
@@ -472,6 +480,7 @@ export class Agent {
     // Before any channel ingests (see OpencodeHostService.warm). Nothing to wait for with the switch off.
     const opencodeWarming = this.parts.opencodeHost.warm();
     if (opencodeWarming) await opencodeWarming;
+    this.claudeDownload.hold();
     // A channel broken by a setup mistake is reported and left out; the rest run (agent/channel-starter.ts).
     const configured = this.state.channels.map((ch) => ch.name);
     const whenUp = new Map<string, () => void>();
@@ -488,6 +497,7 @@ export class Agent {
     this.parts.toolImages.start();
     this.tellDatabaseDamaged();
     this.tellPausesUnreadable();
+    void this.claudeDownload.run();
     // The first look for the owner's instruction files, before any group turn (a large workspace's goes on in the background), and once a notice can reach the owner.
     ownerInstructionsNow(config.workspaceDir, homedir());
     // A message whose channel did not come up stays in the inbox for the
@@ -611,6 +621,7 @@ export class Agent {
     }
     this.parts.subsessionWiring.stopService();
     this.parts.wakes.stop();
+    this.claudeDownload.stop();
     // A turn held for a full context is not run by a stopping agent: a scheduled job is given back as refused.
     // The owner hears what else was dropped. Its own bound, awaited beside the
     // channel quiesce (so it adds no time), and never part of whether the stop
@@ -672,7 +683,7 @@ export class Agent {
         // turns still have to flush the blocks they delivered into the
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
-        const turnsSettled = await this.parts.liveSessionManager.stop();
+        const turnsSettled = await this.parts.liveSessionManager.stop().finally(() => this.claudeDownload.release());
         inboundSettled = quiesced && rewindsStopped && turnsSettled;
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.parts.opencodeHost.shutdown();

@@ -6,10 +6,15 @@ import { log } from "../logger.js";
  */
 export class SessionQueue {
   private queues = new Map<string, Promise<void>>();
+  /** What a key's next task waits for, asked when its turn comes; unset, or undefined for the key: nothing. */
+  gate?: (sessionKey: string) => Promise<void> | undefined;
 
   enqueue<T>(sessionKey: string, task: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(sessionKey) ?? Promise.resolve();
-    const result = prev.then(() => task());
+    const result = prev.then(() => {
+      const wait = this.gate?.(sessionKey);
+      return wait ? wait.then(task) : task();
+    });
 
     const tail = result.then(
       () => {},

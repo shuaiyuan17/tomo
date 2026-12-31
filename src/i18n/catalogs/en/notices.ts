@@ -89,6 +89,10 @@ export const notices = {
   webPortInUse: "⚠️ The web UI didn't start: another program is using its port ({{port}}), so the web link answers nothing. I'm running here and keep trying the port. To fix it, stop that program, or set another `web.port` in ~/.tomo/config.json and run `tomo restart`.",
   webAssetsMissing: "⚠️ The web UI didn't start: this Tomo install has no web UI files, so the web link answers nothing. I'm running here. Reinstall Tomo (`npm install -g tomo-ai`), then run `tomo restart`.",
   webAssetsMissingApp: "⚠️ The web UI didn't start: this Tomo install has no web UI files, so the web link answers nothing. I'm running here. Reinstall {{app}}, then run `tomo restart`.",
+  claudeDownload: {
+    started: "Downloading Claude (about 160 MB). I'll answer once it's done.",
+    failed: "⚠️ Claude could not be downloaded, so I can't answer yet: {{reason}}. I'll keep trying; to try again now, run `tomo restart`.",
+  },
   mcpDown: "⚠️ MCP server \"{{server}}\" is down: {{failures}} reconnects in a row failed. Its tools fail until it reconnects. Try /mcp reconnect {{server}} (or Reconnect on the web MCP page), or /new for a fresh session.",
   mcpOAuth: {
     authorize: "MCP login required for {{server}}.\n",

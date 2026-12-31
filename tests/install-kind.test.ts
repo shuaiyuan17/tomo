@@ -218,12 +218,12 @@ describe("the entry point on an old Node", () => {
 });
 
 describe("tomo doctor", () => {
-  const lines = async () => {
+  const lines = async (claudeDownload?: "missing" | "in-place") => {
     const { runDoctorChecks } = await import("../src/cli/doctor.js");
     const results = await runDoctorChecks({
       nodeVersion: "v22.1.0", platform: "darwin", darwinMajor: 25, configIssues: [], authMethod: "subscription", authError: null,
       owner: { name: "sam", telegram: [], imessage: ["sam@example.com"] }, telegramToken: undefined, imessageEnabled: true, imsgCliPath: "imsg", webEnabled: true,
-      claudeAuth: async () => ({ kind: "missing", detail: "ENOENT" }), telegramGetMe: async () => ({ kind: "rejected" }), imsgVersion: async () => "1",
+      claudeDownload, claudeAuth: async () => ({ kind: "missing", detail: "ENOENT" }), telegramGetMe: async () => ({ kind: "rejected" }), imsgVersion: async () => "1",
       chatDbReadError: () => "no-access", terminalApp: "Terminal", daemonPid: 1, startupReport: null, imessageChecks: null, ignoredDms: { telegram: [] }, webState: null, now: 1,
       autostart: { supported: true, enabled: true, drift: null, reinstallCommand: "x" },
       packageFileProblems: () => [{ path: "dist/web-assets/index.html", problem: "missing" }],
@@ -249,6 +249,14 @@ describe("tomo doctor", () => {
       Automation: "System Settings → Privacy & Security → Automation → your terminal app (or Tomo Dev.app, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.",
       Install: "Reinstall Tomo Dev.app, then `tomo restart`",
     });
+  });
+
+  it("app: reinstalling it is no fix for a Claude Code kept outside it", async () => {
+    for (const state of ["missing", "in-place"] as const) {
+      const fixes = await installedAt(APP_ROOT, () => lines(state));
+      expect(fixes.Claude).toMatch(/Tomo downloads it/);
+      expect(fixes.Claude).not.toMatch(/reinstall/i);
+    }
   });
 });
 

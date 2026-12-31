@@ -1,7 +1,8 @@
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { randomInt } from "node:crypto";
 import { execFile, spawnSync } from "node:child_process";
-import { resolveClaudeExecutable, verifyClaudeLogin } from "../agent/claude-login.js";
+import { installClaude } from "../agent/claude-install.js";
+import { claudeMissing, resolveClaudeExecutable, verifyClaudeLogin } from "../agent/claude-login.js";
 import { ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import { legacySessionKeysForBinding } from "../sessions/keys.js";
@@ -371,7 +372,7 @@ export function classifyVerifyFailure(err: unknown): "rate-limited" | "network" 
   return undefined;
 }
 
-/** The Agent SDK's bundled Claude Code (no `claude` on PATH needed) and its login, unless an API key will be used. */
+/** The Agent SDK's bundled Claude Code (no `claude` on PATH needed; downloaded first where Tomo has to) and its login, unless an API key will be used. */
 export async function checkClaudeRuntime(deps: {
   resolveExecutable?: () => string;
   version?: (exe: string) => Promise<string>;
@@ -386,6 +387,7 @@ export async function checkClaudeRuntime(deps: {
   }));
   let version: string;
   try {
+    if (claudeMissing()) await installClaude();
     version = await getVersion(exe);
   } catch (err) {
     return { kind: "missing", error: errorMessage(err) };

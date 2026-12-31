@@ -313,6 +313,8 @@ function checkPackageFiles(pkgDir) {
   const missing = expected.filter((path) => !existsSync(join(pkgDir, path)));
   check(missing.length === 0, `tracked files missing from the installed package:\n  ${missing.join("\n  ")}`);
 
+  check(existsSync(join(pkgDir, "dist", "claude-pin.json")), "the installed package does not say which Claude Code to download (dist/claude-pin.json)");
+
   const builtAssets = join(repo, "dist", "web-assets");
   const assets = filesUnder(builtAssets).map((file) => relative(builtAssets, file));
   check(assets.includes("index.html"), "the build has no dist/web-assets/index.html");

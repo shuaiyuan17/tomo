@@ -1,6 +1,7 @@
 import { query, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
 import { log } from "../logger.js";
+import { claudeExecutableOption } from "../agent/claude-login.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
 import type { SdkResultLike } from "../agent/sdk-result.js";
 import { toClaudeMcpServer } from "../mcp/claude-server.js";
@@ -145,6 +146,7 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
           persistSession: false,
           cwd: tmpdir(),
           abortController,
+          ...claudeExecutableOption(),
           // As the force summarizer: no second titling call, and a call that
           // can wait for tomorrow does not sit in minutes of retries.
           env: {

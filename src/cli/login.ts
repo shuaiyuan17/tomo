@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import type { SubscriptionProfiles } from "../auth.js";
+import { errorMessage } from "../error-text.js";
 import { loginOpenaiCommand } from "./login-openai.js";
 
 /**
@@ -52,6 +53,17 @@ export const loginCommand = new Command("login")
     const { runInteractiveClaudeLogin } = await import("./init-setup.js");
     const { subscriptionProfileEnv } = await import("../agent/subscription-profiles.js");
     const { getRunningPid } = await import("./status-info.js");
+    const { claudeMissing } = await import("../agent/claude-login.js");
+    if (config.auth.method !== "api-key" && claudeMissing()) {
+      const { installClaude } = await import("../agent/claude-install.js");
+      console.log("Downloading Claude Code (about 160 MB) ...");
+      try {
+        await installClaude();
+      } catch (err) {
+        console.error(`Claude Code could not be downloaded: ${errorMessage(err)}. Run \`tomo login\` to try again.`);
+        process.exit(1);
+      }
+    }
     process.exit(runLogin({
       authMethod: () => config.auth.method,
       profiles: config.auth.profiles,

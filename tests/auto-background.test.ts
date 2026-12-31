@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
-import { AUTO_BACKGROUND_AFTER_MS, AUTO_BACKGROUND_RECHECK_MS, AutoBackground, movedToBackgroundHooks } from "../src/agent/auto-background.js";
+import { AUTO_BACKGROUND_AFTER_MS, AUTO_BACKGROUND_ANSWER_MS, AUTO_BACKGROUND_RECHECK_MS, AutoBackground, movedToBackgroundHooks } from "../src/agent/auto-background.js";
 import type { RuntimeSession } from "../src/runtime/session.js";
 import type { WatchTask } from "../src/watch/protocol.js";
 
@@ -93,6 +93,18 @@ describe("moving what a message waits for", () => {
     await pass(AUTO_BACKGROUND_AFTER_MS + AUTO_BACKGROUND_RECHECK_MS);
     // The CLI answers the second asking false: the call is no longer a foreground one.
     expect((await w.auto.takeNote(KEY, batch("a", "b", "g", "late")))!.match(/^- /gm)).toHaveLength(1);
+
+    // Asked twice before the first answer, and both answered yes.
+    const answers: Array<(moved: boolean) => void> = [];
+    const both = world();
+    both.running = [shell("a")];
+    both.move = () => new Promise((resolve) => { answers.push(resolve); });
+    both.auto.messageWaits(KEY, () => true);
+    both.auto.messageWaits(KEY, () => true);
+    await pass(AUTO_BACKGROUND_AFTER_MS);
+    expect(answers).toHaveLength(2);
+    for (const answer of answers) answer(true);
+    expect((await both.auto.takeNote(KEY, batch("a")))!.match(/^- /gm)).toHaveLength(1);
   });
 
   it("moves nothing after a Stop, whether it came in the wait or between two moves", async () => {
@@ -205,6 +217,67 @@ describe("the note on what was moved", () => {
     const note = w.auto.takeNote(KEY, batch("a", "b", "g", "late"));
     answer(true);
     expect(await note).toContain("- command: build");
+  });
+
+  describe("when the CLI is slow to answer a move, or never does", () => {
+    const names = (note: string | undefined) => (note ?? "").split("\n").filter((line) => line.startsWith("- "));
+    async function unanswered() {
+      const w = world();
+      const answers: Record<string, { yes: () => void; fail: () => void }> = {};
+      w.running = [shell("a")];
+      w.move = (id) => new Promise((resolve, reject) => { answers[id] = { yes: () => resolve(true), fail: () => reject(new Error("closed")) }; });
+      let waiting = true;
+      w.auto.messageWaits(KEY, () => waiting);
+      await pass(AUTO_BACKGROUND_AFTER_MS);
+      return { w, answers, read: () => { waiting = false; } };
+    }
+
+    it("lets the boundary go within a moment, with no note", async () => {
+      const { w } = await unanswered();
+      const done = vi.fn();
+      void w.auto.takeNote(KEY, batch("a")).then(done);
+      await pass(AUTO_BACKGROUND_ANSWER_MS - 1);
+      expect(done).not.toHaveBeenCalled();
+      await pass(1);
+      expect(done).toHaveBeenCalledWith(undefined);
+    });
+
+    it.each(["yes", "fail"] as const)("an answer after that (%s) breaks nothing and is told to no later boundary, which names its own moves", async (how) => {
+      const { w, answers } = await unanswered();
+      const first = w.auto.takeNote(KEY, batch("a"));
+      await pass(AUTO_BACKGROUND_ANSWER_MS);
+      expect(await first).toBeUndefined();
+      answers.a![how]();
+      await pass(0);
+      // At once: nothing is left to wait for.
+      expect(await w.auto.takeNote(KEY, batch("a"))).toBeUndefined();
+
+      w.move = async () => true;
+      w.running = [shell("b")];
+      await pass(AUTO_BACKGROUND_RECHECK_MS);
+      expect(names(await w.auto.takeNote(KEY, batch("a", "b")))).toEqual(["- command: build"]);
+    });
+
+    it("goes on to what holds the message next, and stops once it is read", async () => {
+      const { w, read } = await unanswered();
+      w.running = [shell("a"), shell("b")];
+      w.move = async () => true;
+      await pass(AUTO_BACKGROUND_ANSWER_MS + AUTO_BACKGROUND_RECHECK_MS);
+      expect(w.asked).toEqual(["a", "b"]);
+      read();
+      await pass(AUTO_BACKGROUND_ANSWER_MS + AUTO_BACKGROUND_RECHECK_MS);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  it("masks a value on the line after its flag, and one the cut goes through", async () => {
+    const { note } = await noteFor([shell("a"), shell("b")], {
+      a: "deploy --token \\\n  hunter2hunter2 --now",
+      // Cut first, the key would be too short to be known for one.
+      b: `${"x".repeat(187)} ghp_hunter2hunter2hunter2 run`,
+    });
+    expect(note).toContain("deploy --token");
+    expect(note).not.toContain("hunter");
   });
 
   it("is handed over at the main thread's tool boundary, signed as the session asks", async () => {

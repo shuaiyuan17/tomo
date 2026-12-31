@@ -349,7 +349,8 @@ export class InboundTurns {
     }
     // A tapback is not something the owner said.
     // `inboundIsOwners`: the web channel (the browser, the iOS app). Each request passes the owner's login, as does the web's answer to a permission request (src/web/api/routes.ts).
-    const fromOwner = items.some((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)));
+    const ownerItems = items.filter((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)));
+    const fromOwner = ownerItems.length > 0;
     if (!isDm && isGroupSessionKey(key) && this.heldBackForWindow(key, items, last.channel, fromOwner)) {
       inboxHooks?.requeued();
       return;
@@ -402,6 +403,7 @@ export class InboundTurns {
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
         fromOwner,
+        ownerOutsideGroups: ownerItems.some((it) => !isGroupItem(it)),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
@@ -501,7 +503,7 @@ export class InboundTurns {
     // The owner's own words, in their own conversation: never a group's, whoever wrote there.
     // Unread until the CLI echoes it, or its turn is over (a declined steer's too).
     let unread = true;
-    if (req.steer && req.fromOwner && req.audiences?.some((a) => !isGroupSessionKey(a))) this.deps.messageWaits(req.key, () => unread);
+    if (req.steer && req.ownerOutsideGroups) this.deps.messageWaits(req.key, () => unread);
     return this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,

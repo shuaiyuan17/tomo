@@ -17,6 +17,8 @@ import { redactCommand } from "../web/redact-command.js";
 export const AUTO_BACKGROUND_AFTER_MS = 2_500;
 /** How often it looks again: the CLI names a foreground command only about 3 s into it, and calls in one answer run one after another. */
 export const AUTO_BACKGROUND_RECHECK_MS = 500;
+/** How long the CLI's answer to a move is waited for: a tool boundary held longer would hold the message this is for. */
+export const AUTO_BACKGROUND_ANSWER_MS = 1_000;
 const NAME_LIMIT = 200;
 
 interface AutoBackgroundDeps {
@@ -25,8 +27,8 @@ interface AutoBackgroundDeps {
   move: (key: string, toolUseId: string) => Promise<boolean>;
 }
 
-/** What was moved on a session and the model has not been told. `moving`: the moves asked for so far. */
-interface Moved { session: RuntimeSession; tasks: Array<{ toolUseId: string; taskId: string; name: string }>; moving: Promise<void> }
+/** What was moved on a session and the model has not been told, by tool call: two messages can each ask for one. `moving`: the moves asked for so far. */
+interface Moved { session: RuntimeSession; tasks: Map<string, { taskId: string; name: string }>; moving: Promise<void> }
 
 /** A call of the batch that ended, as the PostToolBatch hook gives it. */
 export interface EndedCall { tool_use_id?: string; tool_response?: unknown }
@@ -88,26 +90,27 @@ export class AutoBackground {
     const moved = this.moved.get(key);
     if (!moved) return undefined;
     // The boundary can come before the CLI's answer to the move that caused it is read.
-    await moved.moving;
+    const answered = await settledWithin(moved.moving, AUTO_BACKGROUND_ANSWER_MS);
     if (this.moved.get(key) !== moved) return undefined;
+    if (!answered) log.warn({ key }, "The CLI did not answer a move to the background in time; the model is not told of it");
     this.moved.delete(key);
     if (moved.session !== this.deps.session(key)) return undefined;
-    const names = moved.tasks.filter((task) => calls.some((call) => call.tool_use_id === task.toolUseId && wentOn(call, task.taskId))).map((task) => task.name);
+    const names = [...moved.tasks].filter(([id, task]) => calls.some((call) => call.tool_use_id === id && wentOn(call, task.taskId))).map(([, task]) => task.name);
     return names.length > 0 ? movedNote(names) : undefined;
   }
 
   private async move(key: string, session: RuntimeSession, task: WatchTask & { toolUseId: string }): Promise<void> {
     const known = this.moved.get(key);
-    const moved: Moved = known?.session === session ? known : { session, tasks: [], moving: Promise.resolve() };
+    const moved: Moved = known?.session === session ? known : { session, tasks: new Map(), moving: Promise.resolve() };
     this.moved.set(key, moved);
     const name = nameOf(task, session.tasks?.getToolCommand(task.toolUseId));
     const asked = this.deps.move(key, task.toolUseId).then((done) => {
       if (!done) return;
-      moved.tasks.push({ toolUseId: task.toolUseId, taskId: task.taskId, name });
+      moved.tasks.set(task.toolUseId, { taskId: task.taskId, name });
       log.info({ key, toolUseId: task.toolUseId }, "Moved to the background: a message was waiting for it");
     });
     moved.moving = Promise.allSettled([moved.moving, asked]).then(() => {});
-    await asked;
+    await settledWithin(asked, AUTO_BACKGROUND_ANSWER_MS);
   }
 
   private drop(key: string, waits: Set<{ timer?: NodeJS.Timeout }>, wait: { timer?: NodeJS.Timeout }): void {
@@ -116,17 +119,25 @@ export class AutoBackground {
   }
 }
 
+/** False when `work` is still open after `ms`; it is left to end by itself, however it ends. */
+async function settledWithin(work: Promise<void>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  try { return await Promise.race([work.then(() => true), late]); }
+  finally { clearTimeout(timer); }
+}
+
 /** Did this call return because its task went to the background? Its result then names the file the task goes on writing to. */
 function wentOn(call: EndedCall, taskId: string): boolean {
   return (JSON.stringify(call.tool_response) ?? "").includes(`${taskId}.output`);
 }
 
-/** Redacted whole, before it is clipped: a cut can never leave half a secret unmasked. */
+/** Redacted as written, then folded to one line, then clipped: a folded line reads differently (`--token \` and its value on the next), and a cut can leave half a secret. */
 function nameOf(task: WatchTask, command: string | undefined): string {
   const shell = task.taskType === "local_bash";
-  const text = shell && command !== undefined ? redactCommand(command.replace(/\s+/g, " ")) : task.description;
+  const text = shell && command !== undefined ? redactCommand(command) : task.description;
   const kind = shell ? "command" : `subagent${task.subagentType ? ` (${task.subagentType})` : ""}`;
-  return neutralizeTomoEventTags(`${kind}: ${clip(text.trim(), NAME_LIMIT)}`);
+  return neutralizeTomoEventTags(`${kind}: ${clip(text.replace(/\s+/g, " ").trim(), NAME_LIMIT)}`);
 }
 
 function movedNote(names: readonly string[]): string {

@@ -53,12 +53,18 @@ const sessionOf = (key: string) => (agentInternals(agent).liveSessionManager as 
 
 /** The turn now running on `key` waits on a foreground command. */
 async function runsCommand(key: string, toolUseId = "toolu_slow"): Promise<void> {
-  await waitFor(() => expect(sessionOf(key)?.isBusy()).toBe(true));
-  const at = mockSdk.optionsBySession.map((o) => o.sessionKey).lastIndexOf(key);
-  const cli = mockSdk.queryControllers[at]!;
+  const cli = await busyCli(key);
   cli.pushEvent({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: toolUseId, name: "Bash", input: { command: "make slow" } }] } });
   cli.pushEvent({ type: "system", subtype: "task_started", task_id: `task-${toolUseId}`, tool_use_id: toolUseId, task_type: "local_bash", description: "slow", is_backgrounded: false });
-  await waitFor(() => expect(agentInternals(agent).liveSessionManager["liveSessions"].get(key)!.tasks!.foregroundTasks()).toHaveLength(1));
+  await waitFor(() => expect(foreground(key)).toHaveLength(1));
+}
+const foreground = (key: string) => agentInternals(agent).liveSessionManager["liveSessions"].get(key)!.tasks!.foregroundTasks();
+
+/** The CLI under the turn now running on `key`. */
+async function busyCli(key: string) {
+  await waitFor(() => expect(sessionOf(key)?.isBusy()).toBe(true));
+  const at = mockSdk.optionsBySession.map((o) => o.sessionKey).lastIndexOf(key);
+  return mockSdk.queryControllers[at]!;
 }
 
 /** What the CLI would hand the model at the next tool boundary of `key`. */
@@ -140,6 +146,18 @@ describe("the owner's message into a running turn", () => {
     expect((await atBoundary("dm:alex")).join("\n").match(/^- /gm)).toHaveLength(1);
   });
 
+  it("a subagent the turn waits on, and not the command that subagent runs", async () => {
+    await boot();
+    await telegram.simulateMessage(makeMsg({ senderId: "12345", text: "FIRST" }));
+    const cli = await busyCli("dm:alex");
+    cli.pushEvent({ type: "system", subtype: "task_started", task_id: "inner", tool_use_id: "toolu_inner", parent_task_id: "agent", task_type: "local_bash", description: "make", is_backgrounded: false });
+    cli.pushEvent({ type: "system", subtype: "task_started", task_id: "agent", tool_use_id: "toolu_agent", task_type: "local_agent", description: "look", is_backgrounded: false });
+    await waitFor(() => expect(foreground("dm:alex")).toContainEqual(expect.objectContaining({ toolUseId: "toolu_agent" })));
+    await telegram.simulateMessage(makeMsg({ senderId: "12345", text: "SECOND" }));
+    await waitFor(() => expect(moved()).toContain("toolu_agent"));
+    await expectNoChangeFor(() => expect(moved()).toEqual(["toolu_agent"]), 60);
+  });
+
   it("a call the CLI cannot move leaves the message as it was: still sent into the turn, with no note", async () => {
     await boot();
     mockSdk.taskControlResult = "throw";
@@ -187,6 +205,63 @@ describe("what moves nothing", () => {
     await runsCommand("dm:alex");
     await telegram.simulateMessage(makeMsg({ chatId: GROUP, isGroup: true, text: "from me", senderId: "12345" }));
     await waitFor(() => expect(sessionOf("dm:alex")!.pendingSteers).toHaveLength(1));
+    await nothingMoves();
+  });
+
+  it("the owner's words in a summoned group, with a tapback of theirs in private in the same batch; private words in one do", async () => {
+    await boot();
+    const { router, inboundTurns } = agentInternals(agent) as unknown as {
+      router: { summonGroup(channel: string, chatId: string): void; resolve(channel: string, chatId: string, isGroup: boolean): unknown };
+      inboundTurns: { handleBatchedMessages(items: unknown[], steer: boolean): Promise<void> };
+    };
+    router.summonGroup("telegram", GROUP);
+    await telegram.simulateMessage(makeMsg({ senderId: "12345", text: "FIRST" }));
+    await runsCommand("dm:alex");
+    const item = (over: Parameters<typeof makeMsg>[0]) => {
+      const message = makeMsg({ senderId: "12345", ...over });
+      return { channel: telegram, message, resolution: router.resolve("telegram", message.chatId, message.isGroup === true) };
+    };
+    const inGroup = item({ chatId: GROUP, isGroup: true, text: "from me" });
+    void inboundTurns.handleBatchedMessages([inGroup, item({ chatId: "12345", text: "[reacted]", isReaction: true })], true);
+    await waitFor(() => expect(sessionOf("dm:alex")!.pendingSteers).toHaveLength(1));
+    await nothingMoves();
+    void inboundTurns.handleBatchedMessages([inGroup, item({ chatId: "12345", text: "and this" })], true);
+    await waitFor(() => expect(moved()).toEqual(["toolu_slow"]));
+  });
+
+  it("a message the model has read: a command it starts after that is left alone", async () => {
+    await boot();
+    // The model reads SECOND at a tool boundary of the running turn, which then goes on.
+    mockSdk.steerEcho = true;
+    let boundary!: () => void;
+    const reached = new Promise<void>((resolve) => { boundary = resolve; });
+    const goesOn = new Promise<void>((resolve) => { const end = release; release = () => { end(); boundary(); resolve(); }; });
+    const read = vi.fn();
+    mockSdk.responseFn = async (text) => {
+      if (!text.includes("SECOND")) { await reached; return "NO_REPLY"; }
+      read();
+      await goesOn;
+      return "NO_REPLY";
+    };
+    await telegram.simulateMessage(makeMsg({ senderId: "12345", text: "FIRST" }));
+    await busyCli("dm:alex");
+    await telegram.simulateMessage(makeMsg({ senderId: "12345", text: "SECOND" }));
+    await waitFor(() => expect(sessionOf("dm:alex")!.pendingSteers).toHaveLength(1));
+    boundary();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await runsCommand("dm:alex");
+    await nothingMoves();
+  });
+
+  it("a message a task has read: the same", async () => {
+    await boot();
+    const made = agent.subsessions!.spawn("dm:alex", { title: "Work", brief: "Do it." });
+    if (!made.ok) throw new Error("not spawned");
+    const { id, sessionKey } = made.record;
+    await busyCli(sessionKey);
+    expect(agent.webSubsessions()!.message(id, "use plan B", randomUUID())).toMatchObject({ ok: true });
+    expect((await atBoundary(sessionKey)).join()).toContain("use plan B");
+    await runsCommand(sessionKey);
     await nothingMoves();
   });
 

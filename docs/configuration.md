@@ -398,6 +398,7 @@ By default a message you send while Tomo is mid-task is steered into the running
 - Still waited for: an MCP tool, a web search or fetch, a command a subagent is running for itself, and the model while it thinks or writes.
 - Never for a group's message (yours there included), a scheduled job, a heartbeat or a task's report. Not with steering off, on OpenCode, while a compaction is about to reload the session, or with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` set.
 - Stop ends the turn, not what was already moved: that goes on and reports. Stop it by itself in the web UI, or ask Tomo to.
+- A command that was moved is no longer bound by its own `timeout`. The CLI stops it, and Tomo is told, if it is still running after 30 minutes in the background.
 - An ordinary compaction waits for background work, so also for what was moved; the forced one (`lcm.forceCompactAtPct`) does not wait, and stops it.
 
 ## Proactive messages

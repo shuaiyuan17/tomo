@@ -17,7 +17,7 @@ const KEY = "dm:alex";
 const open: LiveSession[] = [];
 afterEach(async () => { for (const session of open.splice(0)) session.close(); await closeProbes(); });
 
-function start(api: FakeMessagesApi, tools: Parameters<typeof createSdkMcpServer>[0]["tools"] = []) {
+function start(api: FakeMessagesApi, tools: Parameters<typeof createSdkMcpServer>[0]["tools"] = [], answered = true) {
   const live: { session?: LiveSession } = {};
   const asked: Array<{ id: string; moved: boolean }> = [];
   const auto = new AutoBackground({
@@ -25,7 +25,7 @@ function start(api: FakeMessagesApi, tools: Parameters<typeof createSdkMcpServer
     move: async (_key, id) => {
       const moved = await live.session!.backgroundTask(id);
       asked.push({ id, moved });
-      return moved;
+      return answered ? moved : new Promise<boolean>(() => {});
     },
   });
   const built = sdkOptions(createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools }), undefined, "claude-sonnet-4-6", {
@@ -83,6 +83,22 @@ describe("a foreground call moved for a waiting message, on the real CLI", { tim
     const report = await api.request(3);
     expect(lastMessage(report)).toContain("failed with exit code 3");
     expect(lastMessage(report)).not.toContain("moved-to-background");
+    await api.answer({ text: "noted" });
+  });
+
+  it("an answer to the move that never comes holds neither the call's end nor the message", async () => {
+    const api = await fakeApi();
+    const t = start(api, [], false);
+    t.send("go");
+    await api.answer({ calls: [{ name: "Bash", input: { command: "sleep 6", description: "the slow step" } }] });
+    await waitFor("the call", () => t.session.getToolCommand("toolu_probe_1_0") !== undefined, () => api.describe());
+    t.steer("STEERED");
+    const next = await api.request(2);
+    expect(t.asked).toEqual([{ id: "toolu_probe_1_0", moved: true }]);
+    expect(lastMessage(next)).toContain("STEERED");
+    expect(lastMessage(next)).not.toContain("moved-to-background");
+    await api.answer({ text: "still on it" });
+    await api.request(3);
     await api.answer({ text: "noted" });
   });
 

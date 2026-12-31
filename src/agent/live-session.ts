@@ -1676,7 +1676,7 @@ export class LiveSession implements RuntimeSession {
     if (!this.alive) return false;
     try {
       const moved = await this.q.backgroundTasks(toolUseId);
-      if (moved) log.info({ session: this.sessionKey, toolUseId }, "Task moved to the background at the owner's request");
+      if (moved) log.info({ session: this.sessionKey, toolUseId }, "Task moved to the background");
       return moved;
     } catch (err) { log.warn({ err, session: this.sessionKey, toolUseId }, "Could not move the task to the background"); return false; }
   }

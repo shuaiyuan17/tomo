@@ -220,6 +220,32 @@ describe("toolActivity reads the raw input", () => {
     expect(outcome("Note: effect \"slam\" was ignored.")).toEqual({ note: "Note: effect \"slam\" was ignored." });
     expect(toolOutcome(I("send_message"), "OK (delegate).")).toEqual({});
   });
+  it("a message to a project, and a project's note to the main conversation: whole, with no key or reference in them", () => {
+    const words = "w".repeat(3_990), sent = toolActivity(I("send_message"), { target: "space:c1", message: words, reply_to: "c1#3" });
+    expect(sent).toEqual({ kind: "project_message", targetId: webSessionId("space:c1"), text: words, chars: 3_990 });
+    expect(toolActivity(I("main_notify"), { text: words, wake: true })).toEqual({ kind: "main_notify", text: words, chars: 3_990 });
+    expect(toolActivity(I("main_notify"), { text: " " })).toBeUndefined();
+    // Every other message keeps the shorter length.
+    expect(toolActivity(I("send_message"), { target: "telegram:-2", message: words })).toMatchObject({ text: words.slice(0, ACTIVITY_TEXT_LIMIT), textTruncated: true });
+  });
+  it("a message to a person or a group is what it was before there were projects, field by field", () => {
+    const read = (input: Record<string, unknown>) => toolActivity(I("send_message"), input);
+    expect(read({ target: "dm:owner", mode: "direct", message: "Here it is\nMEDIA:/tmp/chart.png", reply_to: "last", effect: "slam" }))
+      .toEqual({ kind: "send_message", target: "dm:owner", toOwner: true, mode: "direct", text: "Here it is", chars: 31, media: ["chart.png"], replyTo: "last", effect: "slam" });
+    expect(read({ target: "telegram:-2", message: "Ask about space:c1." })).toEqual({ kind: "send_message", target: "telegram:-2", targetId: webSessionId("telegram:-2"), mode: "delegate", text: "Ask about space:c1.", chars: 19 });
+    expect(read({ target: "kitchen", mode: "direct", message: "STICKER:abc" })).toEqual({ kind: "send_message", target: "kitchen", toOwner: true, mode: "direct", text: "", chars: 11, stickers: 1 });
+    expect(toolOutcome(I("send_message"), "OK (direct).")).toEqual({});
+    expect(failureReason(I("send_message"), "send_message failed: chat not found")).toBe("chat not found");
+    // A tool named after the kind is none of Tomo's.
+    expect(toolActivity(I("project_message"), { target: "space:c1", message: "hi" })).toBeUndefined();
+  });
+  it("a message to a project is masked as any other, over all its length", () => {
+    registerSecretValue("correct-horse-battery-staple-9", "venue-login");
+    try {
+      const text = `${"w".repeat(ACTIVITY_TEXT_LIMIT + 500)} correct-horse-battery-staple-9 ${"w".repeat(4_000 - ACTIVITY_TEXT_LIMIT - 540)} correct-horse-battery-staple-9`;
+      for (const shown of [toolActivity(I("main_notify"), { text }), toolActivity(I("send_message"), { target: "space:c1", message: text })]) expect(JSON.stringify(shown)).not.toContain("correct-horse");
+    } finally { clearSecretValuesForTests(); }
+  });
   it("scrubs a secret in a text field", () => {
     const activity = toolActivity(I("task_message"), { id: "s1", text: "use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH" });
     expect(activity?.kind === "task_message" && activity.text).not.toContain("abcdefghijklmnop");

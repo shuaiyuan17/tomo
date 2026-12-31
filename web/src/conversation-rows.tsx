@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { askOf } from "./ask.js";
 import type { LiveBlock, ReplyPart, ToolBlock } from "./inline-tools.js";
-import { MainConversationLine } from "./main-line.js";
+import { isLeft, projectLeft } from "./left-by.js";
+import { Letter } from "./letter.js";
 import { MessageBody } from "./message-body.js";
 import { HoldableMessage } from "./message-menu.js";
 import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
@@ -161,7 +162,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const interruptedActions = <InterruptedActions request={interrupted} agent={agent} writable={writable} confirming={confirming} actions={actions} />;
   // A tapback its pill says, or a silence (rowHidden).
   if (rowHidden(message.role, parsed, pilled, !!interrupted)) return null;
-  if (message.fromMain) return <MainConversationLine id={`msg-${message.id}`} text={message.content} meta={time} className={articleClass("mb-7")} />;
+  if (isLeft(message)) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
+    <Letter from={projectLeft(message) ?? "main"} to="here" text={message.content} at={message.timestamp} /></article>;
   // Said in a group summoned into this conversation: the owner's own words there stay on the owner's
   // side, anyone else's (another agent's too) are theirs; both say which group.
   const groupLine = message.role === "user" && !group ? message.group : undefined;

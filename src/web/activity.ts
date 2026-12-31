@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import { scrubSecretValues } from "../redact.js";
 import { redactText } from "./redact-command.js";
 import type { ToolActivity, ToolOutcome } from "./protocol.js";
+import { isSpaceSessionKey } from "../sessions/keys.js";
 import { webSessionId } from "./owner.js";
 import { extractAttachments } from "../agent/text-utils.js";
 import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
@@ -32,6 +33,9 @@ const memoryPath = (value: unknown): { path: string; altered: boolean } | undefi
 /** A card's body text (a brief, a message). */
 export const ACTIVITY_TEXT_LIMIT = 2_000;
 
+/** What one conversation writes to another is on the page whole: as long as the tools take it. */
+const LETTER_TEXT_LIMIT = 4_000;
+
 /** The tool's own name (`task_spawn`) when `name` is one of Tomo's internal tools. */
 function internalToolName(name: string): string | undefined {
   return name.startsWith(INTERNAL_TOOL_PREFIX) ? name.slice(INTERNAL_TOOL_PREFIX.length) : undefined;
@@ -45,8 +49,8 @@ const clean = (value: string, limit: number, oneLine = false) => {
 };
 const line = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? clean(value, ACTIVITY_LINE_LIMIT, true).text || undefined : undefined;
-const body = (value: unknown): { text: string; truncated?: true } | undefined =>
-  typeof value === "string" && value.trim() ? clean(value.trim(), ACTIVITY_TEXT_LIMIT) : undefined;
+const body = (value: unknown, limit = ACTIVITY_TEXT_LIMIT): { text: string; truncated?: true } | undefined =>
+  typeof value === "string" && value.trim() ? clean(value.trim(), limit) : undefined;
 /** The lines a memory write puts in (or takes out), as they are in the file: `clean` keeps their breaks. */
 const memoryLines = (value: string): { text?: string; cut?: true } => {
   const { text, truncated } = clean(value.replace(/^(?:[ \t]*\n)+|\s+$/g, ""), ACTIVITY_TEXT_LIMIT);
@@ -85,7 +89,8 @@ function destination(target: string): { toOwner: true } | { targetId: string } |
 
 
 type ToolInput = Record<string, unknown>;
-type ToolKind = ToolActivity["kind"];
+/** A tool with a card. Every kind is its tool's name but `project_message`, which send_message's reader gives. */
+type ToolKind = Exclude<ToolActivity["kind"], "project_message">;
 const readTaskCancel = <K extends "task_cancel" | "task_done" | "task_needs_owner">(input: ToolInput, kind: K): ToolActivity | undefined => {
   const id = line(input.id);
   return id ? { kind, id, ...optional("reason", line(input.reason)) } : undefined;
@@ -99,6 +104,17 @@ const readMemoryDelete = <K extends "memory_delete" | "memory_read">(input: Tool
   const p = memoryPath(input.path);
   return p ? { kind, path: p.path, ...altered(p) } : undefined;
 };
+
+/** The words of a message from one conversation to another. */
+function letter(value: unknown): { text: string; textTruncated?: true; chars: number } | undefined {
+  const said = body(value, LETTER_TEXT_LIMIT);
+  return said && typeof value === "string" ? { text: said.text, ...(said.truncated ? { textTruncated: true } : {}), chars: value.length } : undefined;
+}
+/** The main conversation's `send_message` to a project. Its key, and the reference of a note it answers, are never shown: the page finds the title by `targetId`. */
+function toProject(key: string, message: unknown): ToolActivity | undefined {
+  const said = letter(message);
+  return said && { kind: "project_message", targetId: webSessionId(key), ...said };
+}
 
 /**
  * What each internal tool's call asked for, read from its raw input: one
@@ -127,6 +143,7 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
   send_message: (input, kind) => {
     const target = line(input.target);
     if (!target || typeof input.message !== "string") return undefined;
+    if (isSpaceSessionKey(target)) return toProject(target, input.message);
     // A direct send: the tags delivery acts on (findAttachmentTags), judged without the file so a path is never shown.
     // A delegated one goes to the other session verbatim, so its text is shown as it was asked.
     const direct = input.mode === "direct";
@@ -137,6 +154,10 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
       chars: input.message.length, ...(media.length ? { media: media.slice(0, 10).map((m) => clean(m, ACTIVITY_LINE_LIMIT).text) } : {}),
       ...(stickerIds.length ? { stickers: stickerIds.length } : {}),
       ...optional("replyTo", line(input.reply_to)), ...optional("effect", line(input.effect)) };
+  },
+  main_notify: (input, kind) => {
+    const said = letter(input.text);
+    return said && { kind, ...said };
   },
   react_to_message: (input, kind) => {
     const target = line(input.target); const reaction = line(input.reaction);
@@ -269,6 +290,8 @@ export function failureReason(name: string, output: string): string | undefined 
   // A refusal some tools return as JSON (request_permission: {status: "denied", reason}): its reason.
   const reason = json(text)?.reason;
   if (typeof reason === "string" && reason.trim()) return clean(firstLine(reason.trim()), ACTIVITY_LINE_LIMIT).text;
+  // A refusal that begins with a project's key, or with a note's reference: no word to a person.
+  if (tool === "send_message") return clean(firstLine(text.replace(/^(?:space:c\d+|"[^"\s]*#\d+") is /, "That is ")), ACTIVITY_LINE_LIMIT).text || undefined;
   return text ? clean(firstLine(text), ACTIVITY_LINE_LIMIT).text : undefined;
 }
 
@@ -409,9 +432,11 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
     return text.split("\n").every((l) => new RegExp(`^${TASK_ID} \\[`).test(l)) ? count(text.split("\n").length) : undefined;
   },
   send_message: (text) => {
+    if (/^OK\. (?:Left|Your answer is left) for the coordinator of "/.test(text)) return {};
     const m = /^OK \((?:direct|delegate)\)\.(?: (.+))?$/s.exec(text);
     return m ? noted((m[1] ?? "").replace(ROUTED_NOTE, "")) : undefined;
   },
+  main_notify: (text) => (/^Left[.,] /.test(text) ? {} : undefined),
   react_to_message: (text) => {
     if (!/^OK\./.test(text)) return undefined;
     const reacted = reactedTarget(text);

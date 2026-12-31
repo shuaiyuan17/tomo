@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { isSpaceIcon } from "../spaces/limits.js";
 
+/** A project as another conversation's page names it: its title, and its WebSession.id. */
+export interface WebProjectRef { title: string; sessionId: string }
+/**
+ * What one conversation writes to another, never to a person or a group, as its call asked for it: whether it went is the result's to say.
+ * `project_message`: to a project's coordinator, whichever tool wrote it. `targetId`: the project's WebSession.id, never its key; `target`: its title as the call named it.
+ * `main_notify`: a project's, to the owner's main conversation. `chars`: the whole length.
+ */
+export type WebLetterActivity =
+  | { kind: "project_message"; targetId?: string; target?: string; text: string; textTruncated?: true; chars: number }
+  | { kind: "main_notify"; text: string; textTruncated?: true; chars: number };
 /**
  * What a message in one conversation may carry (`WebSession.attachments`).
  * `none`: nothing. `images`: pictures the server knows by their bytes, `capabilities.maxImageBytes` at most, in a

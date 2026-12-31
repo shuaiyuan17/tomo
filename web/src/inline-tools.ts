@@ -1,5 +1,6 @@
 import type { HistoryMessage, HistoryPage, SessionTools, SubagentItem, WebRequest, WebSnapshot } from "../../src/web/protocol.js";
 import { groupRows, viewRows, type ToolRow, type ViewBlock, type ViewRow } from "./subagent.js";
+import { isLeft } from "./left-by.js";
 import { leftFamily, sentHere, shownOnMessage, type Here } from "./activity.js";
 import { appendedIds } from "./motion.js";
 import { i18n } from "./i18n/index.js";
@@ -234,7 +235,9 @@ export function interleave(messages: readonly SaidMessage[], items: readonly Sub
     const said = message.said ?? [];
     if (!said.length) {
       const steps = output(groupRows(outputBefore(message.timestamp)));
-      if (message.role === "assistant") entries.push(...before(steps), { kind: "message", message }, ...after(leftBehind()));
+      // Another conversation's words can come in the middle of a turn that is not about them: what that turn left behind waits for its own end.
+      if (isLeft(message)) entries.push(...before(steps), { kind: "message", message });
+      else if (message.role === "assistant") entries.push(...before(steps), { kind: "message", message }, ...after(leftBehind()));
       else entries.push(...before([...steps, ...leftBehind()]), { kind: "message", message });
       continue;
     }

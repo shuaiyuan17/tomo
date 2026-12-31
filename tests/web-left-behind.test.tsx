@@ -65,6 +65,42 @@ const read = (html: string) => (html.match(/<li data-left=[\s\S]*?<\/(?:button|d
 const task = (id: string, over: Partial<WebSubsession> = {}) => ({ id, title: "x", status: "active", working: true, createdAt: 0, lastActivityAt: 0, ...over }) as WebSubsession;
 afterEach(async () => { publishSubsessions([], false); await i18n.changeLanguage("en"); });
 
+describe("LeftBehind: what was written to another conversation", () => {
+  const note = (id: string, text: string, result?: Result | null) => call(id, { kind: "main_notify", text, chars: text.length }, result);
+  const toProject = (id: string, targetId: string, result?: Result | null) => call(id, { kind: "project_message", targetId, text: "Only places with a kitchen.", chars: 27 }, result);
+  const space = (id: string, title: string) => ({ id, title, kind: "space", project: true }) as ActivityEnv["sessions"][number];
+  const sessions = [space("p", "Launch party"), space("k", "Kitchen remodel")];
+  const ends = (html: string) => ["from", "to"].map((end) => new RegExp(`data-slot="letter-${end}"[^>]*>([^<]*)<`).exec(html)?.[1]);
+  it("a project's note to the main conversation, and its message to another project: letters, from here to there", () => {
+    const env = { sessions, sessionId: "p" };
+    const html = show([note("n", "Is **Saturday** free?")], { env });
+    expect(ends(html)).toEqual(["Launch party", "Main conversation"]);
+    expect(html).toContain("<strong>Saturday</strong>");
+    expect(html).not.toContain("<ul");
+    expect(ends(show([toProject("m", "k")], { env }))).toEqual(["Launch party", "Kitchen remodel"]);
+    // The result says where it went, by the title it had when the project is gone.
+    expect(ends(show([toProject("m", "", { outcome: { to: { title: "Garden", sessionId: "g" } } })], { env }))).toEqual(["Launch party", "Garden"]);
+  });
+  it("the main conversation's message to a project; one deleted since is just a project", () => {
+    const env = { sessions, sessionId: "dm", ownerConversation: true };
+    expect(ends(show([toProject("m", "p")], { env }))).toEqual(["Main conversation", "Launch party"]);
+    expect(ends(show([toProject("m", "gone")], { env }))).toEqual(["Main conversation", "A project"]);
+  });
+  it("says when it was written", () => {
+    expect(show([note("n", "Done.")])).toContain(`<time dateTime="${new Date(1_000).toISOString()}"`);
+  });
+  it("stays open once opened, whichever element draws it: a turn being recorded draws it anew", () => {
+    const long = ["a", "b", "c", "d"].join("\n");
+    expect(show([note("n", long)])).toContain("line-clamp-3");
+    expect(show([note("n", long)], { choices: { "left:n": true } })).not.toContain("line-clamp-3");
+  });
+  it("stands under the rows of the turn's other work and counts for none of them", () => {
+    const html = show([note("n", "Done."), add("a"), add("b"), spawn("c"), spawn("d")]);
+    expect(html.match(/<li data-left=/g)).toHaveLength(4);
+    expect(html.indexOf("data-left-letter")).toBeGreaterThan(html.lastIndexOf("</ul>"));
+  });
+});
+
 describe("LeftBehind: a row a thing", () => {
   it("each kind: what was done (to a screen reader), its name, one sentence", () => {
     expect(read(show([spawn("a"), send("m"), add("b"), close("c")]))).toEqual([

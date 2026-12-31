@@ -11,6 +11,7 @@ export const activity = {
     taskCancel: "取消了 {{id}}", taskDone: "把 {{id}} 标成已处理", taskNeedsOwner: "把 {{id}} 重新标成需要你处理",
     taskStatusOne: "看了一下 {{id}}", taskStatusAll: "看了一下任务",
     sendYou: "给你发了消息", sendTo: "给 {{name}} 发了消息", delegateYou: "请你的对话给你写一条", delegateTo: "请 {{name}} 那边写一条",
+    toMain: "给主会话的留话", toProject: "给项目的消息", toProjectNamed: "给 {{name}} 的消息",
     react: "回应了 {{emoji}}", unreact: "撤回了一个回应", edit: "改了一条消息", unsend: "撤回了一条消息", rename: "把群名改成了“{{title}}”",
     listSessions: "列了对话",
     todoAdd: "加了一条待办 · {{title}}", todoAddId: "加了 {{id}} · {{title}}",

@@ -1,11 +1,13 @@
 import { leftFamily, type LeftFamily } from "./activity.js";
 import type { ToolRow } from "./subagent.js";
 
+/** What has a row; a letter is drawn whole (letter.tsx). */
+export type RowFamily = Exclude<LeftFamily, "letter">;
 /** What a turn left behind, as the rows under its reply (left-behind.tsx): which there are, in what order, and which calls share one. */
 export interface LeftItem {
   /** By its first call: a row that takes in more calls of its kind stays the same row, open or closed. */
   key: string;
-  family: LeftFamily;
+  family: RowFamily;
   rows: [ToolRow, ...ToolRow[]];
   failed: boolean;
 }
@@ -23,10 +25,10 @@ const MERGE_OVER = 4;
  * Counted with the failed ones, so a call failing changes no other row.
  */
 export function leftItems(calls: readonly ToolRow[]): LeftItem[] {
-  const all = calls.flatMap((row) => { const family = leftFamily(row); return family ? [{ row, family, failed: row.result?.isError === true }] : []; });
+  const all = calls.flatMap((row) => { const family = leftFamily(row); return family && family !== "letter" ? [{ row, family, failed: row.result?.isError === true }] : []; });
   const merging = all.length > MERGE_OVER;
   const failed: LeftItem[] = [], rest: LeftItem[] = [];
-  const shared = new Map<LeftFamily, LeftItem>();
+  const shared = new Map<RowFamily, LeftItem>();
   for (const call of all) {
     const own = call.failed || call.family === "send" || undone(call.row);
     const known = !own && merging ? shared.get(call.family) : undefined;

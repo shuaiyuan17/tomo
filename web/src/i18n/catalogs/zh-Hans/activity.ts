@@ -65,6 +65,7 @@ export const activity = {
     task_other: "处理了 {{count}} 个任务",
     taskCheck_other: "看了 {{count}} 次任务",
     message_other: "发了 {{count}} 条消息",
+    letter_other: "试着给别的会话留了 {{count}} 次话",
     reaction_other: "回应了 {{count}} 条消息",
     todo_other: "改了 {{count}} 条待办",
     schedule_other: "改了 {{count}} 个定时任务",

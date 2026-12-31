@@ -414,6 +414,249 @@ describe("SubsessionService: inputs are never lost", () => {
     });
   });
 
+  it("a record that says only by its reason that it waits on background work is woken after a restart", async () => {
+    const h0 = harness({}, working((turn, hh) => { hh.background.add(turn.key); }));
+    h0.service.start();
+    const t = spawn(h0);
+    await flush();
+    h0.store.update(t.id, (r) => { delete r.waitingWithBackgroundWork; });
+    expect(h0.store.get(t.id)).toMatchObject({ status: "waiting", waitingReason: BACKGROUND_WAIT_REASON });
+    h0.service.stop();
+    const h1 = subsessionHarness({ path, onTurn: working((turn, hh) => hh.service.finish(turn.key, "ok")), disk: h0.disk, sdk: h0.sdk, registry: h0.registry });
+    h1.service.start();
+    await flush();
+    expect(h1.turns).toHaveLength(1);
+    expect(h1.turns[0].prompt).toContain("no longer running");
+    h1.service.stop();
+  });
+
+  describe("waiting on a check-back while its own background work runs", () => {
+    const timers = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const;
+    /** Turn 1 schedules a check-back and leaves background work running; later turns only work. */
+    const parkWithBoth = () => {
+      let calls = 0;
+      return working((turn, hh) => {
+        calls += 1;
+        if (calls > 1) return;
+        hh.cron.set(turn.key, 1);
+        hh.background.add(turn.key);
+      });
+    };
+    /** Process 2 on the same table: the check-back is still scheduled, no background work is left. */
+    const restarted = (h0: Harness, key: string, onTurn: TurnHandler = working()) => {
+      h0.service.stop();
+      const h = subsessionHarness({ path, onTurn, disk: h0.disk, sdk: h0.sdk, registry: h0.registry });
+      h.cron.set(key, 1);
+      return h;
+    };
+    const waitingOnBoth = { status: "waiting", waitingOn: "external", waitingReason: "waiting for its scheduled check-back", waitingWithBackgroundWork: true };
+
+    it("is woken once after a restart, which ended the work, and then waits on its check-back alone", async () => {
+      vi.useFakeTimers({ toFake: [...timers] });
+      try {
+        const h0 = harness({}, parkWithBoth());
+        h0.service.start();
+        const t = spawn(h0);
+        await flush();
+        expect(h0.store.get(t.id)).toMatchObject(waitingOnBoth);
+        const h1 = restarted(h0, t.sessionKey);
+        h1.service.start();
+        await flush();
+        expect(h1.turns).toHaveLength(1);
+        expect(h1.turns[0].prompt).toContain("no longer running");
+        expect(h1.cron.get(t.sessionKey)).toBe(1);
+        expect(h1.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+        expect(h1.store.get(t.id)?.waitingWithBackgroundWork).toBeUndefined();
+        vi.advanceTimersByTime(3 * EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h1.turns).toHaveLength(1);
+        const h2 = restarted(h1, t.sessionKey);
+        h2.service.start();
+        await flush();
+        expect(h2.turns).toHaveLength(0);
+        h2.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is not woken again after a restart when the work had already reported", async () => {
+      const h0 = harness({}, parkWithBoth());
+      h0.service.start();
+      const t = spawn(h0);
+      await flush();
+      h0.background.delete(t.sessionKey);
+      h0.service.onBackgroundReport(t.sessionKey);
+      await flush();
+      expect(h0.turns).toHaveLength(2);
+      const h1 = restarted(h0, t.sessionKey);
+      h1.service.start();
+      await flush();
+      expect(h1.turns).toHaveLength(0);
+      expect(h1.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+      h1.service.stop();
+    });
+
+    it("is left to its check-back after a restart when its record has no mark (no work ran, or an older record)", async () => {
+      const h0 = harness({}, parkWithBoth());
+      h0.service.start();
+      const t = spawn(h0);
+      await flush();
+      h0.store.update(t.id, (r) => { delete r.waitingWithBackgroundWork; });
+      const h1 = restarted(h0, t.sessionKey);
+      h1.service.start();
+      await flush();
+      expect(h1.turns).toHaveLength(0);
+      h1.service.stop();
+    });
+
+    it("sleeps until its check-back after a restart it asked for itself", async () => {
+      vi.useFakeTimers({ toFake: [...timers] });
+      try {
+        const park = parkWithBoth();
+        const h0 = harness({}, (turn, hh) => { hh.service.onRestartClaimed(turn.key); return park(turn, hh); });
+        h0.service.start();
+        const t = spawn(h0);
+        await flush();
+        expect(h0.store.get(t.id)).toMatchObject({ ...waitingOnBoth, restartRequested: true });
+        const h1 = restarted(h0, t.sessionKey);
+        h1.service.start();
+        await flush();
+        vi.advanceTimersByTime(2 * EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h1.turns).toHaveLength(0);
+        expect(h1.service.onCronFire(t.sessionKey, "look at CI")).toBe(true);
+        await flush();
+        expect(h1.turns).toHaveLength(1);
+        expect(h1.turns[0].prompt).toContain("look at CI");
+        h1.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is woken as missing its check-back when that is gone while the work still runs", async () => {
+      vi.useFakeTimers({ toFake: [...timers] });
+      try {
+        const h = harness({}, parkWithBoth());
+        h.service.start();
+        const t = spawn(h);
+        await flush();
+        h.cron.set(t.sessionKey, 0);
+        vi.advanceTimersByTime(EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h.turns).toHaveLength(2);
+        expect(h.turns[1].prompt).toContain("check-back is missing");
+        h.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is never marked on a backend that knows of no background work", async () => {
+      const h0 = harness({}, parkWithBoth(), { hasBackgroundWork: undefined });
+      h0.service.start();
+      const t = spawn(h0);
+      await flush();
+      expect(h0.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "external" });
+      expect(h0.store.get(t.id)?.waitingWithBackgroundWork).toBeUndefined();
+      const h1 = restarted(h0, t.sessionKey);
+      h1.service.start();
+      await flush();
+      expect(h1.turns).toHaveLength(0);
+      h1.service.stop();
+    });
+
+    it.each(["a question", "a pause"])("stays with the owner after a restart once it waits for them (%s)", async (kind) => {
+      const h0 = harness({}, parkWithBoth());
+      h0.service.start();
+      const t = spawn(h0);
+      await flush();
+      if (kind === "a question") {
+        // Asked from a background turn, while it waited.
+        h0.service.ask(t.sessionKey, "Which branch?");
+      } else {
+        h0.onTurn = (turn) => { h0.background.add(turn.key); return { ok: false, stopped: true }; };
+        h0.service.relay(t.id, "look again");
+        await flush();
+        expect(h0.store.get(t.id)?.pausedBy).toMatchObject({ kind: "stopped_by_owner" });
+      }
+      expect(h0.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+      expect(h0.store.get(t.id)?.waitingWithBackgroundWork).toBeUndefined();
+      const h1 = restarted(h0, t.sessionKey);
+      h1.service.start();
+      await flush();
+      expect(h1.turns).toHaveLength(0);
+      expect(h1.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
+      h1.service.stop();
+    });
+
+    it("is left alone while the work runs, past an hour too, and while the turn with its report runs", async () => {
+      vi.useFakeTimers({ toFake: [...timers, "Date"] });
+      try {
+        const h = harness({}, parkWithBoth());
+        h.service.start();
+        const t = spawn(h);
+        await flush();
+        vi.advanceTimersByTime(BACKGROUND_WAIT_MAX_MS + 2 * EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h.turns).toHaveLength(1);
+        // The work ended and the CLI's own turn is telling the task so.
+        h.background.delete(t.sessionKey);
+        h.inFlight = true;
+        vi.advanceTimersByTime(EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h.turns).toHaveLength(1);
+        expect(h.store.get(t.id)).toMatchObject(waitingOnBoth);
+        h.inFlight = false;
+        h.service.onBackgroundReport(t.sessionKey);
+        await flush();
+        expect(h.turns).toHaveLength(2);
+        expect(h.turns[1].prompt).toContain("reported back");
+        expect(h.turns[1].prompt).not.toContain("no longer running");
+        h.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is woken within the check interval when the work is gone without a report while Tomo runs", async () => {
+      vi.useFakeTimers({ toFake: [...timers] });
+      try {
+        const h = harness({}, parkWithBoth());
+        h.service.start();
+        const t = spawn(h);
+        await flush();
+        h.background.delete(t.sessionKey);
+        vi.advanceTimersByTime(EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h.turns).toHaveLength(2);
+        expect(h.turns[1].prompt).toContain("no longer running");
+        vi.advanceTimersByTime(3 * EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h.turns).toHaveLength(2);
+        h.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("a task cut short in a turn with background work running gets its turn after a restart", async () => {
+    const h0 = harness({}, (turn, hh) => { hh.cron.set(turn.key, 1); hh.background.add(turn.key); return new Promise(() => {}); });
+    h0.service.start();
+    const t = spawn(h0);
+    await flush();
+    expect(h0.store.get(t.id)?.status).toBe("active");
+    h0.service.stop();
+    const h1 = subsessionHarness({ path, onTurn: working(), disk: h0.disk, sdk: h0.sdk, registry: h0.registry });
+    h1.cron.set(t.sessionKey, 1);
+    h1.service.start();
+    await flush();
+    expect(h1.turns).toHaveLength(1);
+    h1.service.stop();
+  });
+
   describe("a check-back that goes away while Tomo runs", () => {
     const timers = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const;
     /** First turn schedules a check-back and waits on it; any later turn finishes. */

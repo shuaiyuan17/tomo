@@ -197,6 +197,27 @@ describe("SubsessionStore", () => {
     // A question that is not one (no text) is dropped first, and the pause stays.
     expect(task({ askViaMain: { at: 1, text: " " } }).pausedBy).toEqual({ kind: "turns_failing" });
   });
+
+  it.each(["cron_wake", "owner_message", "ask", "finish", "cancel"] as const)("%s ends an external wait and takes its background-work mark with it", (event) => {
+    const store = new SubsessionStore(path);
+    const { id } = store.create({ parentKey: "dm:owner", title: "a", brief: "b" });
+    store.transition(id, "start");
+    const waited = store.transition(id, "wait_external", { patch: (r) => { r.waitingWithBackgroundWork = true; } });
+    expect(waited.ok && waited.record.waitingWithBackgroundWork).toBe(true);
+    const left = store.transition(id, event);
+    expect(left.ok && left.changed).toBe(true);
+    expect(left.ok && left.record).not.toHaveProperty("waitingWithBackgroundWork");
+  });
+
+  it("parseTable keeps the background-work mark only on an external wait, and only as a plain true", () => {
+    const mark = (extra: Record<string, unknown>) => parseTable({ version: 1, nextId: 2, tasks: [{
+      id: "s1", sessionKey: "task:s1", parentKey: "dm:o", title: "t", brief: "b", status: "waiting", waitingOn: "external", waitingWithBackgroundWork: true, ...extra,
+    }] }).tasks[0].waitingWithBackgroundWork;
+    expect(mark({})).toBe(true);
+    expect(mark({ waitingOn: "owner" })).toBeUndefined();
+    expect(mark({ status: "active", waitingOn: undefined })).toBeUndefined();
+    expect(mark({ waitingWithBackgroundWork: "yes" })).toBeUndefined();
+  });
 });
 
 describe("an old subsessions.json left at the old path", () => {

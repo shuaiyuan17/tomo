@@ -1372,13 +1372,17 @@ export class SubsessionService {
     // An unreadable cron store may still have a check-back. Polling it with
     // more turns could spin. Only waiting on background work resets progress.
     const checkBack = jobs === undefined || jobs > 0;
-    if (checkBack || this.backendFor(record).hasBackgroundWork?.(record) === true) {
+    const background = this.backendFor(record).hasBackgroundWork?.(record) === true;
+    if (checkBack || background) {
       const waited = this.transition(id, "wait_external", {
         reason: jobs === undefined ? "waiting for its check-back (the cron store could not be read)"
           : checkBack ? "waiting for its scheduled check-back" : BACKGROUND_WAIT_REASON,
         expectFrom: ["active"],
         guard: hasPendingInput,
-        patch: checkBack ? undefined : (r) => { r.turnsWithoutProgress = 0; },
+        patch: (r) => {
+          if (background) r.waitingWithBackgroundWork = true;
+          if (!checkBack) r.turnsWithoutProgress = 0;
+        },
       });
       if (!waited.ok) return;
       this.runtimes.continueOwed.delete(id);

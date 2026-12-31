@@ -88,7 +88,7 @@ Rules: `web/AGENTS.md`, "The chat" and "Motion".
 
 Scrolling never moves you against your intent.
 
-- Opening or reloading lands on the last question with its answer below (or the end, when that exchange fits).
+- Opening or reloading lands on the last message, whoever wrote it.
 - A message you send moves near the top, under a slice of the previous one; the reply grows below, and once it fills the screen the view follows its end.
 - The view follows only while you are at the end. Scrolling up (wheel, touch, keys, scrollbar) or jumping to a quote lets go; a new message, even a channel's new question, does not pull you.
 - "Load earlier messages", pictures loading and tool groups opening keep your place.

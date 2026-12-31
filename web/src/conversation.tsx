@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+import { useOpeningRows } from "./use-opening-rows.js";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { answerDecision } from "./api.js";
 import { ArrowLeftRight, ImagePlus, KeyRound, X } from "lucide-react";
@@ -151,8 +153,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     },
     showMessage: (id) => {
       const message = messages.current.find((m) => m.id === id);
-      if (message) scroller.current?.scrollToRow(rowId(message));
-      setFlashId(id);
+      if (message && !scroller.current?.scrollToRow(rowId(message))) {
+        flushSync(() => setFlashId(id));
+        scroller.current?.scrollToRow(rowId(message));
+      } else setFlashId(id);
       const timer = setTimeout(() => { flashTimers.current.delete(timer); setFlashId((current) => (current === id ? undefined : current)); }, 1_600);
       flashTimers.current.add(timer);
     },
@@ -271,11 +275,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   useEffect(() => { for (const key of liveKeys ? liveKeys.split("\n") : []) streamed.current.keys.add(key); }, [liveKeys, scope]); // `scope`: a rewritten history starts the record afresh while a block may still be showing.
   const enters = (row: (typeof rows)[number]) => appearedRows.has(row.id)
     && !(row.kind === "message" && row.message.role === "assistant" && streamed.current.keys.has(row.key));
+  const skip = useOpeningRows(scope, historyStatus === "ready", rows, !!flashId || historyStatus === "loading-older");
+  const mounted = useMemo(() => skip ? rows.slice(skip) : rows, [rows, skip]);
   const today = useToday();
   const dividers = useMemo(
-    () => dayDividers(rowStamps(rows, (message) => !!hiddenRows[messageIndex.get(message.id) ?? -1])),
+    () => dayDividers(rowStamps(mounted, (message) => !!hiddenRows[messageIndex.get(message.id) ?? -1])),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- day labels ("Today", "Yesterday", weekday) depend on the active language and on what day it is
-    [rows, hiddenRows, messageIndex, activeI18n.language, today],
+    [mounted, hiddenRows, messageIndex, activeI18n.language, today],
   );
   // A silence is no message: it never counts as a new one below the view ("1 new message" over nothing).
   const scrollerKeys = useMemo(
@@ -355,7 +361,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     <LinkCardsEnabled.Provider value={linkCards}>
     <ChatScroller key={scope} handle={scroller} busy={turnActive} lastRowId={rows.at(-1)?.id} intro={arrival}
       keys={scrollerKeys} firstCall={tools.items[0]?.id} top={<>
-      {history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-meta" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
+      {skip === 0 && history.nextCursor && <Button variant="outline" size="sm" className="mx-auto mb-6 flex rounded-full text-meta" onClick={() => void loadOlder()} disabled={historyStatus === "loading-older"}>{historyStatus === "loading-older" ? i18n.t("common:state.loading") : i18n.t("chat:history.earlier")}</Button>}
       {!tools.complete && <p className="mx-auto mb-4 max-w-[740px] text-center text-meta text-muted-foreground" role="note">{i18n.t("chat:history.olderTools")}</p>}
       {tools.unreadable && <ToolsUnreadableNote />}
       {historyStatus === "error" && <div className={cn(notice, "mx-auto mb-4 flex max-w-[740px] items-center gap-3")} role="alert">{i18n.t("chat:history.unavailable")} <Button variant="outline" size="sm" onClick={reload}>{i18n.t("home:retry")}</Button></div>}
@@ -369,7 +375,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       {/* The first shown row's day, outside the rows: on "Load earlier" only its text changes. */}
       {dividers.first && <DayDivider label={dividers.first} />}
       </>}>
-      {rows.map((row, rowIndex) => <ChatRow key={row.id} row={row}>
+      {mounted.map((row, rowIndex) => <ChatRow key={row.id} row={row}>
         {row.kind !== "live" && output(row.before, (entry) => entry.key === stepAbove)}
         {/* One element from pending bubble to recorded message: the entrance plays once, through the swap. */}
         {row.kind !== "live" && <div data-slot="message-entrance" className={enters(row) ? "motion-enter" : undefined}>
@@ -387,7 +393,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}
         {row.kind === "message" && output(row.after, () => false, { above: !hiddenRows[messageIndex.get(row.message.id) ?? -1] ? "words" : row.before.length ? "step" : "none" })}
-        {rowIndex === rows.length - 1 && <>
+        {rowIndex === mounted.length - 1 && <>
           {output(timeline.trailing, (entry, i) => turnActive && (entry.kind === "todos" || i > lastSettled), { enter: true })}
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}

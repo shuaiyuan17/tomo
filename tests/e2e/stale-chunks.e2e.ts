@@ -134,7 +134,9 @@ it("Home: the same for its page", async () => {
 it("Home: the same for the room's own chunk, when the page's was already loaded", async () => {
   preloads = true;
   await page.reload();
-  await page.waitForResponse(/\/assets\/home-page-/);
+  const homePage = page.waitForResponse(/\/assets\/home-page-/);
+  await nav("Home").hover();
+  await homePage;
   await page.waitForTimeout(300);
   upgrade(); forgetKept();
   await nav("Home").click();

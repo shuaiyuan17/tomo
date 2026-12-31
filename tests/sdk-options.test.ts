@@ -299,23 +299,27 @@ describe("sdkOptions: the delegation note follows subsessions.enabled", () => {
   });
 });
 
-describe("sdkOptions: web-only affordances on the owner's DM", () => {
+describe("sdkOptions: web-only affordances", () => {
   // The predicted next message and the per-task Stop are shown only by the
-  // web UI, so only the owner's DM asks for them, and only with the web UI on.
-  it("asks for prompt suggestions and the per-task Stop on the owner's DM with the web UI on, nowhere else", () => {
+  // web UI, so only what the owner writes to there asks, and only with it on.
+  it("asks for prompt suggestions on the owner's DM, a space and a project with the web UI on, never a group or a task", () => {
     resetConfig({ web: { enabled: true } as never });
     const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }) as Record<string, unknown>;
     expect(dm.promptSuggestions).toBe(true);
     expect(dm.perTaskStopAffordance).toBe(true);
+    const space = { sessionKey: spaceSessionKey("c1") };
+    const project = { ...space, space: { project: true } as never };
+    for (const context of [space, project]) expect(sdkOptions(internalServer, undefined, undefined, context)).toHaveProperty("promptSuggestions", true);
     for (const opts of [
       sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }),
+      sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never }),
       sdkOptions(internalServer),
     ] as Array<Record<string, unknown>>) {
       expect(opts).not.toHaveProperty("promptSuggestions");
       expect(opts).not.toHaveProperty("perTaskStopAffordance");
     }
     resetConfig();
-    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" })).not.toHaveProperty("promptSuggestions");
+    for (const context of [{ sessionKey: "dm:shuai" }, space, project]) expect(sdkOptions(internalServer, undefined, undefined, context)).not.toHaveProperty("promptSuggestions");
   });
 });
 

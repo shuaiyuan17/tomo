@@ -109,6 +109,13 @@ describe("ActivityLog", () => {
     expect(readFileSync(path, "utf-8")).not.toContain("secret");
   });
 
+  it("logs a withdrawn suggestion, which has no text", () => {
+    activityLog = new ActivityLog({ path, bus, includeMessageText: false });
+    activityLog.start();
+    bus.publish({ type: "sdk", sessionKey: "space:c1", signal: { kind: "suggestion", text: null } });
+    expect(readLines(path)[0]).toMatchObject({ signal: { kind: "suggestion", textChars: 0 } });
+  });
+
   it("keeps suggestion, marker and tool detail text when includeMessageText is on", () => {
     activityLog = new ActivityLog({ path, bus });
     activityLog.start();

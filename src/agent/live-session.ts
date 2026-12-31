@@ -18,7 +18,7 @@ import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
 import type { sdkOptions } from "./sdk-options.js";
 import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
-import { isDmSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isSpaceSessionKey } from "../sessions/keys.js";
 import type { UsageRecorder } from "../usage/ledger.js";
 import { SessionUsageMeter } from "./session-usage-meter.js";
 import {
@@ -271,6 +271,12 @@ export class LiveSession implements RuntimeSession {
   private readonly usage: SessionUsageMeter;
   private eventLoopDone: Promise<void>;
   private sessionKey: string | undefined;
+  /**
+   * Is a prediction of the owner's next message wanted after the turn that
+   * just ended? In a space, only after one his message started: what a task
+   * report, a note or a schedule woke has nothing of his to follow on.
+   */
+  private suggestsNext = true;
   private unownedTurnDropLogged = false;
   /** A non-empty thinking block was dropped this turn (showThinking off). */
   private droppedThinkingThisTurn = false;
@@ -612,6 +618,10 @@ export class LiveSession implements RuntimeSession {
     return this.currentRequest !== null || this.parked !== null || this.mergedRequests.length > 0 || this.pendingSteers.length > 0;
   }
 
+  private get inSpace(): boolean {
+    return this.sessionKey !== undefined && isSpaceSessionKey(this.sessionKey);
+  }
+
   /** The actual current turn, not a user request queued/merged behind system work. */
   isInteractiveTurn(): boolean {
     return this.currentRequest?.replyContext?.interactive === true && !this.currentRequest.silentDelivery;
@@ -630,6 +640,8 @@ export class LiveSession implements RuntimeSession {
     if (!req) return null;
     this.currentRequest = req;
     this.onTurnClaimed();
+    // No `turn.start` announces this one, and in a space no suggestion of its own replaces the last.
+    if (this.inSpace) this.publishSignal({ kind: "suggestion", text: null });
     // The result alone names the run a turn reports. With one report due and
     // nothing live, the turn is taken to be that report, so it can compact. It
     // can also be an event a Monitor sent just before it ended.
@@ -893,7 +905,7 @@ export class LiveSession implements RuntimeSession {
     const signal = sdkSignalOf(event);
     // A suggestion follows its turn's result. If another turn has started or
     // is queued by the time it lands, it predicts a message already sent.
-    if (signal && !(signal.kind === "suggestion" && this.isBusy())) this.publishSignal(signal);
+    if (signal && !(signal.kind === "suggestion" && (this.isBusy() || !this.suggestsNext))) this.publishSignal(signal);
 
     // Subagent events never reach the channel callbacks or `parts`; the main
     // agent folds the result into its reply.
@@ -906,7 +918,10 @@ export class LiveSession implements RuntimeSession {
     // Whose CLI turn is running, before this frame is routed.
     await this.followCliTurn(event);
     this.joinTakenSteers(event);
-    if (event.type === "result") this.cliTurns.endTurn();
+    if (event.type === "result") {
+      this.cliTurns.endTurn();
+      this.suggestsNext = !this.inSpace || this.isInteractiveTurn();
+    }
 
     // Which of our messages this turn has consumed so far: each is reported
     // once, the first frame that names it. Observability only.

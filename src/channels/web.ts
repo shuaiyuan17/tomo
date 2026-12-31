@@ -1134,6 +1134,7 @@ export class WebChannel implements Channel {
   deleteSpace(sessionId: string): { ok: true } {
     const space = this.knownSpace(sessionId);
     spaceCall(() => this.requiredSpaces().remove(space.id));
+    this.setSuggestion(sessionId, null);
     this.publishSessionsChanged();
     return { ok: true };
   }

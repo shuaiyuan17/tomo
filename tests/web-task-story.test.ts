@@ -104,6 +104,14 @@ describe("what the task is now", () => {
     expect(reportsOf(again).map((report) => [reportKey(report), report.text])).toEqual([["r2", "Rotation fixed."], ["r1", "Fixed."]]);
     expect(reportsOf(working)).toEqual([]);
   });
+  it("needs of its owner: a question without a word in it is a question too", () => {
+    const asked = (text: string) => ({ ...detail(), status: "waiting" as const, waitingOn: "owner" as const, conversation: [{ seq: 1, at: 1, from: "task" as const, kind: "ask" as const, text }] });
+    expect(needOf(asked("??"), undefined)).toEqual({ kind: "question", text: "??" });
+    expect(needOf(asked("---\n??"), undefined)).toEqual({ kind: "question", text: "---" });
+    // Nothing at all to show of it: whoever draws it says that the task waits.
+    expect(needOf(asked(" "), undefined)).toEqual({ kind: "question", text: "" });
+    expect(needOf(detail(), undefined, { id: 1, sessionId: "s", question: "??", options: [{ label: "A" }, { label: "B" }], state: "open" })).toEqual({ kind: "choice", text: "??" });
+  });
   it("needs of its owner, in one line: the question it waits on them for, else what its report asks; nothing for a step or a report that asks nothing", () => {
     const asks = { ...working, status: "waiting" as const, waitingOn: "owner" as const, conversation: [...talk, said(3, "task", "## A or B?\n\nA is smaller.", "ask")] };
     expect(needOf(asks, undefined)).toEqual({ kind: "question", text: "A or B?" });

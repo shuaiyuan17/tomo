@@ -246,9 +246,13 @@ describe("a group's heading", () => {
     expect(counted("asking")).toBe("2");
     expect(heading("asking")!.querySelector('[data-status-mark="needsYou"]')).not.toBeNull();
     expect(heading("asking")!.querySelector("[data-rail-count]")!.className).toContain("text-warn");
-    // Nobody left to ask: no heading over nothing.
+    // Nobody left to ask: its heading goes at once, not once rows nobody sees have closed up.
     await draw([], [sub("s1"), sub("s2")]);
     expect(heading("asking")).toBeNull();
+    // The same where a row leaves the list for good (nothing draws it anywhere else).
+    await toggle("working");
+    await draw([], []);
+    expect(heading("working")).toBeNull();
   });
 
   it("has the keyboard when the row it was on goes into a closed group", async () => {

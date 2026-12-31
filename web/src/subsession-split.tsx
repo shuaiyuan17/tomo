@@ -8,7 +8,7 @@ import { Reveal } from "@/components/ui/collapsible";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { StoryScroll } from "./story-scroll.js";
-import { asksOwner, subsessionState } from "./subsessions.js";
+import { asksOwner, subsessionState, subsessionStateLabel } from "./subsessions.js";
 import { Ask, Entry, Foot, PlanCard, ReportCard, Updates, When, numbered, type FootPanel } from "./task-story-view.js";
 import { needOf, planOf, reportKey, reportsOf, storyEnded, talkLines, type Marker, type Need, type Plan, type StoryReport } from "./task-story.js";
 import { Question, type ChooseOption } from "./question.js";
@@ -105,7 +105,7 @@ function NeedLine({ task, need, onGo }: { task: WebSubsession; need: Need; onGo:
     <button type="button" data-press="row" onClick={onGo}
       className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-meta transition-colors focus-visible:outline-offset-[-2px]", asks ? "bg-warn/[0.1] hover:bg-warn/[0.14]" : "bg-card/70 hover:bg-hover")}>
       <StatusMark status={subsessionMark(state)} />
-      <span className="min-w-0 flex-1 truncate text-foreground/90">{need.text}</span>
+      <span className="min-w-0 flex-1 truncate text-foreground/90">{need.text || subsessionStateLabel(task)}</span>
       <ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />
     </button>
   </div>;
@@ -174,7 +174,8 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
   const live = !!plan?.live;
   const [state, setState] = useState(NO_REPORTS);
   const latest = reports[0] ? reportKey(reports[0]) : undefined;
-  const now = detail && state.detail !== detail ? reread(state, detail, latest, live, seen) : state.held && !seen ? released(state) : state;
+  const read = detail && state.detail !== detail ? reread(state, detail, latest, live, seen) : state.held && !seen ? released(state) : state;
+  const now = read.unseen && seen ? { ...read, unseen: false } : read;
   if (now !== state) setState(now);
   const { pinned, fresh, panel, opened, held, unseen, led } = now;
   const top = !live || held;
@@ -195,7 +196,7 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
     },
     /** Its reader is at the top, where the one offered over an earlier report is. */
     atTop: () => { if (fresh !== undefined && pinned === undefined) taken(); },
-    seen: () => setState((old) => old.unseen ? { ...old, unseen: false } : old), release: () => setState(released) };
+    release: () => setState(released) };
 }
 
 /**
@@ -268,19 +269,20 @@ function leads(report: ReturnType<typeof useReports>, go: (part: Part, where?: W
 /** What the first part begins with, by name: the question it waits on, else what the reports say. */
 const leadOf = (decision: WebDecision | undefined, first: string) => decision ? `question ${decision.id}` : first;
 
+const saying = (...each: Array<[so: boolean, words: string]>) => each.flatMap(([so, words]) => so ? [words] : []);
 /** Shows the conversation in place of what the task is now, and goes back. Its dot: something waits unseen in the part it leads to. */
-function TalkToggle({ on, waiting, onToggle }: { on: boolean; waiting: string | undefined; onToggle: () => void }) {
+function TalkToggle({ on, waiting, onToggle }: { on: boolean; waiting: readonly string[]; onToggle: () => void }) {
   const { t } = useTranslation("tasks");
   return <Tip label={t("subsession.split.talk")} side="bottom"><Button variant="ghost" size="icon-sm" aria-pressed={on} data-testid="subsession-talk-toggle" onClick={onToggle}
     className="relative max-phone:size-10 active:bg-pressed aria-pressed:bg-pressed">
     {/* Beside the X: a circle fills more of its box, so its box is smaller and its line as thick as the X's (1.75 at 20px). */}
-    <MessageCircle className="size-4" strokeWidth={2.1875} aria-hidden="true" /><span className="sr-only">{t("subsession.split.talk")}{waiting !== undefined ? `, ${waiting}` : null}</span>
-    {waiting !== undefined ? <span aria-hidden="true" data-testid="subsession-waiting" className="absolute top-1.25 right-1.25 size-2 rounded-full bg-warn ring-2 ring-(--surface) max-phone:top-2.25 max-phone:right-2.25" /> : null}</Button></Tip>;
+    <MessageCircle className="size-4" strokeWidth={2.1875} aria-hidden="true" /><span className="sr-only">{t("subsession.split.talk")}{waiting.map((each) => `, ${each}`)}</span>
+    {waiting.length > 0 ? <span aria-hidden="true" data-testid="subsession-waiting" className="absolute top-1.25 right-1.25 size-2 rounded-full bg-warn ring-2 ring-(--surface) max-phone:top-2.25 max-phone:right-2.25" /> : null}</Button></Tip>;
 }
 
-export function SplitPage({ id, task, detail, decision, onChoose, note, asks, running, button, tail, sending, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; /** The question with options it waits on. */ decision: WebDecision | undefined; onChoose: ChooseOption;
+export function SplitPage({ id, task, detail, decision, onChoose, note, asks, running, button, tail, sending, unsent, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; /** The question with options it waits on. */ decision: WebDecision | undefined; onChoose: ChooseOption;
   /** Said while there is nothing to show: it stands where what the task is now will. */ note: ReactNode; asks: string | undefined; running: boolean; /** The Done of what it asks. */ button: ReactNode;
-  /** What ends the conversation: the messages on their way, and that the task is looking at one. */ tail: ReactNode; /** Those messages, by request id, and what they are drawn from. */ sending: readonly string[]; pending: unknown;
+  /** What ends the conversation: the messages on their way, and that the task is looking at one. */ tail: ReactNode; /** Those messages, by request id, and what they are drawn from. */ sending: readonly string[]; /** One of them failed: it stands in the conversation until it is sent or discarded. */ unsent: boolean; pending: unknown;
   /** The page's header, which stays, with the button that shows the conversation. */ children: (toggle: ReactNode) => ReactNode }) {
   const { t } = useTranslation("tasks");
   const [root, wide] = useWide();
@@ -296,7 +298,7 @@ export function SplitPage({ id, task, detail, decision, onChoose, note, asks, ru
   const [shown] = choice;
   const report = useReports(detail, reports, plan, wide || shown === "status");
   const parts = useParts(!!detail, choice, wide, status, talk, leadOf(decision, report.first));
-  const go = (part: Part, where?: Where, focus = false) => { parts.go(part, where, focus); if (part === "status") report.seen(); };
+  const { go } = parts;
   // A message sent from here is shown where it goes: at the end of the conversation.
   const [sent, setSent] = useState(sending);
   if (sent !== sending) {
@@ -305,7 +307,7 @@ export function SplitPage({ id, task, detail, decision, onChoose, note, asks, ru
   }
   const need = detail ? needOf(detail, asks, decision) : undefined;
   const question = need?.kind === "question", talking = shown === "talk";
-  const waiting = talking ? report.unseen ? t("subsession.newReport") : undefined : question ? t("subsession.split.asksYou") : undefined;
+  const waiting = talking ? saying([report.unseen, t("subsession.newReport")]) : saying([question, t("subsession.split.asksYou")], [unsent, t("subsession.split.unsent")]);
   const { openMarker, onNeed, offer } = leads(report, go, { report: t("subsession.newReport"), plan: t("subsession.split.newPlan") });
   return <StoryScroll scroller={status} drawn={[task, detail, report.lead, asks, decision]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
     <StoryScroll scroller={talk} drawn={[task, detail, lines, pending]} story={{ items: lines }} sending={sending} opensAtEnd frame={parts.frame}>

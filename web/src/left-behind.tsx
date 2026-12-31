@@ -17,7 +17,7 @@ import { RawPanel } from "./raw-call.js";
 import { ShelfLinksInline } from "./shelf-link.js";
 import type { ToolRow } from "./subagent.js";
 import { stateLabel, subsessionState } from "./subsessions.js";
-import { taskName } from "./task-name.js";
+import { taskName, useTaskSentence } from "./task-name.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** What a turn left behind, under its reply: a row a thing, its name and then the one sentence worth keeping (docs/web-ui.md). */
@@ -219,7 +219,8 @@ function useSingle({ family, failed, rows: [row] }: LeftItem, running: boolean, 
   const state = stateOf(row, running), opened = open && !goes;
   // What to know first stays when it opens: it is the row's state, not a part of the text.
   const first = failed ? undefined : caveat(row, state, t);
-  const says = failed ? row.result?.reason : sentence(row, state, t), rest = opened && !stays(row, failed) ? undefined : says;
+  const why = useTaskSentence(row, row.result?.reason);
+  const says = failed ? why : sentence(row, state, t), rest = opened && !stays(row, failed) ? undefined : says;
   return { icon: knownActivity(row)?.kind === "todo_add" ? PlusIcon : ICONS[family], failed, working: state === "running", goes, more: addsMore(row, state, t),
     name: <><Said what={saidOf(row, family, state, t)} t={t} />{failed ? failedName(row, env, t) : thing(row, env, t)}</>,
     words: (first || rest) && <>{first}{first && rest ? t("common:format.separator") : null}{rest}</>, wordsClass: wordsClass(family, failed, opened) };

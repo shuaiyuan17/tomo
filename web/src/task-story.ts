@@ -107,16 +107,16 @@ export function planOf(detail: WebSubsessionDetail): Plan | undefined {
 
 /** The first line with a word in it (a rule has none), as it reads. */
 const firstLine = (text: string) => { const line = text.split("\n").find((each) => /[\p{L}\p{N}]/u.test(each)); return line && plainWords(line); };
+/** What a question says in one line: a bare "??" as it is, and nothing (its reader says that it waits) only for one with nothing in it. */
+const questionLine = (text: string) => firstLine(text) || text.trim().split("\n")[0]!;
 /**
  * What the task needs of its owner, in one line, for where the rest is out of sight: the question whose options its
  * page shows (`decision`); else the one it waits on them for (the conversation ends on it); else what its report asks.
  */
 export interface Need { kind: "choice" | "question" | "ask"; text: string }
 export function needOf(detail: WebSubsessionDetail, asks: string | undefined, decision?: WebDecision): Need | undefined {
-  const choice = decision?.state === "open" ? firstLine(decision.question) : undefined;
-  if (choice) return { kind: "choice", text: choice };
-  const question = !decision && endsWithQuestion(detail) ? firstLine(detail.conversation.at(-1)!.text) : undefined;
-  if (question) return { kind: "question", text: question };
+  if (decision?.state === "open") return { kind: "choice", text: questionLine(decision.question) };
+  if (!decision && endsWithQuestion(detail)) return { kind: "question", text: questionLine(detail.conversation.at(-1)!.text) };
   return asks !== undefined ? { kind: "ask", text: asks } : undefined;
 }
 

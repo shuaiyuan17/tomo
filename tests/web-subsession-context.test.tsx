@@ -10,6 +10,7 @@ vi.mock("../web/src/api.js", async (original) => ({ ...await original<typeof imp
 
 import { SubsessionView } from "../web/src/subsession-view.js";
 import { Updates } from "../web/src/task-story-view.js";
+import { pendingFor } from "../web/src/subsessions.js";
 import { i18n } from "../web/src/i18n/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -258,6 +259,44 @@ describe("an opened task's page", () => {
     expect(q("subsession-waiting")).toBeNull();
     expect(q("subsession-need")!.textContent).toBe("Which layout?");
   });
+  it("a question with no word in it has its line and its dot all the same", async () => {
+    for (const [text, line] of [["??", "??"], [" ", "Waiting for you"]]) {
+      await open(task({ status: "waiting", waitingOn: "owner", working: false }), { conversation: [...said, { seq: 2, at: 6, from: "task", kind: "ask", text: text! }] });
+      expect(q("subsession-need")!.textContent).toBe(line);
+      expect(q("subsession-waiting")).not.toBeNull();
+    }
+  });
+  it("a message that failed to send is said by a dot on the button when the task is opened again, until it is sent or discarded", async () => {
+    let send: () => Promise<WebSubsession> = async () => { throw new Error("offline"); };
+    const summary = task({ id: "s31" });
+    const page = async () => { read.detail = detailOf(summary, first); await act(async () => { root.render(<SubsessionView key={++opened} summary={summary} revision={1} onBack={() => {}} send={() => send()} />); }); await act(async () => {}); };
+    const bubble = (name: string) => [...last().querySelectorAll("button")].find((button) => button.textContent === name);
+    for (const handled of ["Try again", "Discard"]) {
+      await page();
+      expect(q("subsession-waiting")).toBeNull();
+      await write("Use the second one");
+      expect(last().textContent).toContain("Use the second one");
+      // Opened again, on what it is now.
+      await page();
+      expect(shown()).toBe("status");
+      expect(q("subsession-waiting")).not.toBeNull();
+      expect(toggle().textContent).toBe("Conversation, A message was not sent");
+      await press(toggle());
+      expect(q("subsession-waiting")).toBeNull();
+      // Looked at, it is still not sent.
+      await press(toggle());
+      expect(q("subsession-waiting")).not.toBeNull();
+      await press(toggle());
+      send = async () => ({ ...summary, revision: 1 });
+      await press(bubble(handled));
+      send = async () => { throw new Error("offline"); };
+      await press(toggle());
+      expect(shown()).toBe("status");
+      expect(q("subsession-waiting")).toBeNull();
+      expect(toggle().textContent).toBe("Conversation");
+      expect(pendingFor("s31").filter((message) => message.state !== "sent")).toEqual([]);
+    }
+  });
   it("over the conversation, what the task asks is said in one line, which leads to where its button is", async () => {
     await open(task({ status: "finished", working: false, ownerAction: "Merge #3", reportSeq: 1 }), first);
     await press(toggle());
@@ -297,6 +336,12 @@ describe("an opened task's page", () => {
     expect(q("subsession-waiting")).not.toBeNull();
     expect(toggle().textContent).toBe("Conversation, New report");
     // Nobody was reading the old one: the new one is what is shown, the old one a press away.
+    await press(toggle());
+    // Seen, it is not said again over the conversation.
+    await press(toggle());
+    expect(shown()).toBe("talk");
+    expect(q("subsession-waiting")).toBeNull();
+    expect(toggle().textContent).toBe("Conversation");
     await press(toggle());
     expect(q("subsession-waiting")).toBeNull();
     expect(report().dataset.round).toBe("2");

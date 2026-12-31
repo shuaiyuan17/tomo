@@ -48,7 +48,7 @@ export const tasks = {
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
     plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done", latest_one: "Latest {{count}} step", latest_other: "Latest {{count}} steps", earlier: "Earlier rounds", andEarlier: "{{steps}} · earlier rounds", thisRound: "This round" },
-    split: { status: "Now", talk: "Conversation", planChanged: "Plan changed", earlierReports_one: "{{count}} earlier report", earlierReports_other: "{{count}} earlier reports", newPlan: "New plan", asksYou: "A question for you", empty: "Nothing said yet." },
+    split: { status: "Now", talk: "Conversation", planChanged: "Plan changed", earlierReports_one: "{{count}} earlier report", earlierReports_other: "{{count}} earlier reports", newPlan: "New plan", asksYou: "A question for you", unsent: "A message was not sent", empty: "Nothing said yet." },
     looking: "Looking at it", newReport: "New report",
     updates: {
       planChanged: "Plan changed: {{reason}}", withReason: "{{label}}: {{reason}}", heading: "Decisions and updates", more: "Show all ({{count}})", fewer: "Show fewer",
@@ -56,7 +56,7 @@ export const tasks = {
     },
     files_one: "{{count}} file", files_other: "{{count}} files",
     label: "Message to “{{title}}”", placeholder: "Message this task…", send: "Send to “{{title}}”",
-    sending: "Sending…", sent: "Sent", retry: "Try again",
+    sending: "Sending…", sent: "Sent", retry: "Try again", discard: "Discard",
     ended: "This task has ended. It can't be written to any more.", gone: "This task is no longer available.",
     markDone: {
       label: "Done", title: "You did what the report asks",

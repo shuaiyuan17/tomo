@@ -14,6 +14,7 @@ import { callDuration, elapsedSince, groupDuration, groupLabel, groupStart, todo
 import { useTranslation } from "./i18n/index.js";
 import { activityIcon, activityLine, knownActivity } from "./activity.js";
 import { useSubsessionById } from "./activity-env.js";
+import { useTaskSentence } from "./task-name.js";
 import { RunningMark } from "./running-mark.js";
 import { useNow } from "./use-now.js";
 import { ActivityCard } from "./activity-card.js";
@@ -67,7 +68,9 @@ export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = 
   const duration = status === "running" ? elapsedSince(row.ts, now) : callDuration(row);
   const line = activityLine(row, useSubsessionById(taskOf(row))?.title);
   const Icon = status === "running" ? RunningMark : activityIcon(row) ?? toolIcon(row.name);
-  const detail = line && (result?.isError ? result.reason : line.detail);
+  // The tool's own sentence, when the call failed or did nothing; else the page's.
+  const said = useTaskSentence(row, result?.isError ? result.reason : line?.held ? line.detail : undefined);
+  const detail = line && (said ?? line.detail);
   const title = useMemo(() => toolTitleView(row.name, row.summary), [row.name, row.summary]);
   const input = useMemo(() => row.input ? toolInputView(row.name, row.input, row.inputTruncated) : null, [row.name, row.input, row.inputTruncated]);
   return <TraceCollapsible data-kind="tool" data-activity={line ? row.activity?.kind : undefined}>

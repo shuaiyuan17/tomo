@@ -6,7 +6,7 @@ export const activity = {
     memoryCreate: "新建了 {{path}}", memoryWrite: "重写了 {{path}}", memoryEdit: "改了 {{path}}", memoryAppend: "往 {{path}} 里加了内容",
     memoryMove: "把 {{from}} 挪到了 {{to}}", memoryDelete: "删了 {{path}}", memoryRead: "读了 {{path}}",
     memoryList: "列了记忆文件", memoryListIn: "列了 {{prefix}} 下的记忆文件", memorySearch: "在记忆里搜了“{{query}}”",
-    aTask: "一个任务", taskNamed: "「{{title}}」", taskSpawn: "开了一个任务 · {{title}}", 
+    aTask: "一个任务", taskNamed: "「{{title}}」", taskSpawn: "开了一个任务 · {{title}}",
     taskMessage: "给{{task}}带了话", taskMessageHeld: "给{{task}}的话先留着",
     taskCancel: "取消了{{task}}", taskDone: "把{{task}}标成已处理", taskNeedsOwner: "把{{task}}重新标成需要你处理",
     taskStatusOne: "看了一下{{task}}", taskStatusAll: "看了一下任务",

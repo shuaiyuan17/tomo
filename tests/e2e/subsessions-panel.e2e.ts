@@ -350,6 +350,7 @@ it("opens on what the task is now, one being talked to as well; the title bar's 
   await browserExpect(rail().locator("[role=tab], [role=tablist], [role=tabpanel]")).toHaveCount(0);
   // Beside the button that closes the rail: its size, level with it, and clear of it.
   await browserExpect(toggle()).toHaveAccessibleName("Conversation");
+  await slidIn();
   const [button, close] = [await settledBox(toggle()), await settledBox(rail().locator("[data-tasks-close]"))];
   expect({ y: button.y, width: button.width, height: button.height }).toEqual({ y: close.y, width: close.width, height: close.height });
   expect(close.x - button.x - button.width).toBeGreaterThanOrEqual(0);
@@ -723,6 +724,11 @@ const toView = async (line: Locator, down: number) => {
   await frames();
 };
 /** The task's page over answers of the test's own: `show` has the page read `next`. */
+/** The rail has slid all the way in: on a busy machine two equal reads can come before its last frames. */
+const slidIn = async () => {
+  await browserExpect.poll(() => page.locator("#tasks-rail").evaluate((el) => Math.abs(el.getBoundingClientRect().right - innerWidth))).toBeLessThan(0.01);
+  await frames();
+};
 async function openTask(first: object) {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Write it up", brief: "x" }).ok).toBe(true);
   let revision = 0, detail: Record<string, unknown> = {};
@@ -738,7 +744,7 @@ async function openTask(first: object) {
   await row.click();
   // The page's two parts: what was said (`scroll`), and what the task is now (`status`). `turnTo` shows one.
   const scroll = rail().getByTestId("subsession-scroll"), status = rail().getByTestId("subsession-status-scroll");
-  const drawn = async () => { await browserExpect(toggle()).toBeVisible(); await settledBox(rail().getByTestId("subsession-split")); };
+  const drawn = async () => { await browserExpect(toggle()).toBeVisible(); await slidIn(); await settledBox(rail().getByTestId("subsession-split")); };
   await drawn();
   return {
     scroll, status,
@@ -779,8 +785,8 @@ it("keeps what is read in its place when anything above it changes: a decision, 
   // In the brief, opened whole, below the decisions: a new one comes in above.
   await scroll.getByRole("button", { name: "Brief" }).click();
   const brief = scroll.getByText("Brief paragraph 3,");
-  // Opened to its whole height: it opens over a moment, and the page under it is not that tall before.
-  await settledBox(scroll.getByTestId("subsession-foot"));
+  // Opened to its whole height: it opens over a moment, and scrolled meanwhile the page would follow its end.
+  await browserExpect.poll(() => scroll.getByTestId("subsession-foot").evaluate((foot) => foot.getBoundingClientRect().height > 500 && !foot.querySelector("[data-moving]"))).toBe(true);
   await toView(brief, 20);
   expect(Math.round((await settledBox(brief)).y - (await scroll.boundingBox())!.y)).toBe(20);
   await still(brief, () => view.show({ ...base, updates: updates(5) }), () => browserExpect(scroll.getByText("Decision 5")).toBeAttached());
@@ -1068,6 +1074,16 @@ it("a new report waits in what the task is now, said by a dot on the button, and
   await browserExpect(status.getByText("First paragraph 1,")).toBeVisible();
   await view.turnTo("Conversation");
   expect(Math.abs((await settledBox(line)).y - before)).toBeLessThan(1);
+  await view.show({ ...second, report: paragraphs("Third"), reportRound: 3, pastReports: [...second.pastReports, { round: 2, after: 2, text: second.report }] });
+  await browserExpect(unseen).toBeVisible();
+  // Seen beside the conversation in a wider rail, it is not said again once the rail is narrow.
+  const width = (px: string) => page.locator("#tasks-rail").evaluate((el, w) => { (el as HTMLElement).style.width = w; }, px);
+  await width("760px");
+  await browserExpect(status.getByText("Third paragraph 1,")).toBeInViewport();
+  await width("");
+  await selected("Conversation");
+  await browserExpect(unseen).toHaveCount(0);
+  await browserExpect(toggle()).toHaveAccessibleName("Conversation");
 });
 
 it("a message sent is shown at the end of the conversation and the answer follows it; what the task is now keeps its place, and so does the box's draft", async () => {
@@ -1179,6 +1195,11 @@ it("a question the task waits on its owner for is said over either part and by a
   await browserExpect(line).toHaveAttribute("data-need", "question");
   await browserExpect(line).toContainText(text);
   await browserExpect(rail().getByTestId("subsession-waiting")).toBeVisible();
+  // The line stands in the middle of the page, gap for gap, as wide as the message box.
+  const across = await line.getByRole("button").evaluate((el) => { const at = (each: Element) => { const { left, right } = each.getBoundingClientRect(); return [left, right].map(Math.round); };
+    const page = el.closest("[data-subsession]")!; return { line: at(el), box: at(page.querySelector("form")!), page: at(page) }; });
+  expect(across.line).toEqual(across.box);
+  expect(Math.abs((across.line[0]! - across.page[0]!) - (across.page[1]! - across.line[1]!))).toBeLessThanOrEqual(1);
   await line.getByRole("button").focus();
   await page.keyboard.press("Enter");
   await selected("Conversation");
@@ -1791,6 +1812,7 @@ it("a group's heading opens and closes it, by keyboard too: closed, it says how 
   await browserExpect(done).toHaveAccessibleName("Done 1 item");
   await browserExpect(done).toHaveAttribute("aria-expanded", "true");
   await browserExpect(row("s1")).toBeVisible();
+  await slidIn();
   const open = await settledBox(done);
   await done.focus();
   await page.keyboard.press("Enter");

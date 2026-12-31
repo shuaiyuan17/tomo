@@ -11,11 +11,15 @@ import { publishSubsessions } from "../web/src/activity-env.js";
 import { i18n } from "../web/src/i18n/index.js";
 import { resources } from "../web/src/i18n/resources.js";
 import { RowCard } from "../web/src/row-card.js";
-import { CronJobRow } from "../web/src/study-cron.js";
+import { ScheduledSection } from "../web/src/scheduled-section.js";
+import { CronActions, CronJobRow } from "../web/src/study-cron.js";
+import { Machine } from "../web/src/study-machine.js";
 import type { ToolRow } from "../web/src/subagent.js";
 import { SubsessionView } from "../web/src/subsession-view.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
+import { TakeoverCard } from "../web/src/takeover-card.js";
 import { ToolCall } from "../web/src/tool-calls.js";
+import { machineFixture } from "./helpers/machine-fixture.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -57,6 +61,39 @@ for (const language of ["en", "zh-Hans"]) it(`names a task by its title, or by t
     expect(said, name).toContain(TITLE);
     expect(said, name).not.toContain(ID);
   }
+});
+
+// Where a page is told the id and no title: it has the word for a task, and the id nowhere.
+it("a browser takeover's card, a process of the Machine page, a scheduled job in the rail and the question before one is deleted name a task they have no title for by the word", async () => {
+  const words = async (page: ReactNode, has: RegExp) => { const said = await says(page); expect(said).toMatch(has); expect(said).not.toContain(ID); };
+  await words(<TakeoverCard key="takeover" takeover={{ id: "t1", site: "example.com", space: "one", reason: "Sign in", state: "pending", expiresAt: Date.now() + 60_000, requester: { kind: "task", taskId: ID } }} refresh={async () => { throw new Error("no"); }} />, /task/i);
+  const machine = machineFixture(Date.now());
+  read.detail = { ...machine, processes: machine.processes!.map((each) => each.session?.kind === "task" ? { ...each, session: { kind: "task", id: ID } } : each) };
+  await words(<Machine key="machine" reload={0} />, /Task/);
+  const job = { id: "j1", name: "Check back", message: "Look again", enabled: true, sessionKey: `task:${ID}`, nextRunAt: Date.now() + 60_000, schedule: { kind: "every", everyMs: 60_000 }, scheduleLabel: "every 1m" } as unknown as WebCronJob;
+  read.detail = { jobs: [job] };
+  await words(<ScheduledSection key="scheduled" revision={1} />, /Check back[\s\S]*every 1m/);
+  await words(<CronJobRow key="cron" job={job} actions={<CronActions job={job} mutator={{ bootstrap: {}, live: true, refresh: async () => ({}) } as never} onDone={() => {}} />} />, /Check back/);
+  const more = host.querySelector<HTMLElement>("[data-cron-more=j1]")!;
+  await act(async () => { more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  await act(async () => { document.querySelector<HTMLElement>("[data-cron-delete]")!.click(); });
+  const dialog = document.querySelector("[role=alertdialog]")!;
+  expect(dialog.textContent).toContain("a task");
+  expect(dialog.textContent).not.toContain(ID);
+});
+
+it("a sentence a task tool wrote for the model names the task as the page does; a command to type keeps its id", async () => {
+  const failed = (reason: string) => { const row = call({ kind: "task_cancel", id: ID }); return <ToolCall key={reason} running={false} row={{ ...row, result: { ...row.result!, isError: true, reason, outcome: undefined } }} />; };
+  const nothing = () => { const row = call({ kind: "task_cancel", id: ID }); return <ToolCall key="noop" running={false} row={{ ...row, result: { ...row.result!, outcome: { noop: `${ID} was already cancelled.` } } }} />; };
+  expect(await says(nothing())).toContain("A task was already cancelled.");
+  expect(await says(failed(`no task ${ID} in this conversation.`))).toContain("no task in this conversation.");
+  await act(async () => { publishSubsessions([task]); });
+  for (const [page, sentence] of [[nothing(), `“${TITLE}” was already cancelled.`], [failed(`no task ${ID} in this conversation.`), `no task “${TITLE}” in this conversation.`]] as const) {
+    const said = await says(page);
+    expect(said).toContain(sentence);
+    expect(said).not.toContain(ID);
+  }
+  expect(await says(failed(`${ID} is paused: write /s ${ID} go.`))).toContain(`“${TITLE}” is paused: write /s ${ID} go.`);
 });
 
 it("no text of the page has room for an id but a grant's, a to-do's and a scheduled job's", () => {

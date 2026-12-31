@@ -135,10 +135,10 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
   if (shown.reportSeq !== undefined && shown.reportSeq !== answers) setAnswers(shown.reportSeq);
   const report = shown.reportSeq ?? answers;
   return <LinkedProject value={shown.parent?.kind === "project" ? shown.parent.sessionId : undefined}><ShelfLinksInline value={true}><section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
-    <SplitPage id={id} task={current} detail={detail} decision={decision} onChoose={onChoose} asks={asks} running={running} sending={sending} pending={pending}
+    <SplitPage id={id} task={current} detail={detail} decision={decision} onChoose={onChoose} asks={asks} running={running} sending={sending} unsent={pending.some((m) => m.state === "failed")} pending={pending}
       note={!detail && <p className="m-0 text-ui text-muted-foreground" role="status">{status === "loading" ? t("note.loading") : status === "gone" ? t("subsession.gone") : t("note.error")}</p>}
       button={markDone && report !== undefined && <MarkDone onClick={() => markDone(report)} />}
-      tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} /></li>)}
+      tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} onDiscard={() => setPending((old) => old.filter((m) => m.requestId !== message.requestId))} /></li>)}
         {waits && <li role="status" data-testid="subsession-answering" className="flex items-center gap-1.5 text-meta text-muted-foreground">{current.answering === true ? <><StatusMark status="running" />{t("subsession.looking")}</> : t("subsession.sent")}</li>}</>}>
       {(toggle) => <>
       {/* The rail's close button stands over this row's end (tasks-panel.tsx). */}
@@ -190,14 +190,16 @@ function WorkDock({ running, latest, rows }: SubsessionWork) {
   </section>;
 }
 
-function PendingBubble({ message, onRetry }: { message: PendingSubsessionMessage; onRetry: () => void }) {
+const LINK = "underline underline-offset-2 hover:text-foreground";
+function PendingBubble({ message, onRetry, onDiscard }: { message: PendingSubsessionMessage; onRetry: () => void; onDiscard: () => void }) {
   const { t } = useTranslation("tasks");
   const failed = message.state === "failed";
   const retry = failed && canRetrySend(message.error);
   return <div data-from="owner" data-pending={message.state} className="flex flex-col items-end">
     <div className={cn(OWNER_BUBBLE, "opacity-70")}><Text breaks>{message.text}</Text></div>
     <p role="status" className="m-0 mt-1 text-right text-micro text-muted-foreground">
-      {message.state === "sent" ? t("subsession.sent") : failed ? <>{i18n.t(ERRORS[(message.error ?? "network") as keyof typeof ERRORS])}{retry && <> · <button type="button" onClick={onRetry} className="underline underline-offset-2 hover:text-foreground">{t("subsession.retry")}</button></>}</> : t("subsession.sending")}</p>
+      {message.state === "sent" ? t("subsession.sent") : failed ? <>{i18n.t(ERRORS[(message.error ?? "network") as keyof typeof ERRORS])}{retry && <> · <button type="button" onClick={onRetry} className={LINK}>{t("subsession.retry")}</button></>} · <button type="button" className={LINK}
+        onClick={(event) => { event.currentTarget.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true }); onDiscard(); }}>{t("subsession.discard")}</button></> : t("subsession.sending")}</p>
   </div>;
 }
 

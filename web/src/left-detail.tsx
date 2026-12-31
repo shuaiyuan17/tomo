@@ -10,6 +10,7 @@ import { Text } from "./markdown.js";
 import { ModelBadge } from "./model-badge.js";
 import { cronJobHash, memoryFileHash } from "./study-data.js";
 import type { ToolRow } from "./subagent.js";
+import { useTaskSentence } from "./task-name.js";
 
 /**
  * What a row under a reply opens to. The row is its heading and stays in view, so nothing here names it again; it
@@ -142,9 +143,9 @@ function Said({ row, state, path }: { row: ToolRow; state: CallState; path: bool
 
 /** One call, opened. `path`: a memory file's path, unless it stands in for the name above (a row of several). */
 export function LeftDetail({ row, state, path = true }: { row: ToolRow; state: CallState; path?: boolean }) {
-  const outcome = row.result?.outcome, wrong = outcome?.noop ?? outcome?.note;
+  const outcome = row.result?.outcome, wrong = useTaskSentence(row, outcome?.noop ?? outcome?.note), reason = useTaskSentence(row, row.result?.reason);
   return <div data-slot="left-detail" className="flex flex-col gap-1.5 empty:hidden">
-    {state === "error" && row.result?.reason && <p className="m-0 text-meta text-destructive [overflow-wrap:anywhere]">{row.result.reason}</p>}
+    {state === "error" && reason && <p className="m-0 text-meta text-destructive [overflow-wrap:anywhere]">{reason}</p>}
     <Said row={row} state={state} path={path} />
     {/* It returned, but did not (quite) do what its name says. */}
     {wrong && <p className="m-0 text-meta text-warn [overflow-wrap:anywhere]">{wrong}</p>}

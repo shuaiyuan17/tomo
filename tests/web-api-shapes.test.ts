@@ -29,6 +29,7 @@ import { WEB_DECISION_STATES } from "../src/web/decision-protocol.js";
 import { watchBus } from "../src/watch/bus.js";
 import { formatGroupLineHead, formatGroupTag } from "../src/agent/inbound-markers.js";
 import type { HistoryMessage, RequestState, WebSession, WebSubsessionStatus, WebTask } from "../src/web/protocol.js";
+import { SpaceStore } from "../src/spaces/store.js";
 import type { WebAttachmentKinds } from "../src/web/space-protocol.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
 import { openTomoDb } from "../src/db/index.js";
@@ -543,7 +544,11 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     const deleted = await write<{ trashed: { id: string } }>("DELETE /api/v1/shelf/file", "DELETE", "/api/v1/shelf/file", { name: "notes.md", updatedAt: notes.updatedAt, confirm: true });
     await write("POST /api/v1/shelf/restore", "POST", "/api/v1/shelf/restore", { id: deleted.trashed.id });
     await write("PUT /api/v1/shelf/pin", "PUT", "/api/v1/shelf/pin", { path: "Kyoto trip/itinerary.md", pinned: true });
+    // With a project of the folder's name, for this read alone: its files say where they were made.
+    const spaces = new SpaceStore(mockConfig.tomoHome);
+    const project = spaces.create("Kyoto trip", undefined, "", true);
     await read("GET /api/v1/shelf", "/api/v1/shelf");
+    spaces.remove(project.id);
 
     // The Study.
     const model = await read<{ model: { id: string } }>("GET /api/v1/models", `/api/v1/models?session=${OWNER_ID}`);

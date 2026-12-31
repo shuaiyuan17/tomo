@@ -47,6 +47,7 @@ import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfF
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade, todoClosed, todoReopened } from "../owner-actions/recorders.js";
+import { withOrigins } from "./shelf-origin.js";
 import { listProjectFiles, projectFilesAt, type WebProjectFiles } from "./project-files.js";
 import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
@@ -685,7 +686,7 @@ export class WebData {
     this.purgeShelfTrash();
     try {
       const listing = await readShelf(this.options.workspaceDir);
-      return { ...listing, pins: livePins(readShelfPins(this.options.workspaceDir), listing) };
+      return { ...listing, ...withOrigins(this.options.workspaceDir, listing, this.spaces()), pins: livePins(readShelfPins(this.options.workspaceDir), listing) };
     }
     catch (error) {
       if (error instanceof ShelfUnreadableError) throw new WebError(503, "shelf_unreadable");

@@ -349,19 +349,22 @@ export function App() {
   const inSpace = !session || session.kind === "space";
   const openPlace = useCallback((target: View) => { if (target === "conversation" && inSpace && ownerId) openSession(ownerId); else navigate(target); }, [inSpace, ownerId, openSession, navigate]);
   const onStudyPage = useCallback((page: StudyPage) => setStudy(page), [setStudy]);
-  // "Chat about this" on the Shelf: the owner's conversation in the panel beside it (over it, narrow), its composer holding the file.
-  const askShelf = useCallback((ask: ShelfAsk) => {
-    if (ownerId) setSelected(ownerId);
+  // "Chat about this" on the Shelf: the conversation of the project the file was made in, else the owner's, in the panel
+  // beside it (over it, narrow), its composer holding the file.
+  const askShelf = useCallback((ask: ShelfAsk, madeIn?: string) => {
+    const target = sessions.find((s) => s.id === madeIn && s.project && s.writable)?.id ?? ownerId;
+    if (!target) return;
+    setSelected(target);
     askedFrom.current = ask.path;
-    askAbout(ask);
+    askAbout(ask, target);
     setMenuOpen(false);
     if (overlayNow.current) setTasksOpen(false);
     setShelfChatOpen(true);
-  }, [ownerId, setSelected, setTasksOpen, setShelfChatOpen]);
+  }, [sessions, ownerId, setSelected, setTasksOpen, setShelfChatOpen]);
   // "Chat about this" on a todo: the Study gives way to the owner's conversation, its composer holding the todo.
   const askTodo = useCallback((ask: TodoAsk) => {
     if (!ownerId) return;
-    askAbout(ask);
+    askAbout(ask, ownerId);
     if (overlayNow.current) setTasksOpen(false);
     openSession(ownerId);
   }, [ownerId, openSession, setTasksOpen]);

@@ -198,10 +198,11 @@ interface WebAttachment { images?: string[]; files?: WebSentFile[] }
 function pictureOf(message: OutgoingMessage): string | undefined {
   return message.photo ?? (message.sticker && /^[/~]/.test(message.sticker) ? message.sticker : undefined);
 }
-/** Snapshot bytes a request holds while its text is kept: the text and what it replied to. */
-const heldBytes = (request: { text?: string; reply?: WebReply }) =>
+/** Snapshot bytes a request holds while its text is kept: the text, what it replied to and the passage it asked about. */
+const heldBytes = (request: { text?: string; reply?: WebReply; shelf?: { quote?: string } }) =>
   (request.text !== undefined ? Buffer.byteLength(JSON.stringify(request.text)) : 0)
-  + (request.reply ? Buffer.byteLength(JSON.stringify(request.reply)) : 0);
+  + (request.reply ? Buffer.byteLength(JSON.stringify(request.reply)) : 0)
+  + (request.shelf?.quote ? Buffer.byteLength(JSON.stringify(request.shelf.quote)) : 0);
 /** A reply's quote as a request keeps it: enough for the pending bubble's two lines. */
 const keptReply = (reply: WebReply): WebReply => {
   const points = Array.from(reply.text);
@@ -221,6 +222,7 @@ interface TakenRequest {
   digest: string;
   reply: WebReply | undefined;
   textBytes: number;
+  picturesOnly: boolean;
 }
 /** What `WebChannel.receive` checked and filed for one message while its id was held. */
 interface StagedAttachments {
@@ -505,7 +507,7 @@ export class WebChannel implements Channel {
       return { ...previous.request };
     }
     const reply = input.reply ? keptReply(input.reply) : undefined;
-    const textBytes = heldBytes({ text: input.text, reply });
+    const textBytes = heldBytes({ text: input.text, reply, shelf: input.shelf });
     this.makeRoom(textBytes);
     // Taken before any await, so a double click or racing retry is refused instead of filing uploads twice.
     if (this.inFlight.has(input.requestId)) throw new WebError(409, "request_in_flight");
@@ -517,7 +519,7 @@ export class WebChannel implements Channel {
     // is taken without yielding, so a resend racing it finds its receipt.
     let staged: StagedAttachments;
     try {
-      const shelf = input.shelf ? await this.askedShelf(input.shelf.path) : undefined;
+      const shelf = input.shelf ? await this.askedShelf(input.shelf) : undefined;
       const todo = input.todo ? this.openTodo(input.todo.id) : undefined;
       // Checked first: nothing is claimed or filed for a message that names a file it may not.
       const refiled = this.refiledFiles(input.refiled ?? []);
@@ -528,7 +530,7 @@ export class WebChannel implements Channel {
       const voiceMarker = audio.length ? await voiceTranscriptMarkers(audio, this.transcribeVoice, { budgetMs: WEB_VOICE_MESSAGE_BUDGET_MS, signal: this.voiceAbort.signal }) : "";
       staged = { shelf, todo, refiled, uploads, voice: audio.length > 0, voiceMarker };
     } finally { this.inFlight.delete(input.requestId); this.reservedTextBytes -= textBytes; }
-    const { request, message } = this.accept(input, { space, ownerId, digest, reply, textBytes }, staged);
+    const { request, message } = this.accept(input, { space, ownerId, digest, reply, textBytes, picturesOnly }, staged);
     return this.handOff(request, message);
   }
 
@@ -557,7 +559,7 @@ export class WebChannel implements Channel {
       throw new WebError(503, "persist_failed");
     }
     uploads?.finalize();
-    return { request, message: webIncomingMessage(input, { space, shelf, todo, images, filed, files, voice: staged.voice, voiceMarker: staged.voiceMarker }) };
+    return { request, message: webIncomingMessage(input, { space, shelf, todo, images, filed, files, voice: staged.voice, voiceMarker: staged.voiceMarker, readsFiles: !taken.picturesOnly }) };
   }
 
   /** Custody to the agent. Refused or failed, the receipt settles (refused, else unknown) and its text is let go. */
@@ -687,10 +689,10 @@ export class WebChannel implements Channel {
   }
 
   /** A Shelf file a message asks about: it must be there (and only there: the file routes' checks). */
-  private async askedShelf(path: string): Promise<NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>> {
+  private async askedShelf({ path, quote }: NonNullable<MessageInput["shelf"]>): Promise<NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>> {
     const shelf = await shelfRefAt(this.shelfWorkspace, path);
     if (!shelf) throw new WebError(409, "shelf_file_missing");
-    return shelf;
+    return quote === undefined ? shelf : { ...shelf, ref: { ...shelf.ref, quote } };
   }
 
   /** The open todo a message asks about, as the owner's conversation sees it; closed or unknown: 409. */
@@ -1543,6 +1545,7 @@ export class WebChannel implements Channel {
     delete receipt.request.images;
     delete receipt.request.files;
     delete receipt.request.reply;
+    if (receipt.request.shelf) { receipt.request.shelf = { ...receipt.request.shelf }; delete receipt.request.shelf.quote; }
   }
 
   private state(requestId: string, state: WebRequest["state"]): void {

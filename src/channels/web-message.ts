@@ -20,9 +20,13 @@ type ShelfAsk = NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>;
 /** The images a message filed: each attachment, and how many are still HEIC. */
 export interface FiledImages { list: ImageAttachment[]; unconverted: number }
 
-/** A file, a Shelf file or a todo: a space that is no project takes none, having no tool to read one with. */
+/**
+ * A file, a todo or a Shelf file with no passage quoted from it: a space that
+ * is no project takes none, having no tool to read one with. A quoted passage
+ * is in the message itself, as a picture is.
+ */
 export function hasMoreThanPictures(input: Pick<MessageInput, "files" | "refiled" | "shelf" | "todo">): boolean {
-  return !!(input.files?.length || input.refiled?.length || input.shelf || input.todo);
+  return !!(input.files?.length || input.refiled?.length || (input.shelf && !input.shelf.quote) || input.todo);
 }
 
 /** Why uploads sent as pictures cannot all be shown to the model as pictures, by their bytes; undefined when they can. */
@@ -40,7 +44,7 @@ export function pictureRefusal(uploads: UploadClaim["files"]): WebError | undefi
 export function requestDigest(input: MessageInput, space: string | undefined): string {
   const attached = [...(input.images ?? []), ...(input.files ?? []).map((file) => `${file.id}:${file.type}:${file.name}`), ...(input.refiled ?? []).map((path) => `refiled:${path}`)];
   // What it replies to is part of the message (absent: the digest older receipts were recorded with).
-  const replied = (input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "") + (input.shelf ? `\0shelf:${input.shelf.path}` : "") + (input.todo ? `\0todo:${input.todo.id}` : "");
+  const replied = (input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "") + (input.shelf ? `\0shelf:${input.shelf.path}${input.shelf.quote ? `\0quote:${input.shelf.quote}` : ""}` : "") + (input.todo ? `\0todo:${input.todo.id}` : "");
   // Where it goes is part of it too, so a request id reused in another space conflicts (nothing is added for the DM, so its digest matches receipts recorded without a target).
   const where = space ? `\0to:${space}` : "";
   return createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
@@ -75,6 +79,8 @@ interface MessageParts {
   files: WebFiledFile[];
   voice: boolean;
   voiceMarker: string;
+  /** The conversation has tools to open a file with (a space that is no project has none). */
+  readsFiles: boolean;
 }
 
 /**
@@ -86,7 +92,7 @@ function leadingMarker(input: MessageInput, parts: MessageParts): string {
   // Images first, then files: the order the iMessage channel writes its markers in.
   // A resend's files are announced exactly as the first time (the same path, name, type and size).
   const notices: SavedFileNotice[] = parts.files.map((file) => ({ filename: file.name, mimeType: file.type, byteSize: file.size, mimeUnknown: file.typeUnknown, savedPath: file.path, status: "saved" }));
-  return [input.reply ? formatReplyContextMarker(input.reply.text) : "", parts.shelf ? formatShelfMarker(parts.shelf.ref, parts.shelf.absolute) : "",
+  return [input.reply ? formatReplyContextMarker(input.reply.text) : "", parts.shelf ? formatShelfMarker(parts.shelf.ref, parts.readsFiles ? parts.shelf.absolute : undefined) : "",
     parts.todo ? formatTodoMarker(parts.todo) : "", parts.images ? formatImageMarker(parts.images.list.length, parts.filed, parts.images.unconverted) : "",
     formatFileMarker(notices), parts.voiceMarker].filter(Boolean).join(" ");
 }

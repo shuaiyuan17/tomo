@@ -322,6 +322,22 @@ function directSend(channel: Channel) {
   } as ConstructorParameters<typeof ProactiveSendService>[0]);
 }
 
+describe("a link to a project's file", () => {
+  it.each([["the owner's chat", DM_GUID], ["a group", GROUP_GUID], ["a guest's private chat", GUEST_GUID]])("in %s: its words, never a file, even one the Shelf has by that name", async (_what, chatId) => {
+    const { channel, files, sends } = await imsg();
+    await channel.send({ chatId, text: "Done: [The plan](project://plan.html), [](project://out/my chart.png)" });
+    expect(files()).toEqual([]);
+    expect(sends()).toEqual([expect.objectContaining({ text: "Done: The plan, my chart.png" })]);
+    await channel.stop();
+  });
+  it("beside a Shelf link: only the Shelf's file goes along", () => {
+    const plan = owner("[draft](project://plan.html) and [plan](shelf://plan.html)")!;
+    expect(plan.text).toBe("draft and 📎 plan");
+    expect(plan.files).toHaveLength(1);
+    plan.cleanup();
+  });
+});
+
 describe("send_message", () => {
   it("to a group: the name only", async () => {
     const { channel, files, sends } = await imsg();

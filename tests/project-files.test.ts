@@ -55,6 +55,7 @@ describe("where a project and its tasks are told the folder is", () => {
     expect(project.staticPrompt).toContain("send the picture or recording itself in your message, each on a line of its own as MEDIA:/absolute/path");
     expect(project.staticPrompt).toContain("goes on their Shelf, the folder shelf/ in the workspace");
     expect(project.staticPrompt).toContain("[name](shelf://<path inside the shelf>)");
+    expect(project.staticPrompt).toContain("[name](project://<path inside this folder>)");
     expect(project.staticPrompt).toContain("It is not memory");
     expect(statSync(folder("c1")).mode & 0o777).toBe(0o700);
     const space = spaceContextFor(store, workspace, "space:c2")!;

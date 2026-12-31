@@ -418,6 +418,7 @@ describe("a task's question when the task is moved (task_move)", () => {
     expect(states()).toMatchObject([{ state: "open" }]);
     expect((await move(task, "main")).isError).toBe(false);
     expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["replaced", "open"]);
+    expect(web.subsession(task)).toMatchObject({ decision: { question: "Which venue?", state: "open" } });
     await waitFor(() => expect(prompts(DM).join("\n") + peekPendingNotes(agent, DM).join("\n")).toContain(`ask_owner with task "${task}" asks it as it stands`));
     expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: false });
     expect(shown()).toEqual(["Task “Find a venue”:\nWhich venue?\n1. Pay the deposit\n2. Hold off\nReply with a number, or just say."]);

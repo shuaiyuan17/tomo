@@ -5,6 +5,7 @@
 import type { ChannelFaultNotice } from "../channels/types.js";
 import { config } from "../config.js";
 import { formatDateTime, ownerT, type OwnerText } from "../i18n/index.js";
+import { appRunning } from "../install-kind.js";
 import { log } from "../logger.js";
 import { ignoredAllowlistDmEntries } from "../owner.js";
 import type { OwnerRouter } from "../router.js";
@@ -54,6 +55,11 @@ export function warnIfChannelHasNoOwner(router: Pick<OwnerRouter, "hasBoundOwner
   }
 }
 
+function chatDbUnreadableText(): OwnerText {
+  const app = appRunning(process.execPath);
+  return app ? ownerT("notices")("imsgChatDbUnreadableApp", { app: app.name }) : ownerT("notices")("imsgChatDbUnreadable");
+}
+
 /** A channel's fault notice, worded for the owner. */
 export function channelFaultText(notice: ChannelFaultNotice): OwnerText {
   switch (notice.kind) {
@@ -62,7 +68,7 @@ export function channelFaultText(notice: ChannelFaultNotice): OwnerText {
     case "imsgMessageSkipped":
       return ownerT("notices")("imsgMessageSkipped", { sender: notice.sender, at: formatDateTime(notice.at) });
     case "imsgChatDbUnreadable":
-      return ownerT("notices")("imsgChatDbUnreadable");
+      return chatDbUnreadableText();
     case "telegramUnreachable":
       return ownerT("notices")("telegramUnreachable");
     case "telegramTokenRefused":

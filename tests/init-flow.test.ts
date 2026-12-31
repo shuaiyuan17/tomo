@@ -10,6 +10,8 @@ const w = vi.hoisted(() => ({
   pid: null as number | null,
   /** The login check's failure; null when the login works. */
   claude: "Not logged in" as string | null,
+  /** Whether Tomo's Claude Code program runs at all. */
+  claudeRuns: true,
   browserLogin: false,
   keys: [] as string[],
 }));
@@ -33,7 +35,7 @@ vi.mock("../src/cli/init-setup.js", async (original) => {
   return {
     ...real,
     checkClaudeRuntime: (deps: object) => real.checkClaudeRuntime({
-      ...deps, env: {}, resolveExecutable: () => "claude", version: async () => "2.0.0",
+      ...deps, env: {}, resolveExecutable: () => "claude", version: async () => { if (!w.claudeRuns) throw new Error("spawn claude ENOENT"); return "2.0.0"; },
       verifyLogin: async () => { if (w.claude !== null) throw Object.assign(new Error(w.claude), { timedOut: w.claude === "timed out" }); },
     }),
     runInteractiveClaudeLogin: () => w.browserLogin,
@@ -104,7 +106,7 @@ const REST = { text: ["Tomo", "Alex", ""], multiselect: [["web"]] };
 beforeEach(() => {
   rmSync(tomoHome, { recursive: true, force: true });
   mkdirSync(tomoHome, { recursive: true });
-  Object.assign(w, { pid: null, claude: "Not logged in", browserLogin: false, keys: [] });
+  Object.assign(w, { pid: null, claude: "Not logged in", claudeRuns: true, browserLogin: false, keys: [] });
   vi.spyOn(process, "exit").mockImplementation((code) => { throw new Exit(code); });
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -164,6 +166,13 @@ describe("a first install with a Gemini key", () => {
 });
 
 describe("init again on an existing install", () => {
+  it("stops when Tomo's Claude Code program does not run, and says how to get it back", async () => {
+    installed();
+    w.claudeRuns = false;
+    expect(await init({ select: ["claude"] })).toBe(1);
+    expect(said()).toContain("error: Tomo's bundled Claude Code binary did not run. Reinstall with `npm install -g tomo-ai`, or point TOMO_CLAUDE_PATH at a Claude Code binary.");
+  });
+
   it("keeping the provider changes nothing in the config", async () => {
     const before = installed();
     expect(await init({ select: ["keep"] })).toBeUndefined();

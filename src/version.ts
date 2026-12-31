@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { writeJsonAtomicSync } from "./fs-utils.js";
 import { log } from "./logger.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
+import { INSTALL } from "./install-kind.js";
 import type { Agent } from "./agent.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -147,6 +148,11 @@ export class VersionChecker {
   }
 
   start(): void {
+    // A release on npm is not one the app can update to.
+    if (INSTALL.kind === "app") {
+      log.info({ app: INSTALL.name }, "Version checker off: the app is not updated from npm");
+      return;
+    }
     log.info("Version checker started (weekly)");
     // Initial check after 60s to let channels initialize
     this.initialTimer = setTimeout(() => this.runCheck(), 60_000);

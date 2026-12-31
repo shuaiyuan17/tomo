@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** This file is `<package>/src/` under tsx and `<package>/dist/` installed: one level up either way. */
-const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+export const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 export const BUNDLED_DEFAULTS_DIR = join(PACKAGE_ROOT, "defaults");
 export const WEB_ASSETS_DIR = join(PACKAGE_ROOT, "dist", "web-assets");

@@ -9,6 +9,7 @@ import { sleep } from "../sleep.js";
 import { readStartupReport, startupReportPath } from "../startup-report.js";
 import { isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
+import { INSTALL } from "../install-kind.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -227,8 +228,7 @@ export interface PlistInputs {
 
 export function buildPlist(inputs: PlistInputs = {}): string {
   const homeDir = inputs.home ?? homedir();
-  const nodePath = escapeXml(inputs.nodePath ?? stableNodePath(process.execPath));
-  const cliPath = escapeXml(inputs.cliPath ?? resolveCliPath());
+  const programArguments = launchProgram(inputs).map((arg) => `        <string>${escapeXml(arg)}</string>`).join("\n");
   const home = escapeXml(homeDir);
   const logDir = join(homeDir, ".tomo", "logs");
   const tomoLogPath = escapeXml(join(logDir, "tomo.log"));
@@ -246,10 +246,7 @@ export function buildPlist(inputs: PlistInputs = {}): string {
 
     <key>ProgramArguments</key>
     <array>
-        <string>${nodePath}</string>
-        <string>${cliPath}</string>
-        <string>start</string>
-        <string>--foreground</string>
+${programArguments}
     </array>
 
     <key>RunAtLoad</key>
@@ -313,6 +310,12 @@ export function buildPlist(inputs: PlistInputs = {}): string {
 </dict>
 </plist>
 `;
+}
+
+/** The app is started by its launcher alone, whichever node runs this. */
+function launchProgram({ nodePath, cliPath }: PlistInputs): string[] {
+  if (INSTALL.kind === "app") return [INSTALL.launcherPath];
+  return [nodePath ?? stableNodePath(process.execPath), cliPath ?? resolveCliPath(), "start", "--foreground"];
 }
 
 function resolveCliPath(): string {

@@ -20,6 +20,7 @@ import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { LAUNCH_AGENT_PATH } from "./service.js";
 import type { TelegramSenders, TelegramTokenCheck } from "./setup-probes.js";
 import { isExecutableFile } from "../fs-utils.js";
+import { INSTALL, loginProgram } from "../install-kind.js";
 
 export type InitChannel = "telegram" | "imessage";
 
@@ -225,7 +226,7 @@ async function imessageSetup(prompts: InitPromptPort, opts: ChannelSetupOptions,
     "     group chats then mostly don't work. See the guide below.",
     "  2. Install imsg: brew install steipete/tap/imsg",
     "  3. Give Full Disk Access to the app that starts Tomo (your terminal,",
-    "     or node when Tomo starts at login), then allow it to control",
+    `     or ${loginProgram()} when Tomo starts at login), then allow it to control`,
     "     Messages when macOS asks.",
     "",
     `Step by step: ${IMESSAGE_SETUP_URL}`,
@@ -243,7 +244,7 @@ async function imessageSetup(prompts: InitPromptPort, opts: ChannelSetupOptions,
   if (dbError === null) {
     prompts.log.success("This terminal can read the Messages database.");
   } else if (dbError === "no-access") {
-    prompts.log.warn(`This terminal can't read the Messages database yet. Give ${opts.terminalApp ?? "your terminal app"} Full Disk Access (System Settings → Privacy & Security → Full Disk Access), then quit and reopen it. If Tomo starts at login, the node program needs it too: the guide above shows how.`);
+    prompts.log.warn(`This terminal can't read the Messages database yet. Give ${opts.terminalApp ?? "your terminal app"} Full Disk Access (System Settings → Privacy & Security → Full Disk Access), then quit and reopen it. If Tomo starts at login, ${INSTALL.kind === "app" ? INSTALL.name : "the node program"} needs it too: the guide above shows how.`);
   } else if (dbError === "missing") {
     prompts.log.warn("There is no Messages history on this Mac yet. Open Messages, sign in to iMessage, and send or receive one message.");
   }

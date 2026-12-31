@@ -4,6 +4,7 @@ import * as p from "@clack/prompts";
 import { printBanner } from "./banner.js";
 import { disableAutostart, isAutostartEnabled, isMacOS } from "./service.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
+import { INSTALL } from "../install-kind.js";
 import { readLivePidFileRecord, stopRecordedDaemon } from "./pidfile.js";
 
 const PID_FILE = defaultRuntimePaths.pidFile;
@@ -53,8 +54,9 @@ export const uninstallCommand = new Command("uninstall")
       [
         "Your data is preserved at ~/.tomo/",
         "",
-        "To also remove the Tomo binary:",
-        "  npm uninstall -g tomo-ai",
+        ...(INSTALL.kind === "app"
+          ? [`To also remove ${INSTALL.name}, uninstall it with Homebrew,`, "or move it to the Trash if Homebrew didn't install it."]
+          : ["To also remove the Tomo binary:", "  npm uninstall -g tomo-ai"]),
       ].join("\n"),
       "Done",
     );

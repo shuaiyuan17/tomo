@@ -14,8 +14,8 @@ describe("the Node.js version check", () => {
   });
 
   it("says which version is needed and how to get it", () => {
-    expect(nodeVersionProblem("24.0.0")).toBeNull();
-    const text = nodeVersionProblem("v22.22.0")!;
+    expect(nodeVersionProblem("24.0.0", "Tomo: npm install -g tomo-ai")).toBeNull();
+    const text = nodeVersionProblem("v22.22.0", "Tomo: npm install -g tomo-ai")!;
     expect(text).toContain("Tomo needs Node.js 24 or newer; this is Node 22.22.0.");
     expect(text).toContain("brew install node@24");
     expect(text).toContain("npm install -g tomo-ai");

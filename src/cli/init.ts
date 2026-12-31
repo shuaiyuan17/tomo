@@ -11,6 +11,7 @@ import { awaitLaunchedDaemon, renderStartOutcome } from "./startup-view.js";
 import { awaitWebAccessLink, renderWebLink } from "./web-link.js";
 import { chatDbReadError, checkTelegramToken, telegramPrivateSenders } from "./setup-probes.js";
 import { terminalAppName } from "../startup-errors.js";
+import { reinstallTarget } from "../install-kind.js";
 import { startupReportPath } from "../startup-report.js";
 import { getRunningPid, isPidAlive } from "./status-info.js";
 import { readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
@@ -680,7 +681,7 @@ async function setupClaude(existingConfig: Record<string, unknown> | undefined, 
   const runtime = await checkClaudeRuntime({ savedAuth: existingConfig?.auth });
   if (runtime.kind === "missing") {
     s0.stop("Claude Code runtime not found");
-    p.log.error("Tomo's bundled Claude Code binary did not run. Reinstall with `npm install -g tomo-ai`, or point TOMO_CLAUDE_PATH at a Claude Code binary.");
+    p.log.error(`Tomo's bundled Claude Code binary did not run. Reinstall ${reinstallTarget("with")}, or point TOMO_CLAUDE_PATH at a Claude Code binary.`);
     p.outro("Setup incomplete");
     process.exit(1);
   }

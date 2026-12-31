@@ -16,6 +16,7 @@ import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisor, WebSupervisorOptions } from "../web/supervisor.js";
 import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
+import { INSTALL, reinstallTarget } from "../install-kind.js";
 import { explainStartupFailure, WEB_PORT_IN_USE, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
 import { shutdownOnSignal } from "./shutdown-signal.js";
 
@@ -255,7 +256,7 @@ async function refuseNewerDatabase(dbPath: string): Promise<void> {
     const problem = {
       setup: true,
       reason: `${dbPath} was written by a newer Tomo (schema version ${err.found}; this one reads up to ${err.supported}).`,
-      fix: "Install the newer Tomo again (`npm install -g tomo-ai`), then `tomo restart`. To go back to this version, first export the data with the newer one (`tomo db export`).",
+      fix: `Install the newer ${reinstallTarget("again")}, then \`tomo restart\`. To go back to this version, first export the data with the newer one (\`tomo db export\`).`,
     };
     console.error(`${problem.reason} ${problem.fix}`);
     const { code } = await endFailedStart(problem);
@@ -310,7 +311,7 @@ async function prepareWorkspace(config: TomoConfig, log: Log): Promise<void> {
   const { BUNDLED_DEFAULTS_DIR: defaultsDir, pathState } = await import("../package-files.js");
   // A warning, not a refusal: Tomo runs without them, only less well (no persona files, no bundled skills). Doctor says it too.
   const defaults = pathState(defaultsDir, "dir");
-  if (defaults === "missing") log.warn({ defaultsDir }, "This Tomo install has no defaults folder: no default workspace files or bundled skills are installed. Reinstall Tomo (`npm install -g tomo-ai`).");
+  if (defaults === "missing") log.warn({ defaultsDir }, `This Tomo install has no defaults folder: no default workspace files or bundled skills are installed. Reinstall ${reinstallTarget("parens")}.`);
   else if (defaults === "unreadable") log.warn({ defaultsDir }, "This Tomo install's defaults folder cannot be read: no default workspace files or bundled skills are installed.");
 
   // Default workspace files, copied only when missing.
@@ -748,9 +749,10 @@ async function tellWebNotServing(agent: Agent, log: Log, web: WebSupervisorView 
   const { scheduleWebNotice, WEB_NOTICE_WAIT_MS } = await import("./web-notice.js");
   const { ownerT } = await import("../i18n/index.js");
   const t = ownerT("notices");
+  const assetsMissing = () => (INSTALL.kind === "app" ? t("webAssetsMissingApp", { app: INSTALL.name }) : t("webAssetsMissing"));
   return scheduleWebNotice({
     web, before: previousStartupReport?.channels.web, channels: () => startupReporter?.current().channels ?? {},
-    text: (failure, port) => (failure === WEB_PORT_IN_USE ? t("webPortInUse", { port }) : t("webAssetsMissing")),
+    text: (failure, port) => (failure === WEB_PORT_IN_USE ? t("webPortInUse", { port }) : assetsMissing()),
     notify: (text) => agent.notifyOwner(text).catch((err: unknown) => {
       log.warn({ err }, "Could not tell the owner the web UI is not reachable");
       return false;

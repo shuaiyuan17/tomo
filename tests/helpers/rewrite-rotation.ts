@@ -73,6 +73,7 @@ export async function runRotation(opts: RunOptions = {}): Promise<RunResult & { 
     sweepStaleTempFiles(w.sessionsDir);
     if (r.app.partial !== undefined) appendLinesSync(activePath(w), `${appendedLine(w)}\n`);
     rotate(w);
+    const recoveryMonth = new Date(Date.now()).toISOString().slice(0, 7);
     const archives: Record<string, string> = {};
     for (const name of safeList(w.sessionsDir)) {
       const m = /^_archive_dm_alex_(\d{4}-\d{2})\.jsonl$/.exec(name);
@@ -84,6 +85,7 @@ export async function runRotation(opts: RunOptions = {}): Promise<RunResult & { 
       ...(r.app.partial !== undefined ? { partialLeft: r.app.partial } : {}),
       final: { active: readOrNull(activePath(w)), archives, files: safeList(w.sessionsDir) },
       currentMonth,
+      recoveryMonth,
     };
     return { violations: checkRotation(facts), points: r.points, ...(r.fired ? { fired: r.fired } : {}), outcome: r.outcome, facts };
   } finally {

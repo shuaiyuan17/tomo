@@ -74,7 +74,7 @@ interface World {
   events: WebEvent[];
   pushes: string[];
   /** A picture anywhere a turn may name: a fresh one per call. */
-  picture(where?: "plain" | "shelf" | "private" | "workspace"): string;
+  picture(where?: "plain" | "shelf" | "private" | "workspace", name?: string): string;
   owner(text: string): Promise<void>;
   group(text: string): Promise<void>;
   webTurn(text: string, client?: "ios"): Promise<void>;
@@ -117,10 +117,10 @@ async function world(extra: Record<string, unknown> = {}): Promise<World> {
   const registry = () => agentInternals(agent).turnScope.turnAudiences;
   return {
     agent, tg, web, events, pushes,
-    picture(where = "plain") {
+    picture(where = "plain", name = "p") {
       const dir = where === "shelf" ? join(mockConfig.workspaceDir, "shelf") : where === "private" ? PRIVATE_MEMORY_DIR
         : where === "workspace" ? join(mockConfig.workspaceDir, "out") : join(agentEnv.tmpDir, "pictures");
-      const path = join(dir, `p${++n}-${randomUUID().slice(0, 8)}.png`);
+      const path = join(dir, `${name}${++n}-${randomUUID().slice(0, 8)}.png`);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, PNG);
       return path;
@@ -806,6 +806,67 @@ const disagreement = (found: Map<string, number>, listed: Record<string, unknown
 const NONE = { unlisted: [], stale: [] };
 
 // The type checker answers these: about 1 s alone, over the default 5 s on a CI runner under coverage.
+describe("an unquoted path with spaces, a line of its own", { timeout: 30_000 }, () => {
+  const NAME = "1 带空格的 名字 (v2) ";
+
+  it("goes out as the file at each outlet, and reads back as it once the file is gone", async () => {
+    const w = await world();
+    await w.owner("hi");
+    const say = (p: string) => `The look.\nMEDIA:${p}`;
+    const send = agentInternals(w.agent).proactive;
+    const outlets: Array<[string, (p: string) => Promise<unknown>]> = [
+      ["reply", async (p) => { mockSdk.responseFn = () => say(p); await w.owner("the look"); }],
+      ["background", async (p) => { mockSdk.responseFn = () => say(p); await w.agent.handleCronMessage("scheduled", DM); await drainQueue(w.agent); }],
+      ["a turn the CLI starts", async (p) => {
+        const from = w.tg.sent.length;
+        mockSdk.queryControllers.at(-1)!.pushTaskNotificationTurn([say(p)]);
+        await waitFor(() => expect(w.sentSince(from)).not.toEqual([]));
+        await drainQueue(w.agent);
+      }],
+      ["send-direct", (p) => w.asTurn(DM, ["dm"], () => send.sendToSession("owner", say(p), DM))],
+    ];
+    for (const [outlet, go] of outlets) {
+      const p = w.picture("shelf", NAME);
+      const from = w.tg.sent.length;
+      await go(p);
+      expect(photos(w.sentSince(from)).map((m) => m.photo), outlet).toEqual([p]);
+      rmSync(p);
+      expect((await w.history()).at(-1), outlet).toMatch(new RegExp(`^(?:\\[proactive\\] )?The look\\.\\n${FILED.source}$`));
+    }
+    // A reply sent whole: its file is not copied for the web view, which says so and shows no path.
+    const p = w.picture("shelf", NAME);
+    noBlocksOnce(w, say(p));
+    await w.owner("the look");
+    expect(photos(w.tg.sent).at(-1)?.photo).toBe(p);
+    expect((await w.history()).at(-1)).toBe("The look.\nMEDIA:web:gone");
+  });
+
+  it("the web chat and the phone show the words and the picture, nothing of the path", async () => {
+    const w = await world();
+    const p = w.picture("shelf", NAME);
+    const seen = w.events.length;
+    mockSdk.responseFn = () => `The look.\nMEDIA:${p}`;
+    await w.webTurn("the look", "ios");
+    const shown = blocks(w.events.slice(seen));
+    expect(shown.map((b) => b.text).join("")).toBe("The look.");
+    expect(shown.flatMap((b) => b.images ?? [])).toHaveLength(1);
+    await waitFor(() => expect(w.pushes).toEqual(["The look."]));
+    rmSync(p);
+    expect((await w.history()).at(-1)).toMatch(new RegExp(`^The look\\.\\n${FILED.source}$`));
+  });
+
+  it("a group is not sent a private one, and the record marks it whole as not delivered", async () => {
+    const w = await world();
+    await w.group("hello");
+    const p = w.picture("private", NAME);
+    const from = w.tg.sent.length;
+    mockSdk.responseFn = () => `The secret.\nMEDIA:${p}`;
+    await w.group("the secret");
+    expect(w.sentSince(from).map((m) => [m.text, m.photo])).toEqual([["The secret.", undefined]]);
+    expect((await w.history(GROUP)).at(-1)).toBe(`The secret.\n[delivery failed] MEDIA:"${p}"`);
+  });
+});
+
 describe("every outlet has a row", { timeout: 30_000 }, () => {
   it("every cell is decided: checked or pinned with a probe, via a checked cell, or n/a with why", () => {
     expect(undecidedCells()).toEqual([]);

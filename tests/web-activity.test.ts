@@ -206,6 +206,8 @@ describe("toolActivity reads the raw input", () => {
     const inline = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: 'Here is the chart\nMEDIA:"/Users/me/my chart.png"\nand media:/tmp/b.pdf\nSTICKER:abc' });
     expect(inline).toMatchObject({ text: "Here is the chart\nand media:/tmp/b.pdf", media: ["my chart.png"], stickers: 1 });
     expect(JSON.stringify(inline)).not.toContain("/Users/me");
+    // An unquoted name with spaces is one name.
+    expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: "Look\nMEDIA:/Users/me/1 my chart.png" })).toMatchObject({ text: "Look", media: ["1 my chart.png"] });
     // Delegated: passed on verbatim, so shown verbatim.
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).toMatchObject({ text: "Send them MEDIA:/tmp/b.pdf" });
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).not.toHaveProperty("media");

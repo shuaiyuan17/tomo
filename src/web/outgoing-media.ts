@@ -260,14 +260,15 @@ export class OutgoingMediaStore {
   }
 
   /**
-   * Each tag the senders would have acted on becomes its token: what was
+   * Each tag the senders acted on becomes its token: what was
    * filed at delivery, else "gone" (a Telegram sticker file_id, a file
    * refused, pruned or deleted since, or one that was never there). Judged
    * without the file: history outlives it, and a tag that may once have been
-   * sent never shows its path. Read past the marker of a direct send, which
-   * is not in what the senders saw: a tag that opens the message opens its
-   * line. Any other `MEDIA:web:` in the text is broken
-   * up, so the model cannot write a token of its own.
+   * sent never shows its path. Where an unquoted path ends is in the record
+   * (quoteBareTags) or in what was filed; a record with neither goes
+   * by its words. Read past the marker of a direct send, which is not in what
+   * the senders saw: a tag that opens the message opens its line. Any other
+   * `MEDIA:web:` in the text is broken up, so the model cannot write a token of its own.
    */
   rewrite(sessionKey: string, turns: readonly (string | undefined)[], content: string): { content: string; ids: string[] } {
     if (!/MEDIA:|STICKER:/.test(content)) return { content, ids: [] };
@@ -277,7 +278,8 @@ export class OutgoingMediaStore {
     const body = content.slice(marker.length);
     let out = marker;
     let from = 0;
-    for (const tag of findAttachmentTags(body, () => true)) {
+    const sent = (path: string) => (this.lookup(sessionKey, turns, path) ? true : "unseen");
+    for (const tag of findAttachmentTags(body, sent)) {
       const filed = this.lookup(sessionKey, turns, tag.value);
       if (filed) ids.push(filed.id);
       out += defuse(body.slice(from, tag.index)) + (filed ? tokenFor(filed) : `${WEB_MEDIA_TOKEN}gone`);

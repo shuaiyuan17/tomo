@@ -65,6 +65,15 @@ describe("imsg grouped send of a reply block", () => {
     });
   });
 
+  it("groups a picture whose unquoted name has spaces, by its whole path", async () => {
+    await withFiles(async (_a, _b, dir) => {
+      const spaced = join(dir, "1 带空格的 名字.png");
+      writeFileSync(spaced, "png");
+      const { sends } = await deliver({}, `看\nMEDIA:${spaced}\n最后`);
+      expect(sends.map((r) => r.params)).toEqual([{ chat_guid: DM_GUID, parts: [{ text: "看" }, { file: spaced }, { text: "最后" }] }]);
+    });
+  });
+
   it("sends the pieces separately, as before, when the helper has no send.multipart", async () => {
     await withFiles(async (a) => {
       const { sends } = await deliver({ caps: CAPS_ATTACHMENT }, `caption\nMEDIA:${a}`);

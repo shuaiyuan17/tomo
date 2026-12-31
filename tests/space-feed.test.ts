@@ -445,6 +445,20 @@ describe("a project's post of files", () => {
     await agent.stop();
   });
 
+  it("takes an unquoted name with spaces whole, and the record says so", async () => {
+    const { agent, web, key } = await setup();
+    filing(web);
+    const picture = join(agentEnv.tmpDir, "1 带空格的 chart.png");
+    writeFileSync(picture, "x");
+
+    await expect(post(agent, key, `Look\nMEDIA:${picture}`)).resolves.toEqual({ ok: true });
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: `[proactive] Look\nMEDIA:"${picture}"`, channel: "app" }]);
+    expect(pushes()).toEqual([{ kind: "message", body: "Look", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+
   it("tells the coordinator which file the owner cannot open, and posts the rest", async () => {
     const { agent, web, key } = await setup();
     filing(web);

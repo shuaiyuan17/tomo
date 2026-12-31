@@ -65,8 +65,10 @@ export function endsWithTrailingNoReply(text: string): boolean {
  * A `MEDIA:` / `STICKER:` tag the senders act on. Only one in capitals that
  * opens a line (at most three spaces before it: four make a code block),
  * outside code by a CommonMark parse (markdownRegions), counts: anything else is prose about the
- * tags and goes out as written. One per line: its value is quoted or runs to
- * the next whitespace, and the rest of the line, a second tag included, is text.
+ * tags and goes out as written. One per line. Its value is quoted (`\"` for a
+ * quote in the name), or else the whole rest of the line when that names a file
+ * (a name with spaces; it wins over a file named by the first word), or else
+ * runs to the next whitespace, and what follows, a second tag included, is text.
  */
 export interface AttachmentTag {
   kind: "media" | "sticker";
@@ -76,6 +78,8 @@ export interface AttachmentTag {
   text: string;
   /** The path (a leading `~/` expanded) or the sticker id. */
   value: string;
+  /** The path as written, when it is unquoted and a reader that cannot see the file could take another part of the line for it ({@link quoteBareTags}). */
+  bare?: string;
 }
 
 /**
@@ -90,10 +94,21 @@ export function trimBlock(text: string): string {
   return /^(?: {4}| {0,3}\t)/.test(body) ? body : body.trimStart();
 }
 
-/** Is `path` (absolute) to be sent as an attachment? */
-export type AttachableCheck = (path: string) => boolean;
+/**
+ * Is `path` (absolute) to be sent as an attachment? "unseen": yes, but not
+ * because a file was seen there. It says nothing of where an unquoted path
+ * ends, so the words decide that ({@link readsAsOnePath}).
+ */
+export type AttachableCheck = (path: string) => boolean | "unseen";
 
-const TAG_LINE = /^( {0,3})(MEDIA|STICKER):[ \t]*(?:"([^"\n]+)"|([^\s"]+))/;
+/** For a reader of text already sent, or not to be sent: every tag that could have been one. */
+export const UNSEEN: AttachableCheck = () => "unseen";
+
+const QUOTED = String.raw`"((?:\\"|[^"\n])+)"`;
+const TAG_LINE = new RegExp(String.raw`^( {0,3})(MEDIA|STICKER):[ \t]*(?:${QUOTED}|([^\s"]+))`);
+const unescapeQuotes = (quoted: string): string => quoted.replaceAll('\\"', '"');
+/** A file extension at the end of a name: letters or digits, at least one a letter. */
+const EXTENSION = /\.(?=\d*[a-z])[a-z0-9]{1,8}$/i;
 const MAY_HOLD_TAG = /^ {0,3}(?:MEDIA|STICKER):/m;
 /** A Telegram sticker `file_id`. */
 const STICKER_FILE_ID = /^[A-Za-z0-9_-]+$/;
@@ -102,6 +117,11 @@ const ABSOLUTE = /^(?:\/|~\/)/;
 /** A leading `~/` as the home directory. */
 function expandHome(path: string): string {
   return path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path;
+}
+
+/** Does an unquoted `whole` line read as one path, not as the path `first` and words after it? Its first word has no extension and its end does. */
+function readsAsOnePath(first: string, whole: string): boolean {
+  return EXTENSION.test(whole) && !EXTENSION.test(first);
 }
 
 /** A regular file there now (links followed). */
@@ -114,9 +134,10 @@ export function isExistingFile(path: string): boolean {
  * value must be absolute (or `~/`) and pass `attachable`; a `STICKER:` value is
  * either such a path or a Telegram `file_id`. `attachable` defaults to "a file
  * is there"; a reader that must see every tag that could have been one passes
- * `() => true`. Every reader of one text must use the same check, or they
- * disagree on what is caption and what is attachment. Text too long or too
- * odd to parse holds no tags: it goes out whole, as words.
+ * {@link UNSEEN}. Every reader of one text must use the same check, or they
+ * disagree on what is caption and what is attachment; a sender settles where
+ * its paths end for the readers after it ({@link quoteBareTags}). Text too long
+ * or too odd to parse holds no tags: it goes out whole, as words.
  */
 export function findAttachmentTags(text: string, attachable: AttachableCheck = isExistingFile): AttachmentTag[] {
   if (!MAY_HOLD_TAG.test(text)) return [];
@@ -131,24 +152,75 @@ export function findAttachmentTags(text: string, attachable: AttachableCheck = i
     if (!m) continue;
     const index = start + m[1]!.length;
     if (inCode(regions, index)) continue;
-    const written = String(m[3] ?? m[4]).trim();
     const kind = m[2] === "MEDIA" ? "media" : "sticker";
-    const value = ABSOLUTE.test(written) ? expandHome(written) : written;
-    const ok = ABSOLUTE.test(written) ? attachable(value) : kind === "sticker" && STICKER_FILE_ID.test(written);
-    if (!ok) continue;
-    tags.push({ kind, index, text: m[0].slice(m[1]!.length), value });
+    const written = (m[3] === undefined ? m[4]! : unescapeQuotes(m[3])).trim();
+    if (!ABSOLUTE.test(written)) {
+      if (kind === "sticker" && STICKER_FILE_ID.test(written)) tags.push({ kind, index, text: m[0].slice(m[1]!.length), value: written });
+      continue;
+    }
+    const first = attachable(expandHome(written));
+    const whole = m[3] === undefined ? line.slice(m[0].length - written.length).trimEnd() : written;
+    if (whole !== written) {
+      const all = attachable(expandHome(whole));
+      const onePath = readsAsOnePath(written, whole);
+      if (all === true || (all === "unseen" && first !== true && (onePath || !first))) {
+        tags.push({ kind, index, text: line.slice(m[1]!.length).trimEnd(), value: expandHome(whole), bare: whole });
+        continue;
+      }
+      if (first && onePath) {
+        tags.push({ kind, index, text: m[0].slice(m[1]!.length), value: expandHome(written), bare: written });
+        continue;
+      }
+    }
+    if (first) tags.push({ kind, index, text: m[0].slice(m[1]!.length), value: expandHome(written) });
   }
   return tags;
 }
+
+/** A tag naming `path`, quoted. */
+export function quotedTag(kind: AttachmentTag["kind"], path: string): string {
+  return `${kind === "media" ? "MEDIA" : "STICKER"}:"${path.replaceAll('"', '\\"')}"`;
+}
+
+/** An unquoted path with something after it on its line. */
+const MAY_HOLD_BARE_TAG = /^ {0,3}(?:MEDIA|STICKER):[ \t]*~?\/[^\s"]*(?:"|[^\S\n]+\S)/m;
+
+/**
+ * `text` as the sender reads it, with each path quoted whose end only the file
+ * could tell. What is sent and what is recorded are both this text, so a later
+ * reader ({@link UNSEEN}: the file may be gone) finds the same attachments and
+ * the same words. A name quotes cannot hold (a backslash before a quote or at
+ * its end) stays as written.
+ */
+export function quoteBareTags(text: string, attachable: AttachableCheck): string {
+  if (!MAY_HOLD_BARE_TAG.test(text)) return text;
+  let out = "";
+  let from = 0;
+  for (const tag of findAttachmentTags(text, attachable)) {
+    if (tag.bare === undefined || /\\(?:"|$)/.test(tag.bare)) continue;
+    out += text.slice(from, tag.index) + quotedTag(tag.kind, tag.bare);
+    from = tag.index + tag.text.length;
+  }
+  return out + text.slice(from);
+}
+
+const TAG_SHAPED = new RegExp(String.raw`\b(?:MEDIA|STICKER):(?=\s*(?:${QUOTED}|([^\s"]+)([^\n]*)))`, "gi");
 
 /**
  * Every value written after a `MEDIA:` / `STICKER:` anywhere in the text, any
  * case, fenced or not: a superset of {@link findAttachmentTags}' values for a
  * guard that refuses a whole call, so it never depends on where the tag sits
- * or whether the file exists.
+ * or whether the file exists. An unquoted path counts both ways it can be read:
+ * to the next whitespace, and to the end of its line. Each tag is read on its
+ * own (a lookahead), so none hides in the value of the one before.
  */
 export function tagShapedValues(text: string): string[] {
-  return [...text.matchAll(/\b(?:MEDIA|STICKER):\s*(?:"([^"\n]+)"|([^\s"]+))/gi)].map((m) => String(m[1] ?? m[2]).trim());
+  return [...text.matchAll(TAG_SHAPED)].flatMap((m) => {
+    if (m[1] !== undefined) return [unescapeQuotes(m[1]).trim()];
+    const first = m[2]!;
+    const whole = `${first}${m[3]!}`.trimEnd();
+    return whole !== first && ABSOLUTE.test(first) ? [first, whole] : [first];
+  });
 }
 
 /** Does the text hold a tag that may attach a file or send a sticker? Wider than {@link findAttachmentTags}: any value, or none (words added later would be its value), fenced code included. */

@@ -24,6 +24,7 @@ import {
   hasAttachmentTag,
   isExistingFile,
   isSilentReply,
+  quoteBareTags,
   stripTrailingNoReply,
   type AttachableCheck,
 } from "./text-utils.js";
@@ -273,6 +274,38 @@ export interface DeliverOptions {
 }
 
 /**
+ * {@link quoteBareTags} for one turn's text, judged as its block sender judges
+ * a path: a path barred to the turn is never looked for, so the words do not
+ * tell which private files exist. The answer for a text stands for the turn,
+ * and holds for that text inside a longer one (the joined response), so the
+ * record made after the sends reads as they did.
+ */
+export function tagQuoter(options: Pick<DeliverOptions, "blockPrivateMedia" | "attachmentBarred">): (text: string) => string {
+  const attachable: AttachableCheck = (path) => {
+    if (options.blockPrivateMedia?.() && (options.attachmentBarred ?? isPrivateAttachmentPath)(path)) return "unseen";
+    return isExistingFile(path);
+  };
+  const answers = new Map<string, string>();
+  return (text) => {
+    let quoted = answers.get(text);
+    if (quoted === undefined) {
+      quoted = text;
+      for (const [from, to] of answers) if (from !== to) quoted = quoted.replaceAll(from, () => to);
+      answers.set(text, quoted = quoteBareTags(quoted, attachable));
+    }
+    return quoted;
+  };
+}
+
+/** What a turn of `key` may attach, asked when each block goes out. */
+export function attachmentBar(
+  access: { isPrivateMemoryBarred(key: string): boolean; isAttachmentBarred(key: string, path: string): boolean },
+  key: string,
+): Required<Pick<DeliverOptions, "blockPrivateMedia" | "attachmentBarred">> {
+  return { blockPrivateMedia: () => access.isPrivateMemoryBarred(key), attachmentBarred: (path) => access.isAttachmentBarred(key, path) };
+}
+
+/**
  * Ships a turn's blocks as each completes. One sender per turn: the one-shot
  * reply target has to survive until some block takes it.
  */
@@ -396,7 +429,7 @@ export class DeliveryPipeline {
         // On a barred turn a path it may not read is a tag (withheld) whether
         // or not a file is there: going out as text only when missing would
         // tell the turn which private files exist.
-        const attachable: AttachableCheck = barred ? (path) => isBarred(path) || isExistingFile(path) : isExistingFile;
+        const attachable: AttachableCheck = barred ? (path) => (isBarred(path) ? "unseen" : isExistingFile(path)) : isExistingFile;
         const { cleanText, mediaPaths, stickerIds } = extractAttachments(block, attachable);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.

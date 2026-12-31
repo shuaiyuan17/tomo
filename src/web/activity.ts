@@ -5,7 +5,7 @@ import { redactText } from "./redact-command.js";
 import type { ToolActivity, ToolOutcome } from "./protocol.js";
 import { isSpaceSessionKey } from "../sessions/keys.js";
 import { webSessionId } from "./owner.js";
-import { extractAttachments } from "../agent/text-utils.js";
+import { extractAttachments, isExistingFile } from "../agent/text-utils.js";
 import { TODO_ACTIONS, WAITING_ON } from "../todos/types.js";
 
 /**
@@ -144,10 +144,10 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
     const target = line(input.target);
     if (!target || typeof input.message !== "string") return undefined;
     if (isSpaceSessionKey(target)) return toProject(target, input.message);
-    // A direct send: the tags delivery acts on (findAttachmentTags), judged without the file so a path is never shown.
+    // A direct send: the tags delivery acts on (findAttachmentTags), counted without the file too so a path is never shown.
     // A delegated one goes to the other session verbatim, so its text is shown as it was asked.
     const direct = input.mode === "direct";
-    const { cleanText, mediaPaths, stickerIds } = direct ? extractAttachments(input.message, () => true) : { cleanText: input.message, mediaPaths: [], stickerIds: [] };
+    const { cleanText, mediaPaths, stickerIds } = direct ? extractAttachments(input.message, (path) => isExistingFile(path) || "unseen") : { cleanText: input.message, mediaPaths: [], stickerIds: [] };
     const media = mediaPaths.map((path) => path.split(/[\\/]/).pop() ?? "").filter(Boolean);
     const said = body(cleanText);
     return { kind, target, ...destination(target), mode: direct ? "direct" : "delegate", text: said?.text ?? "", ...(said?.truncated ? { textTruncated: true } : {}),

@@ -26,7 +26,7 @@ import type {
   TurnEnd,
   WaitingTurn,
 } from "./deferred-group-turns.js";
-import { deliveredEntry, failedDeliveryEntry, isAgentErrorResponse, type DeliveryPipeline } from "./delivery-pipeline.js";
+import { deliveredEntry, failedDeliveryEntry, isAgentErrorResponse, tagQuoter, type DeliveryPipeline } from "./delivery-pipeline.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
 import type { GroupBudget } from "./group-budget.js";
@@ -443,9 +443,13 @@ export class BackgroundTurns {
     // It answers no message, so it has no turn id to file its attachments under: a ref of its own, which its records carry.
     const mediaRef = randomUUID();
     const mirror = channel.name !== "web" ? this.deps.mirrorMedia : undefined;
-    const sender = this.deps.delivery.createBlockSender(channel, chatId, {
+    const bar = {
       blockPrivateMedia: () => this.deps.access.isPrivateMemoryBarred(key),
-      attachmentBarred: (path) => this.deps.access.isAttachmentBarred(key, path),
+      attachmentBarred: (path: string) => this.deps.access.isAttachmentBarred(key, path),
+    };
+    const quoted = tagQuoter(bar);
+    const sender = this.deps.delivery.createBlockSender(channel, chatId, {
+      ...bar,
       ...(mirror ? { onMediaShipped: (path: string) => mirror(key, mediaRef, path) } : {}),
     });
     const transcript = createOrderedBlockTranscript((entry, at) => {
@@ -463,16 +467,17 @@ export class BackgroundTurns {
     };
 
     return {
-      onBlock: async (block, outgoing = block, at = Date.now()) => {
-        if (isAgentErrorResponse(block) || isSilentReply(block)) return;
+      onBlock: async (written, given = written, at = Date.now()) => {
+        if (isAgentErrorResponse(written) || isSilentReply(written)) return;
         // Read per block: the setting can change while the session lives.
         if (groupStrictDelivery(key, config)) {
           log.info({ key }, "Background task output kept out of the chat (strict delivery: the group hears send_message only)");
           return;
         }
+        const block = quoted(written);
         const slot = transcript.reserve(block, at);
         try {
-          const receipt = await sender.deliver(outgoing);
+          const receipt = await sender.deliver(quoted(given));
           slot.settle(deliveredEntry(block, receipt));
         } catch (err) {
           log.error({ err, key }, "Background task block delivery failed");

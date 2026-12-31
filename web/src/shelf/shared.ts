@@ -15,6 +15,12 @@ export const shelfPdfUrl = (name: string, webkit = false) => `/api/v1/shelf/pdf?
 /** The route a shelf video plays from in the page's `<video>`, in ranges (src/web/api/shelf.ts shelfVideo). */
 export const shelfVideoUrl = (name: string) => `/api/v1/shelf/video?name=${encodeURIComponent(name)}`;
 
+/** The same routes for a file of a project's folder (`id`: its session id), served by the same handlers. */
+export function projectFileUrls(id: string, path: string): { file: string; pdf: string; video: string } {
+  const at = (route: string) => `/api/v1/spaces/${id}/files/${route}?name=${encodeURIComponent(path)}`;
+  return { file: at("file"), pdf: at("pdf"), video: at("video") };
+}
+
 /**
  * A shelf page's iframe sandbox. The response carries the same one in its
  * CSP; never allow-same-origin, which would hand the page the app's origin

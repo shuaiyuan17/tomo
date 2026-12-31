@@ -6,7 +6,7 @@ import type { WebProjectFiles } from "../../src/web/project-files.js";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "./i18n/index.js";
 import { Lightbox, useFileOpener } from "./message-body.js";
-import { SHELF_ICONS, SHELF_IMAGE_TYPES } from "./shelf/shared.js";
+import { projectFileUrls, SHELF_ICONS, SHELF_IMAGE_TYPES } from "./shelf/shared.js";
 import { useResource, type Resource } from "./study-data.js";
 import { Empty, gutter, meta, SectionHeading, Status } from "./study-ui.js";
 import { formatSize } from "./uploads.js";
@@ -46,7 +46,6 @@ function ProjectPart({ project, reload, onPart }: { project: WebSession; reload:
   const { t } = useTranslation("study");
   const heading = useId();
   const [files] = useResource<WebProjectFiles>(`/spaces/${project.id}/files`, reload);
-  const base = `/api/v1/spaces/${project.id}/files`;
   const listing = files.state === "ready" ? files.value : undefined;
   const folders = listing?.folders.filter((folder) => folder.items.length > 0) ?? [];
   // A project deleted since the page was drawn has nothing to list, as one with an empty folder.
@@ -58,21 +57,20 @@ function ProjectPart({ project, reload, onPart }: { project: WebSession; reload:
   return <section className="mb-[22px]" aria-labelledby={heading} data-project-files={project.id}>
     <SectionHeading id={heading} note={listing && <span className="min-w-0 truncate"><span className="font-mono">{listing.path}/</span> · {formatSize(listing.bytes)}</span>}>{project.title}</SectionHeading>
     {!listing && <p role="alert" className={cn(gutter, "m-0 py-1.5 text-ui text-destructive")}>{t("projectFiles.failed")}</p>}
-    {listing?.items.map((item) => <FileRow key={pathOf(item)} item={item} base={base} />)}
+    {listing?.items.map((item) => <FileRow key={pathOf(item)} item={item} project={project.id} />)}
     {folders.map((folder) => <section key={folder.name} aria-label={folder.name}>
       <h3 className={cn(meta, gutter, "m-0 flex items-center gap-1.5 pt-2 pb-0.5 font-medium")}><Folder className="size-3.5" strokeWidth={1.75} aria-hidden="true" />{folder.name}</h3>
-      {folder.items.map((item) => <FileRow key={pathOf(item)} item={item} base={base} />)}
+      {folder.items.map((item) => <FileRow key={pathOf(item)} item={item} project={project.id} />)}
     </section>)}
     {listing?.truncated && <p className={cn(meta, gutter, "mt-1 mb-0")}>{t("projectFiles.more")}</p>}
     {listing && listing.bytes >= PROJECT_FILES_LARGE_BYTES && <p className={cn(meta, gutter, "mt-1 mb-0")}>{t("projectFiles.large")}</p>}
   </section>;
 }
 
-function FileRow({ item, base }: { item: WebShelfItem; base: string }) {
+function FileRow({ item, project }: { item: WebShelfItem; project: string }) {
   const { t } = useTranslation("chat");
-  const query = `?name=${encodeURIComponent(pathOf(item))}`;
-  const url = `${base}/file${query}`;
-  const file = useFileOpener(item.name, url, undefined, `${base}/pdf${query}`, isVideoName(item.name) ? `${base}/video${query}` : undefined, url);
+  const urls = projectFileUrls(project, pathOf(item));
+  const file = useFileOpener(item.name, urls.file, undefined, urls.pdf, isVideoName(item.name) ? urls.video : undefined, urls.file);
   const [picture, setPicture] = useState<string>();
   const shown = useRef<string | undefined>(undefined);
   shown.current = picture;

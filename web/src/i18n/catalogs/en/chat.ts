@@ -49,6 +49,7 @@ export const chat = {
     documents_one: "Document", documents_other: "{{count}} documents", files_one: "File", files_other: "{{count}} files",
   },
   shelfLink: { open: "Open {{name}} from the Shelf", missing: "Not on the Shelf", missingLabel: "{{name}}, not on the Shelf" },
+  projectLink: { open: "Open {{name}}", missing: "File not found", missingLabel: "{{name}}, file not found" },
   reply: { reacting: "Reacting to", replying: "Replying to" },
   day: { today: "Today", yesterday: "Yesterday" },
   scroll: {

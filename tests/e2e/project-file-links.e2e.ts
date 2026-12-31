@@ -172,3 +172,124 @@ it("a project's reply links files of its folder: each opens over the page by mou
     await shot(`chat-${name}`);
   }
 });
+
+it("a file opened while its reply is still being written stays open once it is written, gives focus back to its link, and closes with its conversation", async () => {
+  mkdirSync(join(mockConfig.workspaceDir, "shelf"), { recursive: true });
+  writeFileSync(join(mockConfig.workspaceDir, "shelf", "plan.md"), "# The plan");
+  await open({ viewport: { width: 1280, height: 860 } });
+  await page.getByRole("button", { name: "New space" }).click();
+  await page.getByLabel("Name").fill("Launch party");
+  await page.getByRole("switch").click();
+  await page.getByRole("button", { name: "Create" }).click();
+  const field = page.getByRole("textbox", { name: "Message Tomo" });
+  await browserExpect(field).toHaveAttribute("placeholder", "Write in Launch party");
+  const writing = page.getByText("Reply in progress");
+  const preview = page.locator('[data-file-preview][data-state="open"]');
+  const lightbox = page.locator('[data-lightbox][data-state="open"]');
+  for (const [name, href, shown] of [["Plan from the Shelf", "[Plan](shelf://plan.md)", preview], ["Notes", "[Notes](project://notes.md)", preview],
+    ["Floor plan", "[Floor plan](project://out/floor plan (1).png)", lightbox]] as const) {
+    let finish!: (text: string) => void;
+    mockSdk.responseFn = () => new Promise<string>((done) => { finish = done; });
+    await field.fill("show me");
+    await field.press("Enter");
+    await browserExpect(page.locator("[data-slot=thinking-dots]")).toBeVisible();
+    mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", parent_tool_use_id: null, timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: `Here: ${href}` }] } });
+    const link = page.getByRole("button", { name: `Open ${name}`, exact: true });
+    await browserExpect(writing).toHaveCount(1);
+    // Looked up on the server: until then the button is there, and does nothing.
+    await browserExpect(link).toHaveAttribute("data-opens", /./);
+    await link.focus();
+    await page.keyboard.press("Enter");
+    await browserExpect(shown).toHaveCount(1);
+    await link.evaluate((el) => el.setAttribute("data-first-drawn", ""));
+    finish("NO_REPLY");
+    await browserExpect(writing).toHaveCount(0);
+    await browserExpect(page.locator("[data-first-drawn]")).toHaveCount(0);
+    await browserExpect(shown).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await browserExpect(shown).toHaveCount(0);
+    await browserExpect(link).toBeFocused();
+  }
+  await page.getByRole("button", { name: "Open Notes", exact: true }).click();
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("Venue notes");
+  await page.locator("#sidebar").getByRole("button", { name: "Conversation", exact: true }).evaluate((el: HTMLElement) => el.click());
+  await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+  await browserExpect(preview).toHaveCount(0);
+  await browserExpect(page.locator("#conversation")).toBeFocused();
+});
+
+const inShelf = (name: string, text: string) => { mkdirSync(join(mockConfig.workspaceDir, "shelf"), { recursive: true }); writeFileSync(join(mockConfig.workspaceDir, "shelf", name), text); };
+const opened = () => page.locator('[data-file-preview][data-state="open"]');
+const heading = (text: string) => opened().filter({ has: page.locator("[data-preview-markdown] h1", { hasText: text }) });
+const pictureOpen = () => page.locator('[data-lightbox][data-state="open"]');
+/** Tomo says `text` in the owner's conversation, on the page now. */
+async function reply(text: string) {
+  mockSdk.responseFn = () => text;
+  const field = page.getByRole("textbox", { name: "Message Tomo" });
+  await field.fill("show me");
+  await field.press("Enter");
+  await browserExpect(page.locator("#conversation [data-opens]").first()).toBeVisible();
+  await browserExpect(page.getByText("Reply in progress")).toHaveCount(0);
+}
+
+it("a file opened from a page closes when the browser goes back from it: from a Shelf file's own text, and from the conversation", async () => {
+  inShelf("plan.md", "# The plan\n\nThen [the next one](shelf://next.md).");
+  inShelf("next.md", "# The next one");
+  await open({ viewport: { width: 1280, height: 860 } });
+  await page.locator("#sidebar").getByRole("button", { name: "Shelf", exact: true }).click();
+  await page.locator('[data-shelf-path="plan.md"] > button').first().click();
+  await browserExpect(page).toHaveURL(/#shelf\/plan\.md$/);
+  await page.getByRole("button", { name: "Open the next one from the Shelf" }).click();
+  await browserExpect(heading("The next one")).toHaveCount(1);
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(opened()).toHaveCount(0);
+
+  await page.locator("#sidebar").getByRole("button", { name: "Conversation", exact: true }).click();
+  await reply("[The plan](shelf://plan.md)");
+  await page.getByRole("button", { name: "Open The plan from the Shelf" }).click();
+  await browserExpect(heading("The plan")).toHaveCount(1);
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#shelf$/);
+  await browserExpect(opened()).toHaveCount(0);
+});
+
+it.each([["wide", { viewport: { width: 1280, height: 860 } }, ""], ["in the conversation's drawer on a phone", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, "#shelf"]] as const)(
+  "what a file links opens over it, and closing goes back one at a time to where it was read (%s)", async (_where, options, at) => {
+  inShelf("plan.md", `# The plan\n\n${"A line of the plan.\n\n".repeat(80)}See [the next one](shelf://next.md) and [the drawing](shelf://drawing.png).\n\n${"More of it.\n\n".repeat(20)}`);
+  inShelf("next.md", "# The next one");
+  copyFileSync(join(folder, "out", "floor plan (1).png"), join(mockConfig.workspaceDir, "shelf", "drawing.png"));
+  await open(options);
+  const drawer = page.getByRole("dialog", { name: "Conversation", exact: true });
+  if (at) {
+    await page.evaluate((hash) => { location.hash = hash; }, at);
+    await page.getByRole("button", { name: /^Conversation beside the shelf/ }).click();
+    await browserExpect(drawer).toBeVisible();
+  }
+  await reply("[The plan](shelf://plan.md)");
+  const first = page.getByRole("button", { name: "Open The plan from the Shelf" });
+  await first.click();
+  const plan = heading("The plan");
+  await browserExpect(plan).toHaveCount(1);
+  const place = () => plan.evaluate((el) => [...el.querySelectorAll("div")].find((box) => box.scrollTop > 0)?.scrollTop ?? 0);
+  for (const [name, over] of [["the next one", heading("The next one")], ["the drawing", pictureOpen()]] as const) {
+    for (const by of ["X", "Escape"]) {
+      const link = plan.getByRole("button", { name: `Open ${name} from the Shelf` });
+      await link.scrollIntoViewIfNeeded();
+      const read = await place();
+      expect(read).toBeGreaterThan(0);
+      await link.focus();
+      await page.keyboard.press("Enter");
+      await browserExpect(over).toHaveCount(1);
+      if (by === "X") await over.getByRole("button", { name: /^Close/ }).click(); else await page.keyboard.press("Escape");
+      await browserExpect(over).toHaveCount(0);
+      await browserExpect(plan).toHaveCount(1);
+      expect(await place()).toBe(read);
+      await browserExpect(link).toBeFocused();
+    }
+  }
+  await page.keyboard.press("Escape");
+  await browserExpect(plan).toHaveCount(0);
+  await browserExpect(first).toBeFocused();
+  if (at) await browserExpect(drawer).toBeVisible();
+});

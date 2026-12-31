@@ -552,6 +552,7 @@ function dropOutOfStateFields(record: SubsessionRecord): void {
   // waits for its answer (the patch still sees it: the note that ends the
   // wait is marked as that answer).
   if (record.status !== "waiting" || record.waitingOn !== "owner") delete record.askViaMain;
+  if (record.status !== "waiting" || record.waitingOn !== "external") delete record.waitingWithBackgroundWork;
   // Why a pause was made stands only while that pause does: not once the
   // task moved on, nor once it waits on a question instead.
   if (record.status !== "waiting" || record.waitingOn !== "owner" || record.askViaMain) delete record.pausedBy;
@@ -648,11 +649,17 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...parseProgressFacts(r),
     sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
     ...asked,
+    waitingWithBackgroundWork: parseBackgroundMark(r, status),
     ...parsePausedBy(r.pausedBy, status, r.waitingOn, asked.askViaMain !== undefined),
     ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
     ...parseBackend(r),
     transitions: Array.isArray(r.transitions) ? parseTransitions(r.transitions) : [],
   };
+}
+
+/** The background-work mark, which stands only on an external wait. */
+function parseBackgroundMark(r: Record<string, unknown>, status: SubsessionStatus): true | undefined {
+  return r.waitingWithBackgroundWork === true && status === "waiting" && r.waitingOn === "external" ? true : undefined;
 }
 
 /** The last turn and context readings; each unset when unreadable. */

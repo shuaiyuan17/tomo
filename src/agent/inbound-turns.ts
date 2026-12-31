@@ -120,6 +120,8 @@ export interface InboundTurnsDeps {
     holdsBack(key: string): boolean;
     releaseHeldBack(key: string): void;
   };
+  /** An owner's message goes into the key's running turn (AutoBackground.messageWaits). */
+  messageWaits: (key: string, stillWaiting: () => boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
   ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
   transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
@@ -347,7 +349,8 @@ export class InboundTurns {
     }
     // A tapback is not something the owner said.
     // `inboundIsOwners`: the web channel (the browser, the iOS app). Each request passes the owner's login, as does the web's answer to a permission request (src/web/api/routes.ts).
-    const fromOwner = items.some((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)));
+    const ownerItems = items.filter((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)));
+    const fromOwner = ownerItems.length > 0;
     if (!isDm && isGroupSessionKey(key) && this.heldBackForWindow(key, items, last.channel, fromOwner)) {
       inboxHooks?.requeued();
       return;
@@ -400,6 +403,7 @@ export class InboundTurns {
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
         fromOwner,
+        ownerOutsideGroups: ownerItems.some((it) => !isGroupItem(it)),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
@@ -496,6 +500,10 @@ export class InboundTurns {
 
   /** `onUnsent`: strict delivery. The turn's text is not delivered, and what it ended on is handed over. */
   private async runReplyTurn(req: UserTurnRequest, turnId: number, onUnsent?: (text: string) => void): Promise<TurnOutcome> {
+    // The owner's own words, in their own conversation: never a group's, whoever wrote there.
+    // Unread until the CLI echoes it, or its turn is over (a declined steer's too).
+    let unread = true;
+    if (req.steer && req.ownerOutsideGroups) this.deps.messageWaits(req.key, () => unread);
     return this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,
@@ -527,7 +535,10 @@ export class InboundTurns {
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
       // Not while the turn is registered: it is so before the model has its messages, and until its reply is delivered, when the next run may be a group's.
-      ...(req.fromOwner ? { onModelHolds: (holds: boolean, startedRun: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined) } : {}),
+      ...(req.fromOwner ? { onModelHolds: (holds: boolean, startedRun: boolean) => {
+        if (holds) unread = false;
+        this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined);
+      } } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
         onStopped: req.inboxHooks.stopped,
@@ -541,7 +552,7 @@ export class InboundTurns {
         ...(req.suppressErrors && req.ownerNotice ? { ownerNotice: req.ownerNotice } : {}),
         ...(req.onUsageLimit ? { onUsageLimit: req.onUsageLimit } : {}),
       },
-    });
+    }).finally(() => { unread = false; });
   }
 
   private turnSenders(items: readonly InboundItem[], people: PeopleSnapshot): { senders?: TurnSender[] } {

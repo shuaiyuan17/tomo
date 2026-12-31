@@ -258,7 +258,7 @@ describe("a task's mid-turn input", () => {
     const queue = ["<tomo-event type=\"subsession-relay\">x</tomo-event>"];
     const args = sessionHookArgs({
       sessionKey: "task:s1",
-      subsession: { staticPrompt: "p", groupScope: false, midTurnInput: { take: () => queue.shift(), installed: () => {} } },
+      subsession: { staticPrompt: "p", groupScope: false, midTurnInput: { take: () => queue.shift(), sign: (note) => note, installed: () => {} } },
     }, { isGroup: false, pluginDirs: () => [] });
     const { hooks } = buildHooksOption(args) as { hooks: Record<string, unknown[]> };
     const [hook] = batchHooks(hooks);
@@ -275,7 +275,7 @@ describe("a task's mid-turn input", () => {
     expect(recorded.mainThread).not.toHaveProperty("agent_id");
     expect(recorded.subagent).toHaveProperty("agent_id");
     let takes = 0;
-    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: { take: () => { takes++; return "joined"; }, installed: () => {} } }) as { hooks: Record<string, unknown[]> };
+    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: { take: () => { takes++; return "joined"; }, sign: (note) => note, installed: () => {} } }) as { hooks: Record<string, unknown[]> };
     const [hook] = batchHooks(hooks);
     // A subagent's batch takes nothing: the input is neither shown to it nor counted as read.
     expect(await hook!(recorded.subagent)).toEqual({});
@@ -285,20 +285,20 @@ describe("a task's mid-turn input", () => {
   });
 
   it("a read that throws hands nothing (the input waits for the next turn)", async () => {
-    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: { take: () => { throw new Error("db"); }, installed: () => {} } }) as { hooks: Record<string, unknown[]> };
+    const { hooks } = buildHooksOption({ sessionKey: "task:s1", taskMidTurnInput: { take: () => { throw new Error("db"); }, sign: (note) => note, installed: () => {} } }) as { hooks: Record<string, unknown[]> };
     expect(await batchHooks(hooks)[0]!({})).toEqual({});
   });
 
   it("is installed only on a task session", () => {
     let installed = 0;
-    const { hooks } = buildHooksOption({ sessionKey: "dm:alex", taskMidTurnInput: { take: () => "x", installed: () => { installed++; } } }) as { hooks?: Record<string, unknown[]> };
+    const { hooks } = buildHooksOption({ sessionKey: "dm:alex", taskMidTurnInput: { take: () => "x", sign: (note) => note, installed: () => { installed++; } } }) as { hooks?: Record<string, unknown[]> };
     expect(batchHooks(hooks)).toEqual([]);
     expect(installed).toBe(0);
   });
 
   it("says it is installed only when a Claude session's options carry it, not when OpenCode reads the gates", () => {
     let installed = 0;
-    const args = { sessionKey: "task:s1", taskMidTurnInput: { take: () => undefined, installed: () => { installed++; } } };
+    const args = { sessionKey: "task:s1", taskMidTurnInput: { take: () => undefined, sign: (note: string) => note, installed: () => { installed++; } } };
     sessionToolGates(args);
     expect(installed).toBe(0);
     buildHooksOption(args);

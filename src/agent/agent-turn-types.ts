@@ -49,6 +49,8 @@ export interface UserTurnRequest {
   senders?: TurnSender[];
   /** One of the turn's messages is the owner's, by its sender id or their web login (TurnAudienceRegistry.noteOwnerMessage). */
   fromOwner?: boolean;
+  /** One of its messages is both: the owner's own words, and written outside any group. */
+  ownerOutsideGroups?: boolean;
   /** Owner DM notice for an error `suppressErrors` keeps out of the chat. */
   ownerNotice?: OwnerNoticeTarget;
   /** Told when the turn fails on a usage limit (a group's own session: agent/usage-limit-wakes.ts). */

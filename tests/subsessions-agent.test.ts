@@ -103,14 +103,14 @@ describe("sub-sessions through the Agent", () => {
     agent.subsessions!.spawn("dm:alex", { title: "Long", brief: "b" });
     void channel.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
     await waitFor(() => expect(new Set(mockSdk.optionsBySession.map((o) => o.sessionKey))).toEqual(new Set(["task:s1", "dm:alex"])));
-    type Hook = () => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
+    type Hook = (input: object) => Promise<{ hookSpecificOutput?: { additionalContext?: string } } | undefined>;
     for (const { sessionKey, options } of mockSdk.optionsBySession) {
       expect(options, sessionKey).not.toHaveProperty("maxTurns");
       const batch = ((options.hooks as Record<string, { hooks: Hook[] }[]> | undefined)?.PostToolBatch ?? []).flatMap((e) => e.hooks);
       const said: string[] = [];
       for (let round = 0; round < 1000; round++) {
         for (const hook of batch) {
-          const text = (await hook())?.hookSpecificOutput?.additionalContext;
+          const text = (await hook({}))?.hookSpecificOutput?.additionalContext;
           if (text) said.push(text);
         }
       }

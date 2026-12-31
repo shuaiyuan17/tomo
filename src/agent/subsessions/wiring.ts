@@ -16,7 +16,7 @@ import type { OwnerRouter } from "../../router.js";
 import type { SessionStore } from "../../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { projectOf } from "../../spaces/project.js";
-import { markOwnerAudience } from "../../tomo-event.js";
+import { markNonce, markOwnerAudience } from "../../tomo-event.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import type { QuotaGateReader } from "../../usage/limits-log.js";
 import { watchBus } from "../../watch/bus.js";
@@ -54,7 +54,7 @@ export interface SubsessionWiringDeps {
   usageLedger: UsageLedger;
   quotaGate: QuotaGateReader;
   turnRunner: Pick<TurnRunner, "runTurn">;
-  liveSessionManager: Pick<LiveSessionManager, "lastResult" | "stopTurn" | "hasTurnInFlight" | "closeToResume" | "hasLiveSession" | "stopTurnsForGood">;
+  liveSessionManager: Pick<LiveSessionManager, "lastResult" | "stopTurn" | "hasTurnInFlight" | "closeToResume" | "hasLiveSession" | "stopTurnsForGood" | "autoBackground">;
   pendingNotesQueue: Pick<PendingNotesQueue, "queueNoteWith" | "withdrawNote" | "hasNote" | "persistNow" | "moveNotesWith">;
   wakes: Pick<SubsessionWakes, "mirror" | "message">;
   opencodeTasks: ReturnType<typeof createSessionRuntime>["tasks"];
@@ -178,6 +178,7 @@ export class SubsessionWiring {
           if (text !== undefined) this.tellListeners();
           return text;
         },
+        sign: (note) => markNonce(note, nonce),
         installed: () => service.armMidTurnInput(key, nonce),
       } } : {}),
     };
@@ -393,6 +394,7 @@ export class SubsessionWiring {
       removeCronJobs: (key) => cron.removeAll(key),
       stopSession: (key, timeoutMs) => this.stopTaskSession(key, timeoutMs),
       stopTurn: (key) => this.deps.liveSessionManager.stopTurn(key),
+      messageWaits: (key, stillWaiting) => this.deps.liveSessionManager.autoBackground.messageWaits(key, stillWaiting),
       hasTurnInFlight: (key) => this.deps.liveSessionManager.hasTurnInFlight(key),
       hasBackgroundWork: (key) => this.deps.hasBackgroundWork(key),
       closeSession: (key) => this.deps.liveSessionManager.closeToResume(key),

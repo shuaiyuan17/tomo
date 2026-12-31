@@ -532,6 +532,12 @@ const EVENT_ROWS: MatrixRow[] = [
   event("subsession-owner-message", { ...taskEvent("the owner writing to a task"), taskGroup: ev(A, "the owner may write to a group's task from the Tasks rail") }),
   event("subsession-record", taskEvent("the task record after a /compact")),
   event("subsession-mid-turn", taskEvent("inputs joining a task's turn")),
+  // The running turn's own commands, which that turn already knows: the note says nothing new about anyone.
+  event("moved-to-background", {
+    ...chatSessionEvent("the turn's own commands, moved because the owner's message joined it; tests/agent-auto-background.test.ts"),
+    group: NOT_HERE("a message in a group moves nothing"), unsandboxed: NOT_HERE("a message in a group moves nothing"), fullAccess: NOT_HERE("a message in a group moves nothing"), bgGroup: NOT_HERE("a message in a group moves nothing"),
+    taskOwner: ev(A, "the task's own commands"), taskGroup: ev(A, "the task's own commands, when the owner writes to it from the Tasks rail"), space: ev(A, "a space's own commands"),
+  }),
   event("subsession-redelivery", taskEvent("inputs sent again after a cut-short turn")),
   event("subsession-report", TASK_TO_PARENT),
   event("subsession-unanswered", TASK_TO_PARENT),

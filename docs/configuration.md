@@ -393,6 +393,14 @@ A voice message you send (an iMessage audio message, a Telegram voice message or
 
 By default a message you send while Tomo is mid-task is steered into the running turn at the next tool-call boundary, so "stop", "wait" or extra context reaches the model at once. With no tool calls left, it runs as its own follow-up turn right after. iMessage fragment settling still applies first; system turns (cron, continuity) stay queued. `"steering": false` or `TOMO_STEERING=false` keeps mid-turn messages queued behind the active turn.
 
+**What the turn is waiting on gives way.** When your message has waited about 2.5 seconds and the turn is still held by a shell command or a subagent, that call is moved to the background, as **Move to background** in the web UI does. The command or subagent keeps running and reports when it ends, a failure as a failure. Tomo is told what was moved and that it is not finished. The CLI can move a shell command only from about 3 seconds after it started, so expect Tomo to read a message 3 to 4 seconds after you send it. This holds in your main conversation, spaces and projects, and for what you (or the conversation that owns it) write to a task on this machine.
+
+- Still waited for: an MCP tool, a web search or fetch, a command a subagent is running for itself, and the model while it thinks or writes.
+- Never for a group's message (yours there included), a scheduled job, a heartbeat or a task's report. Not with steering off, on OpenCode, while a compaction is about to reload the session, or with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` set.
+- Stop ends the turn, not what was already moved: that goes on and reports. Stop it by itself in the web UI, or ask Tomo to.
+- A command that was moved is no longer bound by its own `timeout`. The CLI stops it, and Tomo is told, if it is still running after 30 minutes in the background.
+- An ordinary compaction waits for background work, so also for what was moved; the forced one (`lcm.forceCompactAtPct`) does not wait, and stops it.
+
 ## Proactive messages
 
 `proactiveDelivery` decides where a message Tomo sends you **on its own** goes: a scheduled job's reply, a background turn that ran after a turn ended, a `send_message` to you from a heartbeat or a sub-session report, and Tomo's notices (a full disk, a failure kept out of a chat, a channel fault). Prompts needing your answer in the chat (permission, credential, MCP login) stay in the chat.

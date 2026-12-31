@@ -126,7 +126,7 @@ function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
 
 /**
  * What the Claude path hands `sdkOptions` for this key, less what only its
- * CLI reads. `undeliveredReply` and `onCompacted` are left out: they install
+ * CLI reads. `undeliveredReply`, `movedToBackground` and `onCompacted` are left out: they install
  * hooks of other events, which are not gates.
  */
 function opencodeSessionContext(key: string, hooks: OpencodeSessionHooks, parts: OpencodeRequestParts): SessionContext {

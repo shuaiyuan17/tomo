@@ -294,7 +294,7 @@ describe("the guard itself and the paths that need a person's review", () => {
   });
 
   it("reports any workflow, knip.jsonc, .dependency-cruiser.mjs, and the check scripts in package.json", () => {
-    for (const path of [".github/workflows/stale.yml", "knip.jsonc", ".dependency-cruiser.mjs"]) {
+    for (const path of ["scripts/ci-scope.mjs", "tests/ci-scope.test.ts", ".github/workflows/stale.yml", "knip.jsonc", ".dependency-cruiser.mjs"]) {
       expect(findings({ [path]: "a\n" }, { [path]: "b\n" })).toEqual([`guard | ${path} | changes what checks a pull request`]);
     }
     const pkg = (scripts: Record<string, string>) => JSON.stringify({ name: "x", scripts }, null, 2);

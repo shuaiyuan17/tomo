@@ -13,6 +13,9 @@ jobs:
   # the install smoke test and the browser tests. A release is cut from main, which ran them when it
   # merged, but the tag can name any commit.
   ci:
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   publish:

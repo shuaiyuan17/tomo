@@ -103,6 +103,14 @@ Extend it when a change:
 
 ## The merge gate
 
+Edits confined to existing prose files listed in `scripts/ci-scope.mjs` run the static checks,
+including the weakened-tests guard, and still report `ci passed`. Keep documents read by tests
+(such as configuration, journey tables and the CLI contract) off that list. A rename, deletion,
+mode change, new file or mixed diff runs the full suite. A PR compares the merge tree to its base.
+A push to main also needs a green push run for its immediate parent, since a pending run can be
+displaced by another merge. An unknown base or unavailable run history means full CI. Releases
+always run the full suite.
+
 - **`main` requires checks to pass, on a branch that is up to date.** A check is required only once it does not flake; one that flakes is fixed or quarantined first (`docs/flaky-tests.md`), because a required check that flakes blocks honest merges.
 - **The macOS workflow and the quarantine job are never required.** The macOS workflow starts only for some paths, and a required check that never starts leaves a PR waiting for good.
 - **"Up to date" is kept on.** A PR that was green on a stale base can turn `main` red, and every PR after it. The cost is that each merge makes the other open PRs stale: update the branch, wait for a run, merge.

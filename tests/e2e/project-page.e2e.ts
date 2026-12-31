@@ -8,7 +8,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { createTomoInternalMcpServer } from "../../src/mcp/internal-server.js";
@@ -83,8 +83,10 @@ it("shows what the main conversation left a project as a quiet line on the open 
     if (key === PROJECT && prompt.includes('type="project-message"')) return REPLY;
     return "ok";
   };
-  await telegram.simulateMessage(makeMsg({ chatId: "test-owner", senderId: "test-owner", text: ASK, rawText: ASK }));
-  await expect.poll(() => sent !== undefined).toBe(true);
+  expect(await telegram.simulateMessage(makeMsg({ chatId: "test-owner", senderId: "test-owner", text: ASK, rawText: ASK }))).toBe(true);
+  // Admission returns before the owner turn invokes send_message.
+  await drainQueue(agent);
+  expect(sent, "The owner turn must invoke send_message").toBeDefined();
   expect(await sent).toMatchObject({ content: [{ text: expect.stringContaining('Left for the coordinator of "Launch party"') }] });
 
   // The line is there without a reload: named, lighter than a message, cut to three lines.

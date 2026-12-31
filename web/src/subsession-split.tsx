@@ -272,9 +272,10 @@ const leadOf = (decision: WebDecision | undefined, first: string) => decision ? 
 function TalkToggle({ on, waiting, onToggle }: { on: boolean; waiting: string | undefined; onToggle: () => void }) {
   const { t } = useTranslation("tasks");
   return <Tip label={t("subsession.split.talk")} side="bottom"><Button variant="ghost" size="icon-sm" aria-pressed={on} data-testid="subsession-talk-toggle" onClick={onToggle}
-    className="relative max-phone:size-10 active:bg-pressed aria-pressed:bg-pressed [&_svg:not([class*='size-'])]:size-5">
-    <MessageCircle strokeWidth={1.75} aria-hidden="true" /><span className="sr-only">{t("subsession.split.talk")}{waiting !== undefined ? `, ${waiting}` : null}</span>
-    {waiting !== undefined ? <span aria-hidden="true" data-testid="subsession-waiting" className="absolute top-1 right-1 size-2 rounded-full bg-warn ring-2 ring-(--surface) max-phone:top-2 max-phone:right-2" /> : null}</Button></Tip>;
+    className="relative max-phone:size-10 active:bg-pressed aria-pressed:bg-pressed">
+    {/* Beside the X: a circle fills more of its box, so its box is smaller and its line as thick as the X's (1.75 at 20px). */}
+    <MessageCircle className="size-4" strokeWidth={2.1875} aria-hidden="true" /><span className="sr-only">{t("subsession.split.talk")}{waiting !== undefined ? `, ${waiting}` : null}</span>
+    {waiting !== undefined ? <span aria-hidden="true" data-testid="subsession-waiting" className="absolute top-1.25 right-1.25 size-2 rounded-full bg-warn ring-2 ring-(--surface) max-phone:top-2.25 max-phone:right-2.25" /> : null}</Button></Tip>;
 }
 
 export function SplitPage({ id, task, detail, decision, onChoose, note, asks, running, button, tail, sending, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; /** The question with options it waits on. */ decision: WebDecision | undefined; onChoose: ChooseOption;

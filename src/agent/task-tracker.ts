@@ -39,11 +39,12 @@ function endStatus(value: string | undefined): TaskEndStatus | undefined {
 const text = (value: string | undefined) => clip((value ?? "").replace(/\s+/g, " ").trim(), TASK_TEXT_LIMIT);
 /**
  * A task's description. A shell task's is its command line: redacted (best
- * effort, web/redact-command.ts) on the full text before it is clipped, so a
- * cut can never leave half of a secret value unmasked.
+ * effort, web/redact-command.ts) as written, before it is folded to one line
+ * (a value after a line's closing backslash is found by the line break) and
+ * clipped (a cut can leave half of a secret value unmasked).
  */
 const describeTask = (value: string | undefined, taskType: string | undefined) =>
-  text(taskType === "local_bash" ? redactCommand((value ?? "").replace(/\s+/g, " ")) : value);
+  text(taskType === "local_bash" ? redactCommand(value ?? "") : value);
 
 /**
  * Merges the SDK's task streams into one per-session list. The background set

@@ -33,6 +33,7 @@ import type { AgentProfile } from "../config/agent-profiles.js";
 import type { EffortLevel } from "../config/models.js";
 import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
 import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
+import { movedToBackgroundHooks, type EndedCall } from "./auto-background.js";
 import { taskMidTurnInputHooks } from "./subsessions/mid-turn-hook.js";
 import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
@@ -133,6 +134,8 @@ export interface SessionContext {
   noteSandboxedCall?: (text: string) => void;
   /** Read-and-clear: was the model's last message dropped as a thinking block? Asked after every tool batch. */
   undeliveredReply?: () => boolean;
+  /** Read-and-clear: the note on what was moved to the background for a waiting message. Asked after every tool batch. */
+  movedToBackground?: (calls: readonly EndedCall[]) => Promise<string | undefined>;
   /** Why a background launch must be refused now (a pending compact's reload would kill it); undefined: no guard. */
   backgroundLaunchDenial?: () => string | null;
   /**
@@ -176,6 +179,8 @@ export interface SessionContext {
  */
 interface TaskMidTurnInput {
   take: () => string | undefined;
+  /** Any other harness note for the same tool boundary, marked as the harness's own (the session's nonce). */
+  sign: (note: string) => string;
   installed: () => void;
 }
 
@@ -581,6 +586,7 @@ export function sessionHookArgs(
     privateMemoryBar,
     agentProfile,
     undeliveredReply: sessionContext?.undeliveredReply,
+    movedToBackground: sessionContext?.movedToBackground,
     backgroundLaunchDenial: sessionContext?.backgroundLaunchDenial,
     spawnDenial: sessionContext?.spawnDenial,
     onCompacted: sessionContext?.onCompacted,
@@ -676,6 +682,8 @@ export interface BuildHooksArgs {
   /** Read-and-clear "the model's last message was dropped" flag. Undefined ⇒
    *  the nudge is not installed. */
   undeliveredReply?: () => boolean;
+  /** See SessionContext.movedToBackground. */
+  movedToBackground?: (calls: readonly EndedCall[]) => Promise<string | undefined>;
   /** Install the global PostToolUse redactor for known credential values. */
   credentialBroker?: boolean;
   /** The todo store directory; when set, direct writes into it are denied on
@@ -768,6 +776,10 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   if (args.memoryStoreGuard && !args.subsessionMemoryGuard) {
     const bar = args.privateMemoryBar;
     install("memory-store", memoryStoreGuardHooks(args.sessionKey, config.workspaceDir, () => config.workspaceDir, args.memoryStoreGuard, (agentId) => bar?.(agentId) != null));
+  }
+  // Ahead of the message it was moved for.
+  if (args.movedToBackground) {
+    install("moved-to-background", movedToBackgroundHooks(args.movedToBackground, args.taskMidTurnInput?.sign));
   }
   if (args.taskMidTurnInput && args.sessionKey && isTaskSessionKey(args.sessionKey)) {
     install(TASK_MID_TURN_HOOK, taskMidTurnInputHooks(args.taskMidTurnInput.take, args.sessionKey));

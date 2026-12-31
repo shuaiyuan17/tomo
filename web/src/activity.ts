@@ -123,13 +123,13 @@ export function activityKindText(kind: ActivityKind, count: number): string {
 
 /**
  * A call's sentence and what came of it. `detail` is shown muted after the
- * title; `held`: it returned normally but nothing happened.
+ * title; `held`: it returned normally but nothing happened. `taskTitle`: of the task it is about.
  */
-export function activityLine(row: Pick<ToolRow, "activity" | "result">): { title: string; detail?: string; held?: boolean } | undefined {
+export function activityLine(row: Pick<ToolRow, "activity" | "result">, taskTitle?: string): { title: string; detail?: string; held?: boolean } | undefined {
   const activity = knownActivity(row);
   if (!activity) return undefined;
   const outcome = row.result && !row.result.isError ? row.result.outcome : undefined;
-  const title = activityTitle(activity, outcome, translate);
+  const title = activityTitle(activity, outcome, translate, taskTitle);
   // Nothing happened: the tool's own sentence says why (English, as a failure's reason is).
   if (outcome?.noop) return { title, detail: outcome.noop, held: true };
   const detail = activityDetail(activity, outcome);

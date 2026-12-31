@@ -1,4 +1,4 @@
-import type { WebCost, WebCostCategory, WebCostDay, WebCostHour, WebCostLimitWindow, WebCostModel, WebCostTurn } from "../../src/web/protocol.js";
+import type { WebCost, WebCostCategory, WebCostDay, WebCostHour, WebCostLimitWindow, WebCostModel, WebCostTask, WebCostTurn } from "../../src/web/protocol.js";
 import { i18n, registerNamespace } from "./i18n/index.js";
 import { cost as enCost } from "./i18n/catalogs/en/cost.js";
 import { cost as zhCost } from "./i18n/catalogs/zh-Hans/cost.js";
@@ -120,9 +120,18 @@ export function busiestHour(hours: readonly WebCostHour[]): number | undefined {
 /** The start of an hour of the day ("8:00 AM", "20:00" where the locale counts to 24), in the locale's hour cycle. `locale` is for tests. */
 export const hourLabel = (hour: number, locale?: string) => formatDate(new Date(2026, 0, 1, hour), { hour: "numeric", minute: "2-digit" }, locale);
 
+/** A task's turn starts from words written for the model, which name it by its id; the page does not (web/AGENTS.md). */
+const namesTask = (turn: WebCostTurn) => (turn.source === "task" || turn.source === "task-relay") && /\bs[1-9]\d*\b/.test(turn.trigger ?? "");
+/** The tasks of the same report, by id: a relay turn has only the id of the one it was for. */
+type TaskLabels = readonly Pick<WebCostTask, "id" | "label">[];
+function relayFor(turn: WebCostTurn, tasks: TaskLabels): string | undefined {
+  const task = turn.source === "task-relay" && tasks.find((each) => each.id === turn.taskId);
+  return task ? i18n.t("cost:turn.relayFor", { title: task.label }) : undefined;
+}
+
 /** What a turn was about: its trigger, else what started it. */
-export function turnTitle(turn: WebCostTurn): string {
-  if (turn.trigger) return turn.trigger;
+export function turnTitle(turn: WebCostTurn, tasks: TaskLabels = []): string {
+  if (turn.trigger && !namesTask(turn)) return turn.trigger;
   if (turn.jobName) return turn.jobName;
   switch (turn.source) {
     case "heartbeat": return i18n.t("cost:turn.heartbeat");
@@ -131,14 +140,15 @@ export function turnTitle(turn: WebCostTurn): string {
     case "delegate": return i18n.t("cost:turn.delegate");
     case "cron": return i18n.t("cost:turn.cron");
     case "task": return i18n.t("cost:turn.task");
-    case "task-relay": return turn.taskId ? i18n.t("cost:turn.relayFor", { id: turn.taskId }) : i18n.t("cost:turn.relay");
+    case "task-relay": return relayFor(turn, tasks) ?? i18n.t("cost:turn.relay");
     default: return turn.category === "scheduled" ? i18n.t("cost:turn.scheduled") : i18n.t("cost:turn.other");
   }
 }
-export function turnMeta(turn: WebCostTurn): string {
+export function turnMeta(turn: WebCostTurn, tasks: TaskLabels = []): string {
   const parts = [categoryOf(turn.category).label, turn.session.label];
   // A relay turn runs on the owning session: say which task it was for.
-  if (turn.source === "task-relay" && turn.taskId) parts.splice(2, 0, i18n.t("cost:turn.relayFor", { id: turn.taskId }));
+  const task = relayFor(turn, tasks);
+  if (task) parts.splice(2, 0, task);
   const took = duration(turn.durationMs);
   if (took) parts.push(took);
   if (turn.tools !== undefined) parts.push(i18n.t("cost:turn.tools", { count: turn.tools }));

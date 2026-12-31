@@ -814,7 +814,7 @@ export function buildAgentParts(state: AgentState) {
     isRestoring: () => commands.isRestoring,
     // `text`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target.
     recordLatestInboundMessage: (key, channel, message, text) => proactive.recordLatestInboundMessage(key, channel, message, text),
-    queue: () => ports.inboundQueue.get(),
+    queue: () => ports.inboundQueue.get(), messageWaits: (key, stillWaiting) => liveSessionManager.autoBackground.messageWaits(key, stillWaiting),
     voiceReplier: () => state.voiceReplier,
     ownerNotices,
     transcript: inboundTranscript,

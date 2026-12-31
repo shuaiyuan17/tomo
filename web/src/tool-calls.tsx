@@ -12,7 +12,9 @@ import { LINK_PROPS, safeHref, sourceHost } from "./links.js";
 import { callDuration, elapsedSince, groupDuration, groupLabel, groupStart, todoSections, todoSummary, type ThinkingRow, type TodosRow, type ToolRow,
   type ViewBlock } from "./subagent.js";
 import { useTranslation } from "./i18n/index.js";
-import { activityIcon, activityLine } from "./activity.js";
+import { activityIcon, activityLine, knownActivity } from "./activity.js";
+import { useSubsessionById } from "./activity-env.js";
+import { useTaskSentence } from "./task-name.js";
 import { RunningMark } from "./running-mark.js";
 import { useNow } from "./use-now.js";
 import { ActivityCard } from "./activity-card.js";
@@ -47,6 +49,14 @@ function StateText({ status }: { status?: TraceStatus }) {
 const YIELDS = "min-w-12 shrink-[10000] truncate";
 
 /** `gallery`: the ids of every picture in its group, in order and joined by spaces: what the viewer pages through. `inRun`: its pictures stand under its run of calls (ToolGroup), and here only in the detail. */
+/** The task a call names by its id. */
+function taskOf(row: ToolRow): string | undefined {
+  const activity = knownActivity(row);
+  switch (activity?.kind) {
+    case "task_message": case "task_cancel": case "task_done": case "task_needs_owner": case "task_status": return activity.id;
+    default: return undefined;
+  }
+}
 export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = false }: { row: ToolRow; running: boolean; gallery?: string; inRun?: boolean }) {
   const result = row.result;
   const pictures = result?.pictures;
@@ -56,9 +66,11 @@ export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = 
   const status: TraceStatus | undefined = result?.isError ? "error" : !result && running ? "running" : undefined;
   const now = useNow(status === "running");
   const duration = status === "running" ? elapsedSince(row.ts, now) : callDuration(row);
-  const line = activityLine(row);
+  const line = activityLine(row, useSubsessionById(taskOf(row))?.title);
   const Icon = status === "running" ? RunningMark : activityIcon(row) ?? toolIcon(row.name);
-  const detail = line && (result?.isError ? result.reason : line.detail);
+  // The tool's own sentence, when the call failed or did nothing; else the page's.
+  const said = useTaskSentence(row, result?.isError ? result.reason : line?.held ? line.detail : undefined);
+  const detail = line && (said ?? line.detail);
   const title = useMemo(() => toolTitleView(row.name, row.summary), [row.name, row.summary]);
   const input = useMemo(() => row.input ? toolInputView(row.name, row.input, row.inputTruncated) : null, [row.name, row.input, row.inputTruncated]);
   return <TraceCollapsible data-kind="tool" data-activity={line ? row.activity?.kind : undefined}>

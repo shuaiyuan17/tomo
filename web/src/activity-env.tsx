@@ -43,3 +43,8 @@ export function useSubsessionById(id: string | undefined): WebSubsession | null 
   const read = () => !loaded ? undefined : id ? tasks.get(id) ?? null : null;
   return useSyncExternalStore(subscribe, read, read);
 }
+/** What `read` makes of the tasks' titles, by id. A string, so only a row whose words change draws again. */
+export function useTaskTitles(read: (titleOf: (id: string) => string | undefined) => string | undefined): string | undefined {
+  const now = () => read((id) => tasks.get(id)?.title);
+  return useSyncExternalStore(subscribe, now, now);
+}

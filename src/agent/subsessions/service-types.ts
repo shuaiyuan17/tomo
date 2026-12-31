@@ -67,6 +67,8 @@ export interface SubsessionServiceDeps {
   config(): SubsessionConfig;
   /** One silent turn on a task key, queued like any other. `bare`: the prompt exactly as given (a `/compact` must lead). */
   runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome>;
+  /** A message was sent to the key's running turn, which reads it at its next tool boundary (AutoBackground.messageWaits). */
+  messageWaits?(key: string, stillWaiting: () => boolean): void;
   hasTurnInFlight?(key: string): boolean;
   /** Does the live session still have background work, running or with a report due? Display only. */
   hasBackgroundWork?(key: string): boolean;

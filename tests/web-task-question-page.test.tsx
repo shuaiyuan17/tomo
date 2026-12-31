@@ -40,14 +40,15 @@ const group = () => at("subsession-status")!.querySelector<HTMLElement>('[data-s
 
 it("leads what the task is now, which the page opens on, under the task's one title", async () => {
   await show(summary(), waits);
-  expect(at("subsession-tab-status")!.getAttribute("aria-selected")).toBe("true");
+  expect(at("subsession-talk-toggle")!.getAttribute("aria-pressed")).toBe("false");
+  expect(at("subsession-talk")!.className).toContain("hidden");
   expect(at("subsession-status")!.querySelector("[data-status-parts]")!.previousElementSibling).toBe(at("subsession-question"));
   expect(group()!.dataset.state).toBe("open");
   expect(host.querySelector('[data-slot="question-task"]')).toBeNull();
   // Said once: not again in a line over the page, nor as the reason the task waits.
-  expect(at("subsession-now")).toBeNull();
+  expect(at("subsession-need")).toBeNull();
   expect(at("subsession-reason")).toBeNull();
-  expect(at("subsession-asked")).toBeNull();
+  expect(at("subsession-waiting")).toBeNull();
   expect(at("subsession-state")!.textContent).toContain("Waiting for you");
 });
 

@@ -107,24 +107,17 @@ export function planOf(detail: WebSubsessionDetail): Plan | undefined {
 
 /** The first line with a word in it (a rule has none), as it reads. */
 const firstLine = (text: string) => { const line = text.split("\n").find((each) => /[\p{L}\p{N}]/u.test(each)); return line && plainWords(line); };
+/** What a question says in one line: a bare "??" as it is, and nothing (its reader says that it waits) only for one with nothing in it. */
+const questionLine = (text: string) => firstLine(text) || text.trim().split("\n")[0]!;
 /**
- * The task in one line, for where the rest is out of sight: the question whose options its page shows
- * (`decision`); else the one it waits on its owner for (the conversation ends on it); else what its report asks of them; else the step it is on, as "step 4 of 5";
- * else its latest report's first line.
+ * What the task needs of its owner, in one line, for where the rest is out of sight: the question whose options its
+ * page shows (`decision`); else the one it waits on them for (the conversation ends on it); else what its report asks.
  */
-export type Now = { kind: "question"; text: string } | { kind: "choice"; text: string } | { kind: "ask"; text: string } | { kind: "step"; at: number; total: number; text: string } | { kind: "report"; report: StoryReport; text: string };
-export function nowOf(detail: WebSubsessionDetail, asks: string | undefined, decision?: WebDecision): Now | undefined {
-  const choice = decision?.state === "open" ? firstLine(decision.question) : undefined;
-  if (choice) return { kind: "choice", text: choice };
-  const question = !decision && endsWithQuestion(detail) ? firstLine(detail.conversation.at(-1)!.text) : undefined;
-  if (question) return { kind: "question", text: question };
-  if (asks !== undefined) return { kind: "ask", text: asks };
-  const plan = planOf(detail);
-  const step = plan?.ahead.find((each) => each.status === "in_progress") ?? plan?.ahead[0];
-  if (plan && step) { const done = plan.doneCount ?? plan.done.length; return { kind: "step", at: done + 1, total: done + plan.ahead.length, text: step.text }; }
-  const report = reportsOf(detail)[0];
-  const first = report && firstLine(report.text);
-  return report && first ? { kind: "report", report, text: first } : undefined;
+export interface Need { kind: "choice" | "question" | "ask"; text: string }
+export function needOf(detail: WebSubsessionDetail, asks: string | undefined, decision?: WebDecision): Need | undefined {
+  if (decision?.state === "open") return { kind: "choice", text: questionLine(decision.question) };
+  if (!decision && endsWithQuestion(detail)) return { kind: "question", text: questionLine(detail.conversation.at(-1)!.text) };
+  return asks !== undefined ? { kind: "ask", text: asks } : undefined;
 }
 
 const waitsOnOwner = (detail: WebSubsessionDetail) => detail.status === "waiting" && detail.waitingOn === "owner";

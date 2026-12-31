@@ -496,7 +496,7 @@ export interface WebCostSession {
   /** The web session id when the browser can open it (owner DM, groups). */
   id?: string;
   label: string;
-  /** task: a sub-session (`task:<id>`), labelled `s3 · title`. */
+  /** task: a sub-session (`task:<id>`), labelled by its title ("Task" when it is not known). */
   kind: "dm" | "group" | "other" | "task";
   costUsd: number;
   turns: number;
@@ -506,7 +506,7 @@ export interface WebCostSession {
 export interface WebCostTask {
   /** `s3`. */
   id: string;
-  /** `s3 · title`. */
+  /** Its title. */
   label: string;
   /** selfCostUsd + relayCostUsd. */
   costUsd: number;

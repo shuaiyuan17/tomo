@@ -29,6 +29,13 @@ describe("TaskTracker — background_tasks_changed (REPLACE)", () => {
     expect(t.list()).toEqual([]);
   });
 
+  it("masks a value on the line after its flag, and shows the command on one line", () => {
+    const { t } = tracker();
+    t.apply(level({ task_id: "b", task_type: "local_bash", description: "deploy --token \\\n  hunter2hunter2 --now" }));
+    expect(t.list()[0]!.description).toMatch(/^deploy --token .* --now$/);
+    expect(t.list()[0]!.description).not.toContain("hunter2");
+  });
+
   it("keeps the ambient flag and parent link so consumers can filter and nest", () => {
     const { t } = tracker();
     t.apply(level({ task_id: "w", task_type: "monitor", description: "watch", ambient: true },

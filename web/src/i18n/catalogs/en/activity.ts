@@ -39,7 +39,7 @@ export const activity = {
     list: "Left behind by this turn", said: "{{what}}:", sr: "{{kind}} ({{state}})",
     kind: { task: "Task", note: "Note to a task", cancel: "Cancelling a task", todo: "To-do", schedule: "Scheduled task", memory: "Memory", send: "Message" },
     many: { task: "Tasks", note: "Notes to tasks", cancel: "Cancelled tasks", todo: "To-dos", schedule: "Scheduled", memory: "Memory edits", send: "Messages" },
-    noteTo: "Note to {{id}}", cancelled: "Cancel {{id}}", to: "To {{name}}", toYou: "To you", delegate: "Ask {{name}} to write",
+    noteTo: "Note to {{task}}", cancelled: "Cancel {{task}}", to: "To {{name}}", toYou: "To you", delegate: "Ask {{name}} to write",
     notTo: "Not sent to {{name}}", notToYou: "Not sent to you", failed: "Failed: ",
     todo: { done: "Closed", drop: "Dropped", snooze: "Snoozed", handoff: "Handed to you" },
     once: "once", newFile: "new file", rewritten: "rewritten", deleted: "deleted, kept 30 days",

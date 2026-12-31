@@ -1,6 +1,6 @@
 /** The Tasks rail: running tasks, the task view's states, and upcoming scheduled jobs. */
 export const tasks = {
-  heading: "Tasks", close: "Close tasks", closeTitle: "Close", view: "The task view", list: "Task list",
+  heading: "Tasks", close: "Close tasks", closeTitle: "Close", view: "The task view", list: "Task list", groupCount_one: "{{n}} item", groupCount_other: "{{n}} items",
   watchers: "Show watchers", watchersCount_one: "Show watchers ({{count}})", watchersCount_other: "Show watchers ({{count}})",
   empty: "Nothing running in the background.",
   shellTitle: "{{label}}\n\n{{command}}\n\nOpen to see the full command", untitled: "Untitled task",
@@ -33,8 +33,8 @@ export const tasks = {
     groupUntitled: "Group conversation", inGroup: "In {{group}}", groupSees: "{{group}} will see what you write here.",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     short: { background: "Background" }, card: { asks: "Yours to do", ago: "{{age}} ago", justNow: "just now", more_one: "{{count}} more step after these", more_other: "{{count}} more steps after these" },
-    conversation: "Conversation with {{id}}",
-    you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
+    conversation: "Conversation with “{{title}}”",
+    you: "You", task: "Task", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
     pullRequest: {
       heading: "Pull requests", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "open", draft: "draft", merged: "merged", closed: "closed" },
@@ -48,15 +48,15 @@ export const tasks = {
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
     plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done", latest_one: "Latest {{count}} step", latest_other: "Latest {{count}} steps", earlier: "Earlier rounds", andEarlier: "{{steps}} · earlier rounds", thisRound: "This round" },
-    split: { status: "Now", talk: "Conversation", planChanged: "Plan changed", earlierReports_one: "{{count}} earlier report", earlierReports_other: "{{count}} earlier reports", stepOf: "Step {{at}} of {{total}}", newPlan: "New plan", asksYou: "A question for you", empty: "Nothing said yet." },
+    split: { status: "Now", talk: "Conversation", planChanged: "Plan changed", earlierReports_one: "{{count}} earlier report", earlierReports_other: "{{count}} earlier reports", newPlan: "New plan", asksYou: "A question for you", unsent: "A message was not sent", empty: "Nothing said yet." },
     looking: "Looking at it", newReport: "New report",
     updates: {
       planChanged: "Plan changed: {{reason}}", withReason: "{{label}}: {{reason}}", heading: "Decisions and updates", more: "Show all ({{count}})", fewer: "Show fewer",
       milestone: { started: "Started", waitingOwner: "Waiting for you", finished: "Finished", reopened: "Reopened", cancelled: "Cancelled", failed: "Failed" },
     },
     files_one: "{{count}} file", files_other: "{{count}} files",
-    label: "Message to {{id}}", placeholder: "Message {{id}}…", send: "Send to {{id}}",
-    sending: "Sending…", sent: "Sent", retry: "Try again",
+    label: "Message to “{{title}}”", placeholder: "Message this task…", send: "Send to “{{title}}”",
+    sending: "Sending…", sent: "Sent", retry: "Try again", discard: "Discard",
     ended: "This task has ended. It can't be written to any more.", gone: "This task is no longer available.",
     markDone: {
       label: "Done", title: "You did what the report asks",

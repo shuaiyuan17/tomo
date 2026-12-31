@@ -160,7 +160,7 @@ const meta = "mb-1 flex items-baseline gap-1.5 text-micro text-muted-foreground"
 export const OWNER_BUBBLE = "markdown ml-auto w-fit max-w-[92%] rounded-2xl rounded-tr-md bg-secondary px-3 py-2 text-ui! leading-relaxed!";
 const Time = ({ at }: { at: number }) => !showableTime(at) ? null : <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className="tabular-nums">{messageTime(at)}</time>;
 
-export function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { kind: "entry" }>["entry"] }) {
+export function Entry({ entry }: { entry: Extract<StoryLine, { kind: "entry" }>["entry"] }) {
   const { t } = useTranslation("tasks");
   if (entry.from === "owner") return <div data-from="owner" className="flex flex-col items-end">
     <div className={meta}><span className="font-medium text-foreground/80">{t("subsession.you")}</span><Time at={entry.at} /></div>
@@ -168,7 +168,7 @@ export function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { k
     {entry.files ? <p className="m-0 mt-1 flex items-center gap-1 text-micro text-muted-foreground"><Paperclip className="size-3" aria-hidden="true" />{t("subsession.files", { count: entry.files })}</p> : null}
   </div>;
   return <div data-from="task">
-    <div className={meta}><span className="font-medium text-foreground/80">{id}</span>{entry.kind === "ask" ? <span className="rounded-[5px] bg-primary/10 px-1 text-primary">{t("subsession.tag.ask")}</span>
+    <div className={meta}><span className="font-medium text-foreground/80">{t("subsession.task")}</span>{entry.kind === "ask" ? <span className="rounded-[5px] bg-primary/10 px-1 text-primary">{t("subsession.tag.ask")}</span>
       : entry.kind === "notify" ? <span>{t("subsession.tag.notify")}</span> : null}<Time at={entry.at} /></div>
     <div className={prose}><Text>{entry.text}</Text></div>
   </div>;

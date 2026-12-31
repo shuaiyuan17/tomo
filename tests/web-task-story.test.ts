@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WebSubsessionDetail } from "../src/web/protocol.js";
-import { endsWithQuestion, nowOf, ownerWroteLast, planOf, reportKey, reportsOf, storyLines, talkLines } from "../web/src/task-story.js";
+import { endsWithQuestion, needOf, ownerWroteLast, planOf, reportKey, reportsOf, storyLines, talkLines } from "../web/src/task-story.js";
 
 const detail = (over: Partial<WebSubsessionDetail> = {}): WebSubsessionDetail => ({ id: "s1", title: "Album", status: "active", working: true, createdAt: 1, lastActivityAt: 1,
   activeMs: 0, revision: 1, writable: true, brief: "b", conversation: [], ...over });
@@ -89,7 +89,6 @@ describe("what the task is now", () => {
   it("counts every step done, also those the server no longer lists", () => {
     const long = { ...working, doneSteps: Array.from({ length: 20 }, (_, i) => step(i + 8, `Step ${i + 8}`)), progress: { done: 27, total: 29 } };
     expect(planOf(long)).toMatchObject({ doneCount: 27, done: { length: 20 } });
-    expect(nowOf(long, undefined)).toEqual({ kind: "step", at: 28, total: 29, text: "Test" });
     // Ended, the server sends no count: a full list may not be all of them, one with an earlier round's step in it is.
     const ended = { ...without(long, "progress", "plan"), status: "finished" as const, doneSteps: long.doneSteps };
     expect(planOf(ended)!.doneCount).toBeUndefined();
@@ -105,23 +104,26 @@ describe("what the task is now", () => {
     expect(reportsOf(again).map((report) => [reportKey(report), report.text])).toEqual([["r2", "Rotation fixed."], ["r1", "Fixed."]]);
     expect(reportsOf(working)).toEqual([]);
   });
-  it("in one line: the question it waits on its owner for, else what its report asks, else the step it is on, else its report's first line", () => {
+  it("needs of its owner: a question without a word in it is a question too", () => {
+    const asked = (text: string) => ({ ...detail(), status: "waiting" as const, waitingOn: "owner" as const, conversation: [{ seq: 1, at: 1, from: "task" as const, kind: "ask" as const, text }] });
+    expect(needOf(asked("??"), undefined)).toEqual({ kind: "question", text: "??" });
+    expect(needOf(asked("---\n??"), undefined)).toEqual({ kind: "question", text: "---" });
+    // Nothing at all to show of it: whoever draws it says that the task waits.
+    expect(needOf(asked(" "), undefined)).toEqual({ kind: "question", text: "" });
+    expect(needOf(detail(), undefined, { id: 1, sessionId: "s", question: "??", options: [{ label: "A" }, { label: "B" }], state: "open" })).toEqual({ kind: "choice", text: "??" });
+  });
+  it("needs of its owner, in one line: the question it waits on them for, else what its report asks; nothing for a step or a report that asks nothing", () => {
     const asks = { ...working, status: "waiting" as const, waitingOn: "owner" as const, conversation: [...talk, said(3, "task", "## A or B?\n\nA is smaller.", "ask")] };
-    expect(nowOf(asks, undefined)).toEqual({ kind: "question", text: "A or B?" });
-    // Waiting on its owner with no question said: the step it is on, as the header says why it waits.
-    expect(nowOf({ ...asks, conversation: talk }, undefined)).toMatchObject({ kind: "step" });
+    expect(needOf(asks, undefined)).toEqual({ kind: "question", text: "A or B?" });
+    expect(needOf({ ...asks, conversation: [...talk, said(3, "task", "---\n**#12: merge it?**", "ask")] }, undefined)).toEqual({ kind: "question", text: "#12: merge it?" });
+    // Waiting on its owner with no question said: the header says why it waits.
+    expect(needOf({ ...asks, conversation: talk }, undefined)).toBeUndefined();
     // With options it is answered on the first part, and picked it asks nothing more.
     const choice = { id: 1, sessionId: "s", question: "A or B?", options: [{ label: "A" }, { label: "B" }], state: "open" as const };
-    expect(nowOf(asks, undefined, choice)).toEqual({ kind: "choice", text: "A or B?" });
-    expect(nowOf(asks, undefined, { ...choice, state: "picked", picked: [0] })).toMatchObject({ kind: "step" });
-    expect(nowOf(again, "Merge #3")).toEqual({ kind: "ask", text: "Merge #3" });
-    expect(nowOf(working, undefined)).toEqual({ kind: "step", at: 2, total: 3, text: "Test" });
-    // No step marked in progress: the next one.
-    expect(nowOf({ ...working, plan: [{ text: "PR", status: "pending" }] }, undefined)).toEqual({ kind: "step", at: 2, total: 2, text: "PR" });
-    expect(nowOf({ ...again, report: "## Rotation fixed\n\nTwo causes." }, undefined)).toMatchObject({ kind: "report", text: "Rotation fixed", report: { round: 2 } });
-    expect(nowOf({ ...again, report: "---\n**#12: merge it**\n\nTwo causes." }, undefined)).toMatchObject({ kind: "report", text: "#12: merge it" });
-    // Every step done and nothing ahead: its last report, if it has one.
-    expect(nowOf({ ...reopened, plan: [] }, undefined)).toMatchObject({ kind: "report", text: "Fixed." });
-    expect(nowOf(detail(), undefined)).toBeUndefined();
+    expect(needOf(asks, undefined, choice)).toEqual({ kind: "choice", text: "A or B?" });
+    expect(needOf(asks, undefined, { ...choice, state: "picked", picked: [0] })).toBeUndefined();
+    expect(needOf(again, "Merge #3")).toEqual({ kind: "ask", text: "Merge #3" });
+    expect(needOf(working, undefined)).toBeUndefined();
+    expect(needOf(again, undefined)).toBeUndefined();
   });
 });

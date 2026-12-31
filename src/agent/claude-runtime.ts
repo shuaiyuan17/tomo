@@ -69,6 +69,7 @@ export interface ClaudeOpenRequest {
   onMcpElicitation: NonNullable<SessionContext["onMcpElicitation"]>;
   /** Late-bound: reads the session this request opens. */
   undeliveredReply: NonNullable<SessionContext["undeliveredReply"]>;
+  movedToBackground: NonNullable<SessionContext["movedToBackground"]>;
   backgroundLaunchDenial: NonNullable<SessionContext["backgroundLaunchDenial"]>;
   spawnDenial: NonNullable<SessionContext["spawnDenial"]>;
   /** Late-bound: marks the session this request opens. */
@@ -143,6 +144,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       ...(request.noteSandboxedCall ? { noteSandboxedCall: request.noteSandboxedCall } : {}),
       onMcpElicitation: request.onMcpElicitation,
       undeliveredReply: request.undeliveredReply,
+      movedToBackground: request.movedToBackground,
       backgroundLaunchDenial: request.backgroundLaunchDenial,
       spawnDenial: request.spawnDenial,
       onCompacted: request.onCompacted,

@@ -7,6 +7,7 @@
  */
 import { log } from "../../logger.js";
 import { ownerT } from "../../i18n/index.js";
+import { isGroupSessionKey } from "../../sessions/keys.js";
 import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { type TaskBackend } from "./backend.js";
@@ -33,6 +34,8 @@ export interface TaskInputHost extends ServiceHost {
   schedule(): void;
   /** queued → active past the slot cap: the owner's words never wait for a slot. */
   startTask(id: string, reason: string): boolean;
+  /** Its turn in flight takes new input at its next tool call. */
+  takesMidTurnInput(id: string): boolean;
   transition(id: string, event: SubsessionEvent, opts?: TransitionOptions): TransitionOutcome;
 }
 
@@ -193,6 +196,7 @@ export class TaskInput {
   ): TransitionOutcome {
     const now = this.host.now();
     let answerSeq: number | undefined;
+    let seq = 0;
     let endsOwnerWait = false;
     const outcome = this.host.transition(id, event, {
       reason: event === "owner_message" ? "a message from the owner" : "a message from the main session",
@@ -210,6 +214,7 @@ export class TaskInput {
         // The patch sees the status after the transition; the guard saw it before.
         if (endsOwnerWait) answerSeq = r.nextInputSeq;
         if (answeredAsk) (r.updates ??= []).push({ at: now, text: ownerT("subsessions")("askAnswered"), kind: "release" });
+        seq = r.nextInputSeq;
         appendInput(r, prompt(r, answeredAsk), origin);
         // The owner's word: the wall-clock cap counts from here again. A note
         // the main session wrote itself is not their word.
@@ -227,6 +232,7 @@ export class TaskInput {
     // with the task's next turn, as does everything after it.
     const running = answerSeq !== undefined ? this.host.inflight.get(id) : undefined;
     if (running && answerSeq !== undefined) running.joinsBefore = Math.min(running.joinsBefore ?? Infinity, answerSeq);
+    this.noteWaiting(outcome.record, seq, origin);
     if (outcome.record.status !== "queued") {
       this.host.kick(id);
       return outcome;
@@ -250,5 +256,14 @@ export class TaskInput {
       this.host.armRegistryRecheck();
     }
     return { ...outcome, record: this.host.safeGet(id) ?? outcome.record };
+  }
+
+  /** Input for the turn in flight: what that turn waits on may give way to it. Not for what a group passes to its own task. */
+  private noteWaiting(record: SubsessionRecord, seq: number, origin: InputOrigin): void {
+    const { id, sessionKey, parentKey } = record;
+    const turn = this.host.inflight.get(id);
+    if (!turn || (isGroupSessionKey(parentKey) && !(origin.from === "owner" && origin.source === "panel"))) return;
+    this.deps.messageWaits?.(sessionKey, () => this.host.inflight.get(id) === turn && turn.through < seq
+      && seq < (turn.joinsBefore ?? Infinity) && this.host.takesMidTurnInput(id));
   }
 }

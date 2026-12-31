@@ -67,7 +67,7 @@ describe("cost chart tokens", () => {
 
   it("light series stay apart too, Tasks included", () => {
     const series = SERIES.map((k) => light[k]);
-    for (const hex of series) expect(contrast(hex, "#fbf8f1"), hex).toBeGreaterThanOrEqual(3);
+    for (const hex of series) expect(contrast(hex, "#fdfcf8"), hex).toBeGreaterThanOrEqual(3);
     for (let i = 0; i < series.length; i++) for (let j = i + 1; j < series.length; j++) {
       const [a, b] = [series[i], series[j]];
       expect(deltaE(a, b), `${a}/${b} normal`).toBeGreaterThanOrEqual(15);

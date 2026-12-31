@@ -14,6 +14,8 @@ export interface CostRow {
   jobName?: string;
   /** `task` / `task-relay` rows: the sub-session the turn was for. */
   taskId?: string;
+  /** `task` rows: whom the task reported to then (UsageLedgerRow.parentKey). */
+  parentKey?: string;
   trigger?: string;
   costUsd: number;
   durationMs?: number;
@@ -50,6 +52,17 @@ const optNum = (v: unknown): number | undefined => (typeof v === "number" && Num
 const optStr = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 const wellFormedTaskId = (v: unknown): string | undefined => (typeof v === "string" && isWellFormedTaskId(v) ? v : undefined);
 
+/** The sub-session a row is about and, on its own turns, the conversation it worked for. */
+function taskOf(raw: Partial<UsageLedgerRow>, sessionKey: string, source: UsageSource): Pick<CostRow, "taskId" | "parentKey"> {
+  if (source !== "task") {
+    const relayed = source === "task-relay" ? wellFormedTaskId(raw.taskId) : undefined;
+    return relayed ? { taskId: relayed } : {};
+  }
+  const taskId = taskIdFromSessionKey(sessionKey);
+  const parentKey = optStr(raw.parentKey);
+  return { ...(taskId && { taskId }), ...(parentKey && { parentKey }) };
+}
+
 /** One parsed line, or undefined for a torn, corrupt or foreign one. */
 export function toCostRow(line: string): CostRow | undefined {
   let raw: Partial<UsageLedgerRow>;
@@ -57,8 +70,7 @@ export function toCostRow(line: string): CostRow | undefined {
   if (!raw || typeof raw !== "object" || typeof raw.ts !== "number" || !Number.isFinite(raw.ts) || typeof raw.sessionKey !== "string") return undefined;
   const source = readSource(raw, raw.sessionKey);
   const row: CostRow = { ts: raw.ts, sessionKey: raw.sessionKey, source, category: usageCategory(source), costUsd: num(raw.costUsd) };
-  const taskId = source === "task" ? taskIdFromSessionKey(raw.sessionKey) : source === "task-relay" ? wellFormedTaskId(raw.taskId) : undefined;
-  if (taskId) row.taskId = taskId;
+  Object.assign(row, taskOf(raw, raw.sessionKey, source));
   const jobId = optStr(raw.jobId); if (jobId) row.jobId = jobId;
   const jobName = optStr(raw.jobName); if (jobName) row.jobName = jobName;
   const trigger = optStr(raw.trigger); if (trigger) row.trigger = trigger;

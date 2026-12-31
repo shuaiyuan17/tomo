@@ -354,7 +354,7 @@ describe("Cost report: every list at once", () => {
       row("2026-10-20T08:00:00-07:00", 9, { sessionKey: "task:c1", source: "task", taskId: "c1", cloud: true }),
       row("2026-11-15T09:00:00-08:00", 7, { sessionKey: "task:c2", source: "task", taskId: "c2", cloud: true }),
     ]);
-    const groupOf = (key: string) => (key === "telegram:-1" ? key : key === "task:t1" ? "telegram:-2" : undefined);
+    const groupOf = ({ sessionKey: key }: { sessionKey: string }) => (key === "telegram:-1" ? key : key === "task:t1" ? "telegram:-2" : undefined);
     const options = { describeSession: (key: string) => ({ ...(key.startsWith("telegram") ? { id: `w-${key}` } : {}), label: key, kind: key.startsWith("dm:") ? "dm" as const : "group" as const }),
       groupOf, dailyBudgets: new Map([["telegram:-3", 5], ["telegram:-1", 2]]), top: 4 };
     // A range before the glance: rows in one, the other, or both.

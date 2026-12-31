@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import type { WebCost, WebCostDay, WebCostModel, WebCostSplit, WebCostTurn } from "../src/web/protocol.js";
-import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, modelRows, pickDay, quotaWindows, resetsIn, shareText, turnMeta, turnTitle, usd,
+import type { WebCost, WebCostDay, WebCostModel, WebCostPlace, WebCostSplit, WebCostTask, WebCostTurn } from "../src/web/protocol.js";
+import { addDays, bin, calendarStart, calendarWeeks, comparison, costHash, costView, cronLines, modelLine, modelRows, monthLabels, partOf, placeName, shareText, spanOf, taskLines, turnLines, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
-import { Columns, Est, Heatmap, Ranked } from "../web/src/cost-charts.js";
+import { Columns, Est, Heatmap } from "../web/src/cost-charts.js";
 import { ModelList, type OpenModels } from "../web/src/cost-models.js";
-import { CloudCard } from "../web/src/cost-page.js";
+import { MadeOf } from "../web/src/cost-parts.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
 
 const split = { you: 0, background: 0, scheduled: 0, tasks: 0 } satisfies WebCostSplit;
@@ -48,25 +48,59 @@ describe("By model", () => {
       .toEqual(["claude-sonnet-5", "claude-sonnet-5[1m]", "Opus 5.5", "openai/gpt-x"]);
   });
 
+  it("names the models that did most of the work in one line", () => {
+    expect(modelLine(costOf([model("claude-opus-5-5", 60), model("claude-haiku-5-5", 39.5), model("claude-sonnet-5-5", 0.5)]), 3)).toBe("Opus 5.5 60% · Haiku 5.5 40%");
+    expect(modelLine(costOf([]), 3)).toBe("");
+  });
+
   it("says a small share is under 1%, and 0% only of nothing", () => {
     expect([shareText(1, 3), shareText(0.1, 100), shareText(0, 100), shareText(0, 0)]).toEqual(["33%", "<1%", "0%", "0%"]);
   });
 });
 
 describe("Cost page helpers", () => {
-  it("routes #study/cost/<date> and sits with what is running, between Cron and Machine", () => {
+  it("sits with what is running, between Cron and Machine", () => {
     expect(STUDY_PAGES.slice(STUDY_PAGES.indexOf("cron"), STUDY_PAGES.indexOf("cron") + 3)).toEqual(["cron", "cost", "machine"]);
-    expect(viewFromHash(costDayHash("2026-11-14"))).toBe("cost");
-    expect(focusFromHash(costDayHash("2026-11-14"))).toBe("2026-11-14");
-    expect(costDayHash(null)).toBe("#study/cost");
   });
 
-  it("opens the day the link names, unless it is not a real past day", () => {
-    expect(pickDay("2026-11-02", "2026-11-15")).toBe("2026-11-02");
-    expect(pickDay("2026-11-16", "2026-11-15")).toBe("2026-11-15");
-    expect(pickDay("2026-02-30", "2026-11-15")).toBe("2026-11-15");
-    expect(pickDay("cron-job-1", "2026-11-15")).toBe("2026-11-15");
-    expect(pickDay(null, "2026-11-15")).toBe("2026-11-15");
+  it("keeps the time picked and the place open in the address, and reads both back", () => {
+    const today = "2026-11-15", place = "Zm9v-_YmFy0123456789abcdefghijklmnopqrstuvw";
+    for (const view of [{ period: "today", place: null }, { period: "7", place: null }, { period: "30", place }, { period: "2026-11-02", place }, { period: "today", place }] as const) {
+      const hash = costHash(view);
+      expect(viewFromHash(hash), hash).toBe("cost");
+      expect(costView(focusFromHash(hash), today), hash).toEqual(view);
+    }
+    expect(costHash({ period: "today", place: null })).toBe("#study/cost");
+  });
+
+  it("opens on the day the address names, unless it is not a real past day", () => {
+    const period = (focus: string | null) => costView(focus, "2026-11-15").period;
+    expect(period("2026-11-02")).toBe("2026-11-02");
+    for (const other of ["2026-11-15", "2026-11-16", "2026-02-30", "cron-job-1", "", null]) expect(period(other), String(other)).toBe("today");
+  });
+
+  it("spans a day, or 7 or 30 days up to today", () => {
+    expect((["today", "7", "30", "2026-11-02"] as const).map((period) => spanOf(period, "2026-11-15")))
+      .toEqual([["2026-11-15", "2026-11-15"], ["2026-11-09", "2026-11-15"], ["2026-10-17", "2026-11-15"], ["2026-11-02", "2026-11-02"]]);
+  });
+
+  it("says a month over the week it starts in, and leaves the first week's out where the next one starts another", () => {
+    const labels = (today: string) => monthLabels(calendarWeeks(Array.from({ length: 80 }, (_, i) => dayOf(addDays(today, i - 79), 1)), today));
+    // Ten weeks from Monday, October 26: "Oct" would run into "Nov" over the next column.
+    expect(labels("2026-12-31")).toEqual([null, "Nov", null, null, null, null, "Dec", null, null, null]);
+    expect(labels("2026-11-15")).toEqual(["Sep", null, null, null, "Oct", null, null, null, "Nov", null]);
+  });
+
+  it("compares a day with a typical one, and 7 or 30 days with as many before them only where all of those were recorded", () => {
+    const days = Array.from({ length: 40 }, (_, i) => dayOf(addDays("2026-11-15", i - 39), 10));
+    const calendar = { days, glance: { typicalDay: { costUsd: 10, days: 30 } } } as unknown as WebCost;
+    const cost = (from: string, costUsd: number) => ({ from, totals: { costUsd } }) as WebCost;
+    expect(comparison("today", cost("2026-11-15", 17), calendar)).toBe("1.7× a typical day");
+    expect(comparison("7", cost("2026-11-09", 91), calendar)).toBe("30% more than the 7 days before");
+    expect(comparison("7", cost("2026-11-09", 35), calendar)).toBe("50% less than the 7 days before");
+    expect(comparison("7", cost("2026-11-09", 71), calendar)).toBe("About the same as the 7 days before");
+    expect(comparison("30", cost("2026-10-17", 300), calendar)).toBeUndefined();
+    expect(comparison("7", cost("2026-11-09", 91), { ...calendar, days: days.map((d) => d.date === "2026-11-05" ? { ...d, overcounted: true } : d) })).toBeUndefined();
   });
 
   it("lays ten Monday-to-Sunday weeks out to today, leaving later days empty", () => {
@@ -81,47 +115,47 @@ describe("Cost page helpers", () => {
 
   it("formats the figures", () => {
     expect([usd(0), usd(0.001), usd(3.456), usd(87.4), usd(2476.2), usd(12, true)]).toEqual(["$0", "<$0.01", "$3.46", "$87", "$2,476", "$12.00"]);
-    expect([duration(undefined), duration(9_400), duration(552_000), duration(3_900_000)]).toEqual([undefined, "9s", "9m 12s", "1h 5m"]);
+    // Under a hundred dollars in all, parts to the cent, so they are seen to add up.
+    expect([partOf(12.5, 99), partOf(12.5, 100)]).toEqual(["$12.50", "$13"]);
     expect([bin(0), bin(10), bin(60), bin(250)]).toEqual([0, 1, 3, 5]);
     expect([versusTypical(87, 52), versusTypical(30, 50), versusTypical(50, 52), versusTypical(5, undefined)])
       .toEqual(["1.7× a typical day", "40% below a typical day", "About a typical day", undefined]);
-    expect([dayEyebrow("2026-11-15", "2026-11-15"), dayEyebrow("2026-11-14", "2026-11-15"), dayEyebrow("2026-10-31", "2026-11-15")]).toEqual(["Today so far", "Yesterday", "That day"]);
-    expect(busiestHour(Array.from({ length: 24 }, (_, hour) => ({ hour, costUsd: hour === 11 ? 9 : 1, turns: 1, byCategory: split })))).toBe(11);
-    expect(busiestHour([])).toBeUndefined();
   });
 
-  it("names a turn by its trigger, else by what started it", () => {
+  it("names a turn by its trigger, else by what started it, with its time in one day and its date in more", () => {
     expect(turnTitle(turn({ trigger: "Should I create the GitHub repo?" }))).toBe("Should I create the GitHub repo?");
     expect(turnTitle(turn({ category: "scheduled", source: "cron", jobName: "Morning brief" }))).toBe("Morning brief");
     expect(turnTitle(turn({ category: "background", source: "background" }))).toBe("Background work finished");
-    // The words a task's turn starts from are the model's, and name it by its id: its title stands there instead.
-    const relay = turn({ category: "background", source: "task-relay", taskId: "s2", trigger: "Sub-session s2 (Fix the docs) finished" }), tasks = [{ id: "s2", label: "Fix the docs" }];
-    expect(turnTitle(relay, tasks)).toBe("For “Fix the docs”");
-    expect(turnMeta(relay, tasks)).toContain("For “Fix the docs”");
-    expect(turnTitle(relay)).toBe("For sub-sessions");
-    expect(turnTitle(turn({ source: "task", taskId: "s2", trigger: "Task s2: Fix the docs" }))).toBe("Sub-session turn");
-    expect(turnTitle(turn({ source: "task", taskId: "s2", trigger: "Lead with the install page" }))).toBe("Lead with the install page");
-    expect(turnMeta(turn({ durationMs: 20_000, tools: 5 }))).toBe("You · Shuai (DM) · 20s · 5 tools");
-    expect(turnMeta(turn({ session: { label: "Book club", kind: "group" }, tools: 1, backfilled: true }))).toBe("You · Book club · 1 tool · from the activity log");
+    const topTurns = [turn({ ts: Date.parse("2026-11-15T09:05:00Z"), trigger: "Hello", costUsd: 2 })];
+    expect(turnLines({ topTurns, days: [dayOf("2026-11-15", 2)], timeZone: "UTC" })).toMatchObject([{ name: "Hello", detail: "9:05 AM", value: 2 }]);
+    expect(turnLines({ topTurns, days: [dayOf("2026-11-14", 0), dayOf("2026-11-15", 2)], timeZone: "UTC" })).toMatchObject([{ detail: "Nov 15" }]);
   });
 
-  it("shows only the plan-wide 5-hour and 7-day windows that carry a percentage", () => {
-    expect(quotaWindows([
-      { window: "seven_day_opus", group: "weekly", scoped: true, percent: 72 },
-      { window: "seven_day::", group: "weekly", percent: 61 },
-      { window: "five_hour::", group: "session", percent: 34 },
-    ]).map((w) => [w.title, w.window.percent])).toEqual([["5-hour", 34], ["7-day", 61]]);
-    // A rate_limit_event sample names its window and carries no group.
-    expect(quotaWindows([{ window: "five_hour", percent: 91 }]).map((w) => w.title)).toEqual(["5-hour"]);
-    expect(quotaWindows([{ window: "seven_day", group: "weekly" }])).toEqual([]);
-    const now = Date.parse("2026-11-15T12:00:00Z");
-    expect(resetsIn("2026-11-15T14:14:00Z", now)).toBe("resets in 2h 14m");
-    expect(resetsIn("2026-11-15T11:00:00Z", now)).toBeUndefined();
-    expect(resetsIn(undefined, now)).toBeUndefined();
+  it("names places, sub-sessions and jobs in words, never by an id, and the lines add up to what they are of", () => {
+    const place = (kind: WebCostPlace["kind"], label = "Server's word") => placeName({ kind, label });
+    expect([place("main"), place("other"), place("cleared"), place("project", "House move"), place("group", "Book club")])
+      .toEqual(["Main conversation", "Other conversations", "Cleared sub-sessions", "House move", "Book club"]);
+    const task = (id: string, costUsd: number, title?: string): WebCostTask => ({ id, label: `${id} · x`, ...(title ? { title } : {}), costUsd, selfCostUsd: costUsd, relayCostUsd: 0, turns: 1 });
+    const lines = taskLines({ tasks: { list: [task("s4", 5), task("s2", 3, "Compare the movers"), task("s9", 1)], selfCostUsd: 9, relayCostUsd: 0, unattributedRelayCostUsd: 0.5 } });
+    expect(lines.map(({ name, value }) => [name, value])).toEqual([["Compare the movers", 3], ["2 with their records cleared", 6], ["For several at once", 0.5]]);
+    expect(cronLines({ crons: [{ jobId: "j1", name: "Morning brief", costUsd: 2, runs: 3 }, { jobId: null, name: "Other scheduled", costUsd: 1, runs: 1 }] }).map(({ name, detail }) => [name, detail]))
+      .toEqual([["Morning brief", "3 runs"], ["Scheduled turn", "1 run"]]);
   });
 });
 
 describe("Cost charts", () => {
+  it("rings the days of a longer range, and marks no day of it as picked", () => {
+    const days = Array.from({ length: 10 }, (_, i) => dayOf(addDays("2026-11-06", i), 5));
+    const html = renderToStaticMarkup(createElement(Heatmap, { days, today: "2026-11-15", selected: "", range: ["2026-11-09", "2026-11-15"], onSelect: () => {} }));
+    expect(html.match(/ring-1 /g)).toHaveLength(7);
+    expect(html).not.toContain('aria-pressed="true"');
+  });
+
+  it("says what a total is made of, leaving out what cost nothing", () => {
+    const html = renderToStaticMarkup(createElement(MadeOf, { split: { you: 12.25, background: 0, scheduled: 1.5, tasks: 4 } }));
+    expect([...html.matchAll(/<li.*?<\/li>/g)].map(([li]) => li.replace(/<[^>]*>/g, "").trim())).toEqual(["Conversation $12.25", "Scheduled $1.50", "Sub-sessions $4.00"]);
+  });
+
   it("draws over-counted days dashed, unrecorded days as blanks that cannot be picked, and marks the picked day", () => {
     const days = [dayOf("2026-09-07", 0, { recorded: false }), dayOf("2026-09-08", 400, { overcounted: true }), dayOf("2026-11-14", 30), dayOf("2026-11-15", 87)];
     const html = renderToStaticMarkup(createElement(Heatmap, { days, today: "2026-11-15", selected: "2026-11-14", onSelect: () => {} }));
@@ -135,7 +169,7 @@ describe("Cost charts", () => {
   });
 
   it("stacks columns per series and labels each one for a screen reader", () => {
-    const html = renderToStaticMarkup(createElement(Columns, { columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [4, 1, 0] }, { key: "10", label: "10", title: "10:00–11:00", parts: [0, 0, 0] }],
+    const html = renderToStaticMarkup(createElement(Columns, { label: "Cost by hour", columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [4, 1, 0] }, { key: "10", label: "10", title: "10:00–11:00", parts: [0, 0, 0] }],
       colors: ["red", "green", "blue"], names: ["You", "Background", "Scheduled"] }));
     expect(html).toContain('aria-label="9:00–10:00: $5.00"');
     expect(html).toContain('aria-label="10:00–11:00: $0"');
@@ -143,7 +177,7 @@ describe("Cost charts", () => {
   });
 
   it("sits the lowest positive segment flush on the axis even when series 0 is zero", () => {
-    const html = renderToStaticMarkup(createElement(Columns, { columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [0, 5, 2] }],
+    const html = renderToStaticMarkup(createElement(Columns, { label: "Cost by hour", columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [0, 5, 2] }],
       colors: ["red", "green", "blue"], names: ["You", "Background", "Scheduled"] }));
     const bars = [...html.matchAll(/<span class="bar [^"]*" style="([^"]*)"/g)].map(([, s]) => s);
     expect(bars).toHaveLength(2);
@@ -152,7 +186,7 @@ describe("Cost charts", () => {
   });
 
   it("grows each column as one piece from the axis (its parts do not grow each on their own, floating free)", () => {
-    const host = renderToStaticMarkup(createElement(Columns, { columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [4, 1, 2] }, { key: "10", label: "10", title: "10:00–11:00", parts: [3, 0, 0] }],
+    const host = renderToStaticMarkup(createElement(Columns, { label: "Cost by hour", columns: [{ key: "9", label: "9", title: "9:00–10:00", parts: [4, 1, 2] }, { key: "10", label: "10", title: "10:00–11:00", parts: [3, 0, 0] }],
       colors: ["red", "green", "blue"], names: ["You", "Background", "Scheduled"] }));
     expect(host.match(/data-slot="column-stack" class="vgrow /g)).toHaveLength(2);
     expect(host.match(/\bvgrow\b/g)).toHaveLength(2);
@@ -160,25 +194,9 @@ describe("Cost charts", () => {
     expect(host).toMatch(/data-slot="column-stack"[^>]*>(<span class="bar [^>]*><\/span>){3}<\/span>/);
   });
 
-  it("ranks rows against the largest", () => {
-    const html = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "Morning brief", value: 40, note: "30 runs" }, { name: "Water", value: 10 }] }));
-    expect(html).toMatch(/Morning brief<\/span><span[^>]*>30 runs<\/span>/);
-    expect(html).toContain("width:100%");
-    expect(html).toContain("width:25%");
-    // A row reads name, what is said of it, then its figure, wherever the grid puts them.
-    const detailed = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "s1", value: 3, detail: "2 turns" }] }));
-    expect(detailed.split(/<[^>]*>/).filter(Boolean).join("|")).toBe("s1|2 turns|$3.00");
-  });
-
   it("marks an estimate with a chip that is a fill, with no edge", () => {
     const classes = /class="([^"]*)"/.exec(renderToStaticMarkup(createElement(Est)))![1].split(" ");
     expect(classes).toContain("bg-fill");
     expect(classes.filter((name) => /^(?:border|ring|shadow)/.test(name))).toEqual([]);
   });
-});
-
-it("the cloud tasks card says the money is billed, not estimated", () => {
-  const html = renderToStaticMarkup(createElement(CloudCard, { range: "7", cloud: { costUsd: 12.4, list: [{ id: "s2", label: "Fix the docs", costUsd: 12.4 }] } }));
-  expect(html).toContain("$12.40 billed to your API key");
-  expect(html).toContain("Fix the docs");
 });

@@ -287,7 +287,8 @@ describe("sub-sessions through the Agent", () => {
     }
     const rows = ledger();
     expect(rows.filter((r) => r.sessionKey === "task:s1").length).toBeGreaterThan(0);
-    for (const r of rows.filter((x) => x.sessionKey === "task:s1")) expect(r).toMatchObject({ source: "task", taskId: "s1" });
+    for (const r of rows.filter((x) => x.sessionKey === "task:s1")) expect(r).toMatchObject({ source: "task", taskId: "s1", parentKey: "dm:alex" });
+    expect(rows.filter((r) => r.sessionKey === "dm:alex" && "parentKey" in r)).toEqual([]);
     // The report rides the merged message wake, which is for the session's notes, not one task.
     expect(rows.some((r) => r.sessionKey === "dm:alex" && r.source === "task-relay")).toBe(true);
     await agent.stop();

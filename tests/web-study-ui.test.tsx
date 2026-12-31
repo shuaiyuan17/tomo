@@ -4,9 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { WebTodos } from "../src/web/protocol.js";
-import { Section } from "../web/src/cost-charts.js";
 import { Todos } from "../web/src/study-todos.js";
 import { avatarMark } from "../web/src/study-ui.js";
 
@@ -22,11 +20,6 @@ let root: Root;
 let host: HTMLElement;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-
-it("the cost page's sections stand on the paper, under a heading with what is said of it beside", () => {
-  const html = renderToStaticMarkup(createElement(Section, { title: "Title", aside: "aside", children: "body" }));
-  expect(html).toMatch(/<section aria-label="Title"[^>]*><div[^>]*><h2[^>]*>Title<\/h2><span[^>]*>aside<\/span><\/div>body<\/section>/);
-});
 
 it("the Todos page takes its gutter from the kit, and says so when nothing is open", async () => {
   const todos: WebTodos = { items: [], openTotal: 0, recent: [], moreResolved: false, limits: { maxOpen: 20, maxSnoozes: 3 } };

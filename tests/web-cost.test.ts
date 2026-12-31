@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebData } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
+import { SpaceStore } from "../src/spaces/store.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { webSessionId } from "../src/web/owner.js";
 import { usageDataDir } from "../src/usage/dir.js";
@@ -117,6 +118,113 @@ describe("GET /api/v1/cost", () => {
     expect([forged.status, forged.text]).toEqual([401, '{"error":"authentication_required"}']);
     expect((data as unknown as { ledger?: object }).ledger).toBeUndefined();
     expect((await call("/api/v1/cost")).status).toBe(200);
+  });
+});
+
+describe("GET /api/v1/cost, place by place", () => {
+  const RANGE = "from=2026-11-01&to=2026-11-15";
+  const at = (day: number, hour = 10) => `2026-11-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:00:00+09:00`;
+  const GROUP = "telegram:-1";
+  const write = (rows: UsageLedgerRow[], file = "2026-11.ndjson") => writeFileSync(join(usage, file), rows.map((r) => JSON.stringify(r) + "\n").join(""));
+  const read = async (query = RANGE) => JSON.parse((await call(`/api/v1/cost?${query}`)).text) as WebCost;
+  const places = (cost: WebCost) => cost.places!.map((p) => [p.label, p.kind, p.costUsd] as const);
+  const task = (id: string, day: number, costUsd: number, extra: Partial<UsageLedgerRow> = {}) => row(at(day), costUsd, { sessionKey: `task:${id}`, source: "task", taskId: id, ...extra });
+  const relay = (id: string, day: number, key: string, costUsd = 0) => row(at(day, 20), costUsd, { sessionKey: key, source: "task-relay", taskId: id });
+  let spaces: SpaceStore;
+  let tasks: SubsessionStore;
+  beforeEach(() => {
+    spaces = new SpaceStore(root);
+    spaces.create("House move", undefined, "", true);
+    spaces.create("French practice");
+    mkdirSync(join(root, "data"), { recursive: true });
+    tasks = new SubsessionStore(join(root, "data", "subsessions.json"));
+  });
+
+  it("adds up to the total: every conversation with the sub-sessions it started, cloud tasks apart", async () => {
+    tasks.create({ parentKey: "space:c1", title: "Compare the movers", brief: "b" });
+    tasks.create({ parentKey: GROUP, title: "Book the hut", brief: "b" });
+    write([
+      row(at(2), 1), row(at(2), 0.5, { source: "heartbeat" }), row(at(3), 2, { sessionKey: "space:c1" }), row(at(3), 0.25, { sessionKey: "space:c2" }),
+      row(at(4), 3, { sessionKey: GROUP, source: "group" }), row(at(4), 0.125, { sessionKey: "telegram:77", source: "owner" }),
+      task("s1", 5, 4, { parentKey: "space:c1" }), relay("s1", 5, "space:c1", 0.5), task("s2", 6, 5, { parentKey: GROUP }),
+      task("s1", 7, 100, { parentKey: "space:c1", cloud: true }),
+    ]);
+    const cost = await read();
+    expect(places(cost)).toEqual([["Test group", "group", 8], ["House move", "project", 6.5], ["Main conversation", "main", 1.5], ["French practice", "space", 0.25], ["Other conversations", "other", 0.125]]);
+    expect(cost.places!.reduce((sum, p) => sum + p.costUsd, 0)).toBe(cost.totals.costUsd);
+    expect(cost.cloud).toEqual({ costUsd: 100, list: [{ id: "s1", label: expect.any(String), title: "Compare the movers", costUsd: 100 }] });
+    expect(cost.groups).toEqual([expect.objectContaining({ label: "Test group", costUsd: 8 })]);
+  });
+
+  it("answers for one place alone, whose figures are its row's, and refuses an id nothing was spent under", async () => {
+    tasks.create({ parentKey: "space:c1", title: "Compare the movers", brief: "b" });
+    write([row(at(2), 1, { trigger: "mine" }), row(at(3), 2, { sessionKey: "space:c1", trigger: "the project's" }), task("s1", 5, 4, { parentKey: "space:c1" }), row(at(5), 3, { sessionKey: GROUP, source: "group" })]);
+    const all = await read();
+    for (const place of all.places!) {
+      const one = await read(`${RANGE}&place=${place.id}`);
+      expect([one.totals.costUsd, one.days.reduce((sum, d) => sum + d.costUsd, 0), one.places], place.label).toEqual([place.costUsd, place.costUsd, [place]]);
+    }
+    const project = await read(`${RANGE}&place=${all.places!.find((p) => p.kind === "project")!.id}`);
+    expect(project.tasks.list).toEqual([expect.objectContaining({ id: "s1", title: "Compare the movers", costUsd: 4 })]);
+    expect(project.topTurns.map((t) => t.trigger)).toEqual([undefined, "the project's"]);
+    expect(project.groups).toEqual([]);
+    // Nothing spent in the range is an answer of nothing; an id that was never a place is refused.
+    const group = all.places!.find((p) => p.kind === "group")!.id;
+    expect((await read(`from=2026-11-14&to=2026-11-15&place=${group}`)).totals.costUsd).toBe(0);
+    for (const id of ["nonsense", "space:c1", webSessionId("space:c9"), "%00"]) {
+      const res = await call(`/api/v1/cost?place=${id}`);
+      expect([id, res.status, res.text]).toEqual([id, 404, '{"error":"place_not_found"}']);
+    }
+  });
+
+  it("leaves a moved task's cost where it was when it was spent; an old row without that goes by the task's record", async () => {
+    tasks.create({ parentKey: "space:c1", title: "Compare the movers", brief: "b" });
+    write([task("s1", 2, 4, { parentKey: "dm:owner" }), task("s1", 3, 1, { parentKey: "space:c1" }), task("s1", 1, 0.5)]);
+    expect(places(await read())).toEqual([["Main conversation", "main", 4], ["House move", "project", 1.5]]);
+  });
+
+  it("places an old row whose task has no record left by who passed its report on then, else with the cleared ones", async () => {
+    write([
+      task("s50", 2, 4), relay("s50", 2, "space:c1"),
+      // Moved between two reports: each part by the report that came after it.
+      task("s51", 2, 8), relay("s51", 3, GROUP), task("s51", 4, 16), relay("s51", 5, "space:c2"), task("s51", 6, 32),
+      task("s52", 2, 2),
+    ]);
+    const cost = await read();
+    expect(places(cost)).toEqual([["French practice", "space", 48], ["Test group", "group", 8], ["House move", "project", 4], ["Cleared sub-sessions", "cleared", 2]]);
+    expect(cost.tasks.list.every((t) => !("title" in t))).toBe(true);
+    // The report can be after the range asked for, in the next month's file.
+    write([task("s60", 1, 1, { ts: Date.parse("2026-10-20T10:00:00+09:00") })], "2026-10.ndjson");
+    write([relay("s60", 2, "space:c1")]);
+    expect(places(await read("from=2026-10-19&to=2026-10-21"))).toEqual([["House move", "project", 1]]);
+  });
+
+  it("gives a renamed space its name now, and keeps a deleted one as a row of its own, marked", async () => {
+    write([row(at(2), 1, { sessionKey: "space:c1" }), row(at(2), 2, { sessionKey: "space:c2" })]);
+    spaces.update("c1", { title: "New flat", icon: "🏠" });
+    spaces.remove("c2");
+    expect((await read()).places).toEqual([
+      { id: webSessionId("space:c2"), kind: "space", label: "French practice", deleted: true, costUsd: 2 },
+      { id: webSessionId("space:c1"), kind: "project", label: "New flat", icon: "🏠", costUsd: 1 },
+    ]);
+  });
+
+  it("still answers, and still adds up, when the list of spaces cannot be read", async () => {
+    write([row(at(2), 1, { sessionKey: "space:c1" }), row(at(2), 2)]);
+    writeFileSync(join(root, "data", "spaces", "spaces.json"), "{ not json");
+    expect(places(await read())).toEqual([["Main conversation", "main", 2], ["Space", "space", 1]]);
+  });
+
+  it("counts the owner's chat from before it had a key of its own as the main conversation", async () => {
+    write([row(at(2), 1), row(at(2), 2, { sessionKey: "telegram:test-owner" })]);
+    expect(places(await read())).toEqual([["Main conversation", "main", 3]]);
+  });
+
+  it("keeps sub-sessions out of the costliest turns when asked to, and in as before when not", async () => {
+    write([row(at(2), 1, { trigger: "mine" }), task("s1", 2, 9), relay("s1", 2, "dm:owner", 3)]);
+    expect((await read()).topTurns.map((t) => t.costUsd)).toEqual([9, 3, 1]);
+    expect((await read(`${RANGE}&topTasks=0`)).topTurns.map((t) => t.costUsd)).toEqual([1]);
+    expect((await call(`/api/v1/cost?${RANGE}&topTasks=x`)).status).toBe(400);
   });
 });
 

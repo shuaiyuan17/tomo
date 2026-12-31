@@ -1,27 +1,11 @@
 /* Chart pieces of the Study's Cost page: plain CSS, no chart library. Colours come from `.viz` in styles.css. */
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState } from "react";
 import type { WebCostDay } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
-import { bin, calendarWeeks, longDay, monthOf, niceMax, shortDay, usd, weekdayName } from "./cost.js";
+import { bin, calendarWeeks, longDay, monthLabels, niceMax, shortDay, usd, weekdayName } from "./cost.js";
 import { i18n, useTranslation } from "./i18n/index.js";
-import { meta, SectionHeading } from "./study-ui.js";
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
-
-/** A section of the page, on the paper itself: its heading, what `aside` says of it beside that, an `action` at the far end, then its rows. */
-export function Section({ title, aside, action, children, className, label }: { title: string; aside?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; label?: string }) {
-  return <section aria-label={label ?? title} className={cn("min-w-0", className)}>
-    <SectionHeading className={action ? "items-center" : undefined} note={<>{aside && <span className="min-w-0 truncate">{aside}</span>}{action && <span className="ml-auto shrink-0">{action}</span>}</>}>{title}</SectionHeading>
-    {children}
-  </section>;
-}
-
-/** A heading inside the picked day, one level under the day's own: the look of the kit's `SectionHeading`, as an h3. */
-export function SubHeading({ note, className, children }: { note?: ReactNode; className?: string; children: ReactNode }) {
-  return <div className={cn("mb-0.5 flex min-w-0 items-baseline gap-2 px-3 text-meta text-muted-foreground", className)}>
-    <h3 className="m-0 min-w-0 truncate text-meta font-medium">{children}</h3>{note}
-  </div>;
-}
 
 /** "Show more" under a list: a line of quiet text, in the rows' gutter. */
 export const moreButton = "mx-3 mt-1 cursor-pointer rounded-md text-meta text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline pointer-coarse:min-h-9";
@@ -33,11 +17,6 @@ export function Est({ className }: { className?: string }) {
     className={cn("ml-1.5 rounded-[5px] bg-fill px-1 py-px align-middle font-sans text-micro font-medium text-muted-foreground uppercase", className)}>{t("est.label")}</span>;
 }
 
-export function Legend({ items, className }: { items: { label: string; color: string; hint?: string }[]; className?: string }) {
-  return <ul className={cn("m-0 flex list-none flex-wrap gap-x-3.5 gap-y-0.5 p-0 text-meta text-muted-foreground", className)}>{items.map((item) =>
-    <li key={item.label} title={item.hint} className="flex items-center gap-1.5"><span className="size-2 rounded-[2px]" style={{ background: item.color }} />{item.label}</li>)}</ul>;
-}
-
 export interface Column { key: string; label: string; title: string; parts: number[] }
 const firstPart = (parts: number[]) => parts.findIndex((p) => p > 0);
 const lastPart = (parts: number[]) => { let last = 0; parts.forEach((p, i) => { if (p > 0) last = i; }); return last; };
@@ -45,9 +24,8 @@ const lastPart = (parts: number[]) => { let last = 0; parts.forEach((p, i) => { 
  * Stacked columns: one baseline, 2px surface gaps between segments, a rounded
  * top, hairline grid, and a tooltip on hover and keyboard focus listing every series.
  */
-export function Columns({ columns, colors, names, height = 150, format = usd, labelEvery }: { columns: Column[]; colors: string[]; names: string[]; height?: number;
-  format?: (v: number) => string; labelEvery?: (index: number) => boolean }) {
-  const { t } = useTranslation("cost");
+export function Columns({ columns, colors, names, height = 150, format = usd, labelEvery, label }: { columns: Column[]; colors: string[]; names: string[]; height?: number;
+  format?: (v: number) => string; labelEvery?: (index: number) => boolean; label: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const { stacks, scale, lines } = useMemo(() => {
     const stacks = columns.map((column) => ({ column, total: sum(column.parts), bottom: firstPart(column.parts), top: lastPart(column.parts) }));
@@ -57,7 +35,7 @@ export function Columns({ columns, colors, names, height = 150, format = usd, la
   const shown = hover != null ? stacks[hover] : undefined;
   const active = shown?.column;
   const activeTotal = shown?.total ?? 0;
-  return <div className="relative" role="group" aria-label={t("byHourLabel")}>
+  return <div className="relative" role="group" aria-label={label}>
     <div className="relative ml-9" style={{ height }}>
       {lines.map((value) => <div key={value} className="absolute right-0 -left-9 flex items-center" style={{ bottom: `${(value / scale) * 100}%`, transform: "translateY(50%)" }}>
         <span className="w-8 pr-1.5 text-right text-micro tabular-nums text-muted-foreground">{format(value)}</span>
@@ -99,22 +77,6 @@ export function Bar({ value, top, color, delay }: { value: number; top: number; 
     style={{ width: `${value > 0 ? Math.max(0.6, (value / top) * 100) : 0}%`, background: color, animationDelay: delay ? `${delay}ms` : undefined }} /></span>;
 }
 
-/**
- * Ranked rows, largest first: a name, the figure at the far end, a thin bar under them.
- * `note` is a word or two after the name (a share); `detail` is a line of its own, never cut with a long name.
- */
-export function Ranked({ rows, color = "var(--series-1)", format = usd, label }: { rows: { /** Where two can have one name. */ id?: string; name: string; value: number; note?: string; detail?: string; swatch?: string; hint?: string }[]; color?: string; format?: (v: number) => string; label?: string }) {
-  const top = Math.max(...rows.map((r) => r.value), 1e-9);
-  // Name, note and detail come before the figure in the document, as they read; the grid puts the figure at the end of the first line.
-  return <ul aria-label={label} className="m-0 list-none p-0">{rows.map((row, index) => <li key={row.id ?? row.name} title={row.hint ?? `${row.name}: ${format(row.value)}`}
-    className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-[7px]">
-    <span className="col-start-1 row-start-1 flex min-w-0 items-baseline gap-2 text-ui"><span className="truncate">{row.name}</span>{row.note && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{row.note}</span>}</span>
-    {row.detail && <span className={cn(meta, "col-start-1 row-start-2 tabular-nums")}>{row.detail}</span>}
-    <span className="col-start-2 row-start-1 text-ui tabular-nums">{format(row.value)}</span>
-    <Bar value={row.value} top={top} color={row.swatch ?? color} delay={index * 30} />
-  </li>)}</ul>;
-}
-
 /** Every other weekday is labelled: Mon, Wed, Fri, Sun. */
 const WEEKDAY_LABELED = [true, false, true, false, true, false, true];
 const OVERCOUNTED = "border border-dashed border-muted-foreground/50";
@@ -129,10 +91,11 @@ function dayTitle(day: WebCostDay): string {
  * Ten weeks, Monday to Sunday, ending with `today`'s week. A day before the
  * ledger started is a faint, unpickable cell; an over-counted one a dashed box.
  */
-export const Heatmap = memo(function Heatmap({ days, today, selected, onSelect }: { days: readonly WebCostDay[]; today: string; selected: string; onSelect: (date: string) => void }) {
+export const Heatmap = memo(function Heatmap({ days, today, selected, range, onSelect }: { days: readonly WebCostDay[]; today: string; selected: string;
+  /** First and last day of a longer range the page shows: its days are ringed, more thinly than a picked one. */ range?: readonly [string, string] | undefined; onSelect: (date: string) => void }) {
   const { t, i18n: language } = useTranslation("cost");
-  const { weeks, hasOvercounted } = useMemo(
-    () => ({ weeks: calendarWeeks(days, today), hasOvercounted: days.some((d) => d.overcounted) }),
+  const { weeks, months, hasOvercounted } = useMemo(
+    () => { const weeks = calendarWeeks(days, today); return { weeks, months: monthLabels(weeks), hasOvercounted: days.some((d) => d.overcounted) }; },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- language.language triggers re-wording of titles on locale switch
     [days, today, language.language],
   );
@@ -140,15 +103,14 @@ export const Heatmap = memo(function Heatmap({ days, today, selected, onSelect }
     <div className="flex gap-[3px]">
       <div className="mr-1 flex flex-col gap-[3px] pt-[18px]" aria-hidden="true">{WEEKDAY_LABELED.map((labeled, i) => <span key={i} className="flex flex-1 items-center text-micro text-muted-foreground">{labeled ? weekdayName(i) : ""}</span>)}</div>
       {weeks.map((week, index) => {
-        const first = week.find(Boolean);
-        const startsMonth = first && (Number(first.date.slice(8)) <= 7 || index === 0);
         return <div key={index} className="flex min-w-0 flex-1 flex-col gap-[3px]">
-          <span className="h-4 text-micro whitespace-nowrap text-muted-foreground" aria-hidden="true">{startsMonth ? monthOf(first.date) : ""}</span>
+          <span className="h-4 text-micro whitespace-nowrap text-muted-foreground" aria-hidden="true">{months[index]}</span>
           {week.map((day, weekday) => !day ? <span key={weekday} className="aspect-square w-full" />
             : !day.recorded ? <span key={weekday} title={dayTitle(day)} data-day={day.date} className="aspect-square w-full rounded-[4px] bg-well" />
             : <button key={weekday} type="button" data-day={day.date} onClick={() => onSelect(day.date)} aria-pressed={selected === day.date}
               title={dayTitle(day)} aria-label={day.overcounted ? t("heatmap.overcountedLabel", { day: longDay(day.date), cost: usd(day.costUsd) }) : t("heatmap.title", { day: longDay(day.date), cost: usd(day.costUsd) })}
-              className={cn("relative aspect-square w-full cursor-pointer rounded-[4px] [scale:var(--grow)] transition-[--grow] outline-offset-2 hover:z-10 hover:[--grow:1.1]", selected === day.date && "z-10 ring-2 ring-foreground ring-offset-2 ring-offset-background",
+              className={cn("relative aspect-square w-full cursor-pointer rounded-[4px] [scale:var(--grow)] transition-[--grow] outline-offset-2 hover:z-10 hover:[--grow:1.1]", selected === day.date ? "z-10 ring-2 ring-foreground ring-offset-2 ring-offset-background"
+                : range && day.date >= range[0] && day.date <= range[1] && "ring-1 ring-foreground/70 ring-offset-1 ring-offset-background",
                 day.overcounted ? OVERCOUNTED : bin(day.costUsd) === 0 && NOTHING)}
               style={{ background: day.overcounted ? "transparent" : `var(--seq-${bin(day.costUsd)})` }} />)}
         </div>;

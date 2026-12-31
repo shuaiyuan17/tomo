@@ -33,7 +33,7 @@ import type { WebAttachmentKinds } from "../src/web/space-protocol.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
 import { openTomoDb } from "../src/db/index.js";
 import { seedTodos } from "./helpers/web-todos-fixture.js";
-import { seedCostLedger } from "./helpers/cost-fixture.js";
+import { seedCostLedger, seedCostSpaces } from "./helpers/cost-fixture.js";
 import { ONE_PIXEL_PNG } from "./helpers/png.js";
 import { API_HEADERS, startWebService, WEB_TEST_TOKEN, type WebService } from "./helpers/web-http.js";
 
@@ -247,6 +247,11 @@ function seedHome(now: number): void {
   writeFileSync(join(shelf, "Kyoto trip", "itinerary.md"), "# Day 1\n");
   seedTodos(join(mockConfig.tomoHome, "data", "todos"));
   seedCostLedger(mockConfig.tomoHome, { now: COST_NOW, days: 20 });
+  for (const key of seedCostSpaces(mockConfig.tomoHome, { now: COST_NOW })) {
+    store.ensureEntry(key);
+    store.append(key, { role: "user", channel: "web", content: "Hello", timestamp: at(3) });
+    store.append(key, { role: "assistant", channel: "web", content: "Hi.", timestamp: at(2.9) });
+  }
   // A web message the last run took and never settled: interrupted at this start, for the owner to dismiss.
   mkdirSync(join(mockConfig.tomoHome, "data", "web"), { recursive: true });
   writeFileSync(join(mockConfig.tomoHome, "data", "web", "requests.jsonl"),

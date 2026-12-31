@@ -1,169 +1,116 @@
-/* The Study's Cost page: the picked day first, the ten-week calendar that picks it beside it, then the last 7 or 30 days (see docs/web-ui.md). */
-import { memo, useCallback, useEffect, useId, useMemo, useState, type RefCallback } from "react";
-import { AlertCircle, ReceiptText } from "lucide-react";
-import type { WebCost, WebCostLimits } from "../../src/web/protocol.js";
+/* The Study's Cost page: one total for the time picked, with the glance figures and the ten-week calendar, then where it went, place by place (docs/web-ui.md). What is asked for less often folds under "More". */
+import { memo, useCallback, useId, useMemo, useRef, useState, type ReactNode, type RefCallback } from "react";
+import { AlertCircle, CircleDashed, MessageCircle, MessagesSquare, ReceiptText, Users } from "lucide-react";
+import type { WebCost, WebCostPlace } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SelectionPill, selectionContent, thumb } from "@/components/ui/selection-pill";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { addDays, busiestHour, calendarStart, CATEGORIES, categoryOf, clock, costDayHash, dayEyebrow, hourLabel, localDate, longDay, pickDay,
-  quotaWindows, resetsIn, share, shortDay, turnMeta, turnTitle, usd, versusTypical } from "./cost.js";
-import { Columns, Est, Heatmap, Legend, moreButton, Ranked, Section, SubHeading } from "./cost-charts.js";
+import { addDays, calendarStart, comparison, costHash, costView, cronLines, isDay, localDate, modelLine, partOf, pickedDay, placeName, RANGES, shareText, shortDay, spanOf, taskLines, turnLines, usd,
+  type CostPeriod, type CostView } from "./cost.js";
+import { Est, Heatmap, moreButton } from "./cost-charts.js";
 import { ModelList, useOpenModels, type OpenModels } from "./cost-models.js";
-import { MeterRow } from "./meter-row.js";
-import { Empty, gutter, meta, SectionHeading } from "./study-ui.js";
+import { Chevron, Fold, Lines, MadeOf, Trend } from "./cost-parts.js";
+import { SpaceIcon } from "./space-icon.js";
+import { Empty, gutter, meta, rowHover } from "./study-ui.js";
 import { useResource, type Resource } from "./study-data.js";
 import { useWaitShown } from "./motion.js";
-import { i18n, useTranslation } from "./i18n/index.js";
-import { formatDate, formatNumber } from "./i18n/format.js";
+import { useTranslation } from "./i18n/index.js";
+import { formatNumber } from "./i18n/format.js";
 
 // i18n-dynamic: cost:error.*
 
 const ERRORS: Record<string, "error.cost_unavailable" | "error.invalid_range"> = { cost_unavailable: "error.cost_unavailable", invalid_range: "error.invalid_range" };
 /** Calendar request: far enough back for ten Monday-to-Sunday weeks whatever the browser's own date is. */
 const CALENDAR_SPAN_DAYS = 72;
-const TOP_TURNS = 6;
-type Range = "7" | "30";
-const RANGES = ["7", "30"] as const satisfies readonly Range[];
+/** Places listed before "Show more". */
+const PLACES_SHOWN = 8;
+/** The costliest turns listed: of everything, and inside one place. */
+const TURNS = 6, PLACE_TURNS = 4;
+const sectionHeading = cn(gutter, "m-0 mb-1 text-meta font-medium text-muted-foreground");
+/** The total with the glance figures under it, the calendar beside them where there is room. */
+const TOP = cn(gutter, "grid grid-cols-1 gap-x-8 gap-y-5 @min-[560px]/study:grid-cols-[minmax(0,1fr)_276px]");
+/** The total's room: it keeps it while another day or range loads. */
+const TOTAL = "mt-4 min-h-[84px] max-phone:min-h-[76px]";
 
-/** Between two sections of the page. */
-const GAP = "mt-[22px]";
-/** A sentence under a section's heading or its rows. */
-const note = cn(meta, gutter, "m-0");
-/**
- * The top of the page. Wide: the picked day and the glance figures on the left, the calendar beside them,
- * then the day's chart and lists across. In between: the day, then the calendar with the figures beside it.
- * Narrow: one column. The day's parts are cells of this grid (its section is `contents`), so the calendar
- * sits between them while the day stays one region.
- */
-const TOP = cn("grid grid-cols-1 gap-x-4 [grid-template-areas:'hero'_'cal'_'glance'_'body']",
-  "@min-[480px]/study:grid-cols-[300px_minmax(0,1fr)] @min-[480px]/study:[grid-template-areas:'hero_hero'_'cal_glance'_'body_body']",
-  "@min-[640px]/study:grid-cols-[minmax(0,1fr)_276px] @min-[640px]/study:[grid-template-areas:'hero_cal'_'glance_cal'_'body_body']");
-/** The calendar and the glance figures in it. */
-const CAL = cn(GAP, "[grid-area:cal] @min-[640px]/study:mt-0");
-// Wide, at the top of its row: what a taller calendar leaves over is shared between the two rows beside it, half over the figures and half under, not one hole between them and the day's total.
-const GLANCE = cn(GAP, "[grid-area:glance] @min-[640px]/study:self-start");
-
-function Failed({ resource, className }: { resource: Resource<unknown>; className?: string }) {
+function Failed({ code, className }: { code: string; className?: string }) {
   const { t } = useTranslation("cost");
-  if (resource.state !== "error") return null;
-  return <Alert variant="destructive" className={className}><AlertCircle aria-hidden="true" /><AlertDescription>{t(ERRORS[resource.code] ?? "error.other")}</AlertDescription></Alert>;
+  return <Alert variant="destructive" className={className}><AlertCircle aria-hidden="true" /><AlertDescription>{t(ERRORS[code] ?? "error.other")}</AlertDescription></Alert>;
+}
+
+function useCost(period: CostPeriod, today: string, reload: number, top: number, place?: string): Resource<WebCost> {
+  const [from, to] = spanOf(period, today);
+  // Sub-sessions have their own list: among the turns they would only crowd out everything else.
+  return useResource<WebCost>(`/cost?from=${from}&to=${to}&top=${top}&topTasks=0${place ? `&place=${encodeURIComponent(place)}` : ""}`, reload)[0];
 }
 
 export function CostPage({ reload, focus }: { reload: number; focus: string | null }) {
-  const { t } = useTranslation("cost");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `reload` intentionally refreshes today's calendar span
-  const calendarFrom = useMemo(() => addDays(localDate(), -CALENDAR_SPAN_DAYS), [reload]);
-  const [calendar] = useResource<WebCost>(`/cost?from=${calendarFrom}&top=0`, reload);
-  const cal = calendar.state === "ready" ? calendar.value : undefined;
-  const today = cal?.glance.today;
-  const [requested, setRequested] = useState<string | null>(focus);
-  // A link or Back/Forward changing the hash moves the page to that day.
-  useEffect(() => { setRequested(focus); }, [focus]);
-  const selected = today ? pickDay(requested, today) : null;
-  const select = useCallback((date: string) => {
-    setRequested(date);
-    // Replace, not push: picking days is browsing one page, and Back should leave the Study.
-    history.replaceState(history.state, "", window.location.pathname + window.location.search + costDayHash(date === today ? null : date));
-  }, [today]);
-  const [day] = useResource<WebCost>(selected ? `/cost?from=${selected}&to=${selected}&top=${TOP_TURNS}` : null, reload);
-  const [range, setRange] = useState<Range>("7");
-  const [period] = useResource<WebCost>(today ? `/cost?from=${addDays(today, range === "7" ? -6 : -29)}&to=${today}&top=0` : null, reload);
-  const { calendarDays, recordedDays } = useMemo(() => {
-    if (!cal) return { calendarDays: [], recordedDays: 0 };
-    const start = calendarStart(cal.glance.today);
-    const days = cal.days.filter((d) => d.date >= start);
-    return { calendarDays: days, recordedDays: days.filter((d) => d.recorded).length };
-  }, [cal]);
-
-  // The page fades in once its skeleton had shown; the picked day has its own fade, per day.
+  const from = useMemo(() => addDays(localDate(), -CALENDAR_SPAN_DAYS), [reload]);
+  const [calendar] = useResource<WebCost>(`/cost?from=${from}&top=0`, reload);
+  const { t } = useTranslation("cost");
   const fade = useWaitShown(calendar.state === "loading");
   if (calendar.state === "loading") return <CostSkeleton />;
-  if (calendar.state === "error") return <Failed resource={calendar} className="mx-3 w-auto" />;
-  const value = cal!;
-  const quota = value.limits ? <QuotaBar limits={value.limits} /> : null;
-  if (value.recordedSince === null) return <div className={cn(fade && "motion-fade")}>{quota}
-    <div role="status"><Empty icon={<ReceiptText strokeWidth={1.75} />}>
-      <span className="block font-medium text-foreground">{t("empty.heading")}</span><span className="mt-1 block">{t("empty.body")}</span></Empty></div></div>;
+  if (calendar.state === "error") return <Failed code={calendar.code} className="mx-3 w-auto" />;
+  if (calendar.value.recordedSince === null) return <div role="status" className={cn(fade && "motion-fade")}><Empty icon={<ReceiptText strokeWidth={1.75} />}>
+    <span className="block font-medium text-foreground">{t("empty.heading")}</span><span className="mt-1 block">{t("empty.body")}</span></Empty></div>;
+  return <div className={cn("viz", fade && "motion-fade")}><Recorded calendar={calendar.value} view={costView(focus, calendar.value.glance.today)} reload={reload} /></div>;
+}
 
-  return <div className={cn("viz", fade && "motion-fade")}>
-    {quota}
-    {/* In the document the calendar and the glance figures come before the day: Tab reaches them before the day's chart, as on the screen. */}
+/** The page once anything is recorded. What it shows is in its address: the time picked and the place open, so a reload keeps them and Back undoes them. */
+function Recorded({ calendar, view, reload }: { calendar: WebCost; view: CostView; reload: number }) {
+  const { t } = useTranslation("cost");
+  const today = calendar.glance.today;
+  const { period, place } = view;
+  const weeks = useMemo(() => calendar.days.filter((d) => d.date >= calendarStart(today)), [calendar, today]);
+  const ringed = useMemo(() => (period === "7" || period === "30" ? spanOf(period, today) : undefined), [period, today]);
+  const go = useCallback((next: Partial<CostView>) => { window.location.hash = costHash({ period, place, ...next }); }, [period, place]);
+  // Picked again, a day gives way to the range it was picked over.
+  const range = useRef<CostPeriod>("today");
+  const pick = useCallback((date: string) => {
+    if (!isDay(period)) range.current = period;
+    go({ period: date === period ? range.current : date === today || !isDay(date) ? "today" : date });
+  }, [go, today, period]);
+  const cost = useCost(period, today, reload, TURNS);
+  const [body, held] = useHeldHeight();
+  const [folds, setFolds] = useState<ReadonlySet<string>>(new Set());
+  const models = useOpenModels();
+  const [all, setAll] = useState(false);
+  return <>
     <div className={TOP}>
-      <Section title={t("calendar.heading")} aside={recordedDays < 14 ? t("calendar.since", { day: shortDay(localDate(value.recordedSince)) }) : t("calendar.pick")}
-        className={CAL}>
-        <div className="max-w-[340px] px-3 pt-1.5"><Heatmap days={calendarDays} today={value.glance.today} selected={selected!} onSelect={select} /></div>
-      </Section>
-      <Glance cost={value} onSelect={select} />
-      <DayPanel resource={day} date={selected!} today={value.glance.today} typical={value.glance.typicalDay?.costUsd} />
+      <div className="min-w-0">
+        <RangePicker period={period} onPeriod={(next) => go({ period: next })} />
+        <div className={TOTAL}>
+          {cost.state === "ready" ? <Total cost={cost.value} period={period} calendar={calendar} />
+            : cost.state === "loading" && <div role="status" aria-label={t("loading")} className="motion-wait"><Skeleton className="h-[52px] w-40 max-phone:h-11" /><Skeleton className="mt-3 h-3 w-64 max-w-full" /></div>}
+        </div>
+        <Glance cost={calendar} onDay={pick} />
+      </div>
+      <section aria-label={t("calendar")} className="max-w-[340px]">
+        <Heatmap days={weeks} today={today} selected={isDay(period) ? period : period === "today" ? today : ""} range={ringed} onSelect={pick} /></section>
     </div>
-    <PeriodSections resource={period} range={range} onRange={setRange} />
-    <p className={cn(note, "mt-8 max-w-[72ch]")}>{t("footnote")}</p>
-  </div>;
+    {cost.state === "error" ? <Failed code={cost.code} className="mx-3 mt-8 w-auto" />
+      : cost.state === "loading" ? <div aria-hidden="true" className={cn(gutter, "motion-wait mt-9 min-h-60 space-y-4 overflow-hidden")} style={{ height: held || undefined }}>{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-5 w-full" />)}</div>
+      : cost.value.totals.turns > 0 && <div ref={body} className="motion-fade mt-9">
+        <Places cost={cost.value} period={period} open={place} onOpen={(id) => go({ place: id })} all={all} onAll={setAll} today={today} reload={reload} />
+        <More cost={cost.value} models={models} open={folds} onOpen={(key, open) => setFolds((now) => { const next = new Set(now); if (open) next.add(key); else next.delete(key); return next; })} />
+      </div>}
+    <p className={cn(meta, gutter, "m-0 mt-8")}>{t("footnote")}</p>
+  </>;
 }
 
 function CostSkeleton() {
+  const { t } = useTranslation("cost");
   // Held back a moment (motion-wait), like every other wait: a read that comes back at once shows no placeholder.
-  return <div className={cn(TOP, "motion-wait")} role="status" aria-label={i18n.t("cost:loading")}>
-    <div className={cn(gutter, "[grid-area:hero]")}><Skeleton className="h-3 w-48" /><Skeleton className="mt-3 h-[52px] w-40" /><Skeleton className="mt-3 h-3 w-64 max-w-full" /></div>
-    <div className={cn(gutter, CAL, "max-w-[340px]")}><Skeleton className="h-3 w-24" /><Skeleton className="mt-3 aspect-[10/7] w-full" /></div>
-    <div className={cn(gutter, GLANCE)}><Skeleton className="h-3 w-20" /><Skeleton className="mt-3 h-10 w-full" /></div>
-    <div className={cn(gutter, "mt-[26px] [grid-area:body]")}><Skeleton className="h-[170px] w-full" /></div>
+  return <div className={cn(TOP, "motion-wait")} role="status" aria-label={t("loading")}>
+    <div><Skeleton className="h-8 w-44" /><Skeleton className="mt-4 h-[52px] w-40" /><Skeleton className="mt-3 h-3 w-64 max-w-full" /><Skeleton className="mt-7 h-12 w-full" /></div>
+    <Skeleton className="aspect-[10/7] w-full max-w-[340px]" />
   </div>;
 }
 
-/**
- * The plan's 5-hour and 7-day quota from the newest sample in limits.ndjson; nothing without one.
- * Shown on a phone only: wider, the sidebar's Plan usage is on the same screen, live and refreshable,
- * and a second, older reading beside it would only disagree with it. Its rows are the sidebar's.
- */
-export const QuotaBar = memo(function QuotaBar({ limits }: { limits: WebCostLimits }) {
-  const { t } = useTranslation(["cost", "common"]);
-  const windows = quotaWindows(limits.windows);
-  if (!windows.length) return null;
-  const now = Date.now();
-  const sampled = Date.parse(limits.sampledAt);
-  return <section aria-label={t("common:usage.heading")} className="mb-[22px] min-phone:hidden">
-    <SectionHeading note={Number.isFinite(sampled) && <span className="min-w-0 truncate" title={t("quota.sampled", { when: formatDate(sampled, { dateStyle: "medium", timeStyle: "medium" }) })}>
-      {t("quota.asOf", { when: formatDate(sampled, now - sampled > 86_400_000 ? { hour: "numeric", minute: "2-digit", month: "short", day: "numeric" } : { hour: "numeric", minute: "2-digit" }) })}</span>}>{t("common:usage.heading")}</SectionHeading>
-    <div className={cn(gutter, "space-y-3 pt-1.5")}>{windows.map(({ title, window }) => {
-      const percent = Math.min(100, Math.max(0, window.percent!));
-      const warn = percent >= 80 || window.status === "elevated" || window.status === "allowed_warning" || window.status === "rejected";
-      return <MeterRow key={title} name={title} label={t("common:usage.rowLabel", { title })} detail={resetsIn(window.resetsAt, now)}
-        value={formatNumber(Math.round(percent) / 100, { style: "percent" })} percent={percent} tone={warn ? "warn" : undefined} />;
-    })}</div>
-  </section>;
-});
-
-/** This week, the last 30 days, a typical day and the busiest one: four small figures, in two rows where the column is narrow. */
-const Glance = memo(function Glance({ cost, onSelect }: { cost: WebCost; onSelect: (date: string) => void }) {
-  const { thisWeek, lastWeek, last30, typicalDay, busiestDay } = cost.glance;
-  const { t } = useTranslation("cost");
-  const recorded30 = cost.days.filter((d) => d.date >= last30.from && d.recorded).length;
-  const figures = [
-    { label: t("glance.thisWeek"), value: usd(thisWeek.costUsd), note: !thisWeek.comparable || !lastWeek.comparable ? t("glance.noComparison") : t("glance.weekBefore", { cost: usd(lastWeek.costUsd) }) },
-    { label: t("glance.days30"), value: usd(last30.costUsd), note: !last30.comparable ? t("glance.includesOvercounted")
-      : recorded30 > 0 && recorded30 < 30 ? t("glance.recorded", { count: recorded30 }) : t("glance.perDay", { cost: usd(last30.costUsd / 30) }) },
-    { label: t("glance.typical"), value: typicalDay ? usd(typicalDay.costUsd) : "—", note: typicalDay ? t("glance.median", { count: typicalDay.days }) : t("glance.noFairDays") },
-    { label: t("glance.busiest"), value: busiestDay ? usd(busiestDay.costUsd) : "—", note: busiestDay
-      ? <button type="button" className="relative cursor-pointer rounded-sm underline decoration-primary/40 underline-offset-[3px] hover:decoration-primary pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-2.5" onClick={() => onSelect(busiestDay.date)}>{shortDay(busiestDay.date)}</button>
-      : t("glance.noFairDays") },
-  ];
-  return <Section title={t("glance.heading")} aside={<><span className="@max-[299px]/glance:hidden">{t("glance.apiEquivalent")}</span><Est /></>} className={cn(GLANCE, "@container/glance")}>
-    {/* One under the other beside the calendar, two by two, or in a row (each as wide as it reads) where the four fit. */}
-    <dl className={cn(gutter, "m-0 grid grid-cols-1 gap-x-4 gap-y-3 pt-1 @min-[300px]/glance:grid-cols-2 @min-[440px]/glance:flex @min-[440px]/glance:gap-x-8")}>{figures.map((figure) => <div key={figure.label} className="min-w-0">
-      <dt className={meta}>{figure.label}</dt>
-      <dd className="m-0 mt-0.5 text-title leading-[22px] font-medium tabular-nums">{figure.value}</dd>
-      <dd className={cn(meta, "m-0")}>{figure.note}</dd>
-    </div>)}</dl>
-  </Section>;
-});
-
-/**
- * The height a block had when it left, for the placeholder that takes its room. Read as the block is laid out
- * and handed over as it leaves: nothing re-renders while a row in it opens.
- */
+/** The height a block had when it left, for the placeholder that takes its room, so nothing under it jumps up and back. */
 function useHeldHeight(): [RefCallback<HTMLElement>, number] {
   const [held, setHeld] = useState(0);
   const measure = useCallback((node: HTMLElement | null) => {
@@ -176,167 +123,116 @@ function useHeldHeight(): [RefCallback<HTMLElement>, number] {
   return [measure, held];
 }
 
-/**
- * The picked day: its total as the page's one large figure, cost by hour, by model, and the costliest turns.
- * While another day loads, its total and its chart and lists keep their room, so what is under them does not jump.
- */
-function DayPanel({ resource, date, today, typical }: { resource: Resource<WebCost>; date: string; today: string; typical: number | undefined }) {
-  const { t } = useTranslation(["cost", "common"]);
-  const openModels = useOpenModels();
-  const [total, totalHeld] = useHeldHeight();
-  const [body, bodyHeld] = useHeldHeight();
-  const value = resource.state === "ready" && resource.value.from === date ? resource.value : undefined;
-  const failed = resource.state === "error";
-  const info = value?.days[0];
-  const turns = value?.totals.turns ?? 0;
-  const peak = value && busiestHour(value.hours);
-  const said = !value ? undefined : !info?.recorded ? t("dayPanel.notRecorded")
-    : info.overcounted ? t("dayPanel.overcounted")
-    : turns === 0 ? t("dayPanel.noTurns") : undefined;
-  const comparison = value && versusTypical(value.totals.costUsd, typical);
-  return <section aria-label={longDay(date)} className="contents">
-    <div className={cn(gutter, "min-w-0 [grid-area:hero]")}>
-      <div className="flex flex-wrap items-baseline gap-x-1.5 text-ui text-muted-foreground">
-        <span>{dayEyebrow(date, today)}</span><span aria-hidden="true">·</span>
-        <h2 className="m-0 text-ui font-medium text-foreground">{longDay(date)}</h2>
-      </div>
-      {failed ? <Failed resource={resource} className="mt-3" />
-        : !value ? <div className="motion-wait min-h-[88px] overflow-hidden pt-1.5 max-phone:min-h-20" role="status" style={{ height: totalHeld || undefined }}>
-          <span className="sr-only">{t("common:state.loading")}</span>
-          <Skeleton className="h-[52px] w-40 max-phone:h-11" /><Skeleton className="mt-3.5 h-3 w-64 max-w-full" />
-        </div>
-        : <div ref={total} key={date} className="motion-fade pt-1.5">
-          <p className="m-0 font-serif text-figure leading-none tabular-nums max-phone:text-figure" data-testid="day-cost">{usd(value.totals.costUsd)}<Est className="align-[12px]" /></p>
-          <p className="m-0 mt-2.5 max-w-[60ch] text-ui text-muted-foreground">
-            {said ?? <>{comparison && <span className="font-medium text-foreground">{comparison} · </span>}
-              {peak !== undefined ? t("dayPanel.turnsPeak", { count: turns, hour: hourLabel(peak) }) : t("dayPanel.turns", { count: turns })}</>}</p>
-        </div>}
-    </div>
-    {!value ? !failed && bodyHeld > 0 && <div aria-hidden="true" className="motion-wait overflow-hidden pt-[26px] [grid-area:body]" style={{ height: bodyHeld }}>
-      <div className={gutter}><Skeleton className="h-[170px] w-full" /><div className="mt-8 space-y-3"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /><Skeleton className="h-4 w-2/3" /></div></div>
-    </div> : <div ref={body} key={date} className="motion-fade min-w-0 [grid-area:body]">{turns > 0 && <DayBody value={value} open={openModels} />}</div>}
+function RangePicker({ period, onPeriod }: { period: CostPeriod; onPeriod: (period: CostPeriod) => void }) {
+  const { t } = useTranslation("cost");
+  const pill = useId();
+  return <ToggleGroup type="single" value={isDay(period) ? "" : period} onValueChange={(next) => next && onPeriod(next as CostPeriod)} aria-label={t("range.label")} className="isolate -ml-1 w-fit rounded-[9px] bg-fill p-0.5">
+    {RANGES.map((value) => <ToggleGroupItem key={value} value={value} className="relative h-7 rounded-[7px]! px-2.5 text-meta font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground pointer-coarse:h-9 pointer-coarse:px-3">
+      {period === value && <SelectionPill layoutId={pill} selected={value} radius={7} className={thumb} />}
+      <span className={selectionContent}>{value === "today" ? t("range.today") : t("range.days", { count: Number(value) })}</span></ToggleGroupItem>)}
+  </ToggleGroup>;
+}
+
+/** The page's one large figure, and in a line under it the day picked, how it compares and how many turns it was. */
+function Total({ cost, period, calendar }: { cost: WebCost; period: CostPeriod; calendar: WebCost }) {
+  const { t } = useTranslation("cost");
+  const day = cost.days.length === 1 ? cost.days[0] : undefined;
+  const said = day && !day.recorded ? [t("total.notRecorded")] : cost.totals.turns === 0 ? [t("total.nothing")]
+    : [cost.totals.overcountedCostUsd > 0 ? t("total.overcounted") : comparison(period, cost, calendar), t("total.turns", { count: cost.totals.turns, turns: formatNumber(cost.totals.turns) })];
+  const parts = [isDay(period) ? pickedDay(period) : undefined, ...said].filter((part) => part !== undefined);
+  return <div>
+    <p className="m-0 font-serif text-figure leading-none tabular-nums" data-testid="cost-total">{usd(cost.totals.costUsd)}<Est className="align-[12px]" /></p>
+    <p className="m-0 mt-2.5 text-ui text-muted-foreground" data-testid="cost-said">{parts.map((part, i) => <span key={part}>{i > 0 && " · "}<span className={cn(i === 0 && parts.length > 1 && "font-medium text-foreground")}>{part}</span></span>)}</p>
+  </div>;
+}
+
+/** The last 7 and 30 days, a typical day and the busiest one, whatever time is picked. */
+const Glance = memo(function Glance({ cost, onDay }: { cost: WebCost; onDay: (date: string) => void }) {
+  const { t } = useTranslation("cost");
+  const { thisWeek, lastWeek, last30, typicalDay, busiestDay } = cost.glance;
+  const figures: { label: string; value: string; note: ReactNode }[] = [
+    { label: t("range.days", { count: 7 }), value: usd(thisWeek.costUsd), note: thisWeek.comparable && lastWeek.comparable && t("glance.before", { cost: usd(lastWeek.costUsd) }) },
+    { label: t("range.days", { count: 30 }), value: usd(last30.costUsd), note: t("glance.perDay", { cost: usd(last30.costUsd / 30) }) },
+    { label: t("glance.typical"), value: typicalDay ? usd(typicalDay.costUsd) : "—", note: typicalDay && t("glance.median") },
+    { label: t("glance.busiest"), value: busiestDay ? usd(busiestDay.costUsd) : "—", note: busiestDay
+      && <button type="button" className="relative cursor-pointer rounded-sm underline decoration-primary/40 underline-offset-[3px] hover:decoration-primary pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-2.5" onClick={() => onDay(busiestDay.date)}>{shortDay(busiestDay.date)}</button> },
+  ];
+  return <dl aria-label={t("glance.heading")} className="m-0 mt-4 grid grid-cols-4 gap-x-3 @min-[560px]/study:mt-5">{figures.map((figure) => <div key={figure.label} className="min-w-0">
+    <dt className={meta}>{figure.label}</dt>
+    <dd className="m-0 mt-0.5 text-title leading-[22px] font-medium tabular-nums">{figure.value}</dd>
+    <dd className={cn(meta, "m-0 tabular-nums")}>{figure.note}</dd>
+  </div>)}</dl>;
+});
+
+const PLACE_ICONS = { main: MessageCircle, group: Users, other: MessagesSquare, cleared: CircleDashed };
+function PlaceIcon({ place }: { place: WebCostPlace }) {
+  const Icon = place.kind === "project" || place.kind === "space" ? undefined : PLACE_ICONS[place.kind];
+  return <span className="mr-2 flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+    {Icon ? <Icon aria-hidden className="size-4 shrink-0" strokeWidth={1.75} /> : <SpaceIcon icon={place.icon} />}</span>;
+}
+
+/** Every place the money went, costliest first; one opens in its row. */
+function Places({ cost, period, open, onOpen, all, onAll, today, reload }: { cost: WebCost; period: CostPeriod; open: string | null; onOpen: (id: string | null) => void;
+  all: boolean; onAll: (all: boolean) => void; today: string; reload: number }) {
+  const { t } = useTranslation("cost");
+  const places = cost.places ?? [];
+  const rest = places.length > PLACES_SHOWN + 1 ? places.slice(PLACES_SHOWN) : [];
+  // The address can name one of those not listed.
+  const every = all || rest.some((place) => place.id === open);
+  const top = Math.max(...places.map((place) => place.costUsd), 1e-9);
+  return <section aria-label={t("places.heading")}>
+    <h2 className={sectionHeading}>{t("places.heading")}</h2>
+    <ul className="m-0 list-none p-0">{(rest.length > 0 && !every ? places.slice(0, PLACES_SHOWN) : places).map((place) => <li key={place.id}>
+      <Collapsible open={open === place.id} onOpenChange={(next) => onOpen(next ? place.id : null)}>
+        <CollapsibleTrigger data-press="row" data-place={place.kind} className={cn(rowHover, "group/place grid w-full grid-cols-[minmax(0,1fr)_auto_14px] items-center gap-x-3 rounded-[10px] px-3 py-2.5 text-left @min-[520px]/study:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_56px_36px_14px]")}>
+          <span className="flex min-w-0 items-center"><PlaceIcon place={place} />
+            <span className={cn("truncate text-ui", (place.deleted || place.kind === "cleared") && "text-muted-foreground")} title={placeName(place)}>{placeName(place)}</span>{" "}
+            {place.deleted && <span className="ml-2 shrink-0 text-meta text-muted-foreground">{t("places.deleted")}</span>}</span>{" "}
+          <span aria-hidden="true" className="h-1.5 rounded-full @max-[519px]/study:order-last @max-[519px]/study:col-span-3 @max-[519px]/study:mt-2 @max-[519px]/study:ml-7 @max-[519px]/study:h-[3px]">
+            <span className="growx block h-full rounded-full bg-(--seq-4)" style={{ width: `${Math.max(0.6, (place.costUsd / top) * 100)}%` }} /></span>
+          <span className="text-right text-ui tabular-nums">{partOf(place.costUsd, cost.totals.costUsd)}</span>{" "}
+          <span className="text-right text-meta tabular-nums text-muted-foreground @max-[519px]/study:hidden">{shareText(place.costUsd, cost.totals.costUsd)}</span>
+          <Chevron className="group-data-[state=open]/place:rotate-90" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-3 pr-3 pb-7 pl-10 @max-[519px]/study:pl-3"><PlaceInside place={place} period={period} today={today} reload={reload} /></CollapsibleContent>
+      </Collapsible></li>)}</ul>
+    {rest.length > 0 && <button type="button" aria-expanded={every} className={moreButton} onClick={() => { if (every && !all) onOpen(null); onAll(!every); }}>
+      {every ? t("showFewer") : t("showMore", { count: rest.length, cost: usd(rest.reduce((sum, place) => sum + place.costUsd, 0)) })}</button>}
   </section>;
 }
 
-/** Under the day's total: cost by hour across the column, then the costliest turns and the models. */
-function DayBody({ value, open }: { value: WebCost; open: OpenModels }) {
+/** What one place spent it on: its sub-sessions, its scheduled jobs and its costliest turns. */
+function PlaceInside({ place, period, today, reload }: { place: WebCostPlace; period: CostPeriod; today: string; reload: number }) {
   const { t } = useTranslation("cost");
-  const turns = value.totals.turns;
-  const top = value.topTurns;
-  return <>
-    <SubHeading className="mt-[26px] flex-wrap justify-between gap-y-0.5" note={<Legend items={CATEGORIES.map((c) => ({ label: c.label, color: c.color, hint: c.hint }))} />}>{t("byHour")}</SubHeading>
-    <div className={cn(gutter, "pt-2.5")}><Columns columns={value.hours.map((h) => ({ key: String(h.hour), label: String(h.hour), title: `${hourLabel(h.hour)}–${hourLabel(h.hour + 1)}`,
-      parts: CATEGORIES.map((c) => h.byCategory[c.key]) }))} colors={CATEGORIES.map((c) => c.color)} names={CATEGORIES.map((c) => c.label)} labelEvery={(i) => i % 3 === 0} /></div>
-    {/* The turns lead where there are two columns; in the document the models come first, as when they are stacked. */}
-    <div className={cn(GAP, "grid grid-cols-1 gap-x-3 gap-y-[22px] @min-[640px]/study:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
-      <div className="min-w-0 @min-[640px]/study:order-2">
-        <SubHeading>{t("byModel.heading")}</SubHeading>
-        <ModelList cost={value} open={open} />
-      </div>
-      {top.length > 0 && <div className="min-w-0">
-        <SubHeading>{t("dayPanel.whereHeading")}</SubHeading>
-        <ol className="m-0 mx-3 list-none p-0" aria-label={t("dayPanel.costliest")}>{top.map((turn) => {
-          const category = categoryOf(turn.category);
-          const title = turnTitle(turn, value.tasks.list);
-          return <li key={`${turn.ts}:${turn.session.label}`} className="flex items-baseline gap-3 border-b py-2 last:border-b-0">
-            <span className="w-[58px] shrink-0 text-meta tabular-nums text-muted-foreground">{clock(turn.ts, value.timeZone)}</span>
-            <span className="mt-1.5 size-2 shrink-0 self-start rounded-[2px]" style={{ background: category.color }} title={category.label} />
-            <span className="min-w-0 flex-1"><span className="line-clamp-2 text-ui [overflow-wrap:anywhere]" title={title}>{title}</span>
-              <span className={cn(meta, "block")}>{turnMeta(turn, value.tasks.list)}</span></span>
-            <span className="shrink-0 text-ui tabular-nums">{usd(turn.costUsd, true)}</span></li>;
-        })}</ol>
-        <p className={cn(note, "pt-2")}>{top.length === turns ? t("dayPanel.all", { count: turns }) : t("dayPanel.largest", { count: turns, top: top.length, share: share(top.reduce((s, t) => s + t.costUsd, 0), value.totals.costUsd) })}{t("dayPanel.subagents")}</p>
-      </div>}
-    </div>
-  </>;
-}
-
-/** The last 7 or 30 days: who started the turns, by model, then scheduled jobs, groups, sub-sessions and cloud tasks, in two columns where there is room. */
-const PeriodSections = memo(function PeriodSections({ resource, range, onRange }: { resource: Resource<WebCost>; range: Range; onRange: (range: Range) => void }) {
-  const { t } = useTranslation(["cost", "common"]);
-  const openModels = useOpenModels();
-  const value = resource.state === "ready" ? resource.value : undefined;
-  // The selected range's thumb glides between the two (one shared element).
-  const pill = useId();
-  const toggle = <ToggleGroup type="single" value={range} onValueChange={(next) => next && onRange(next as Range)} aria-label={t("period.label")} className="isolate -my-[5px] rounded-[9px] bg-fill p-0.5 pointer-coarse:my-0">
-    {RANGES.map((value) => <ToggleGroupItem key={value} value={value} className="relative h-6 rounded-[7px]! px-2 text-meta font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:text-foreground pointer-coarse:h-9 pointer-coarse:px-3">
-      {range === value && <SelectionPill layoutId={pill} selected={value} radius={7} className={thumb} />}
-      <span className={selectionContent}>{t("period.days", { count: Number(value) })}</span></ToggleGroupItem>)}
-  </ToggleGroup>;
-  const total = value?.totals.costUsd ?? 0;
-  const overcounted = !!value && value.totals.overcountedCostUsd > 0;
-  const stack = "flex min-w-0 flex-col gap-y-[22px] empty:hidden";
-  // Two stacks side by side where there is room, each closing up on itself: a section that opens or runs long moves only what is under it.
-  return <div className="mt-10 grid grid-cols-1 items-start gap-x-3 gap-y-[22px] @min-[640px]/study:grid-cols-2">
-    <div className={stack}>
-      <Section title={t("period.who")} action={toggle}>
-        {resource.state === "error" ? <Failed resource={resource} className="mx-3 mt-2 w-auto" />
-          : !value ? <p className={cn(gutter, "m-0 py-[7px] text-ui text-muted-foreground")} role="status">{t("common:state.loading")}</p>
-          : !value.totals.turns ? <p className={cn(gutter, "m-0 py-[7px] text-ui text-muted-foreground")}>{t("period.noTurns", { count: Number(range) })}</p>
-          : <><Ranked label={t("period.whoLabel")} rows={CATEGORIES.map((c) => ({ name: c.label, value: value.totals.byCategory[c.key], note: formatNumber(share(value.totals.byCategory[c.key], total) / 100, { style: "percent" }), swatch: c.color, hint: c.hint }))} />
-            <p className={cn(note, "pt-1.5")}>{t("period.note", { count: value.totals.turns, turns: formatNumber(value.totals.turns) })}{overcounted ? t("period.overcounted") : ""}</p></>}
-      </Section>
-      {value && value.crons.length > 0 && <Section title={t("period.scheduled")} aside={t("period.last", { count: Number(range) })}>
-        <Ranked label={t("period.scheduledLabel")} color="var(--series-3)" rows={value.crons.slice(0, 6).map((cron) => ({ name: cron.name, value: cron.costUsd,
-          detail: cron.runs > 1 ? t("period.runsEach", { count: cron.runs, each: usd(cron.costUsd / cron.runs, true) }) : t("period.runs", { count: cron.runs }) }))} />
-      </Section>}
-      {value && value.groups && value.groups.length > 0 && <GroupsCard groups={value.groups} range={range} />}
-    </div>
-    <div className={stack}>
-      {value && value.totals.turns > 0 && <Section title={t("byModel.heading")} aside={t("period.last", { count: Number(range) })}>
-        <ModelList cost={value} open={openModels} />
-      </Section>}
-      {value && (value.tasks.list.length > 0 || value.tasks.unattributedRelayCostUsd > 0) && <TasksCard tasks={value.tasks} range={range} />}
-      {value && value.cloud.costUsd > 0 && <CloudCard cloud={value.cloud} range={range} />}
-    </div>
+  const resource = useCost(period, today, reload, PLACE_TURNS, place.id);
+  if (resource.state === "error") return <Failed code={resource.code} />;
+  if (resource.state === "loading") return <div role="status" aria-label={t("loading")} className="motion-wait min-h-40 space-y-4">{[0, 1, 2].map((n) => <Skeleton key={n} className="h-5 w-full" />)}</div>;
+  const cost = resource.value;
+  const tasks = taskLines(cost), crons = cronLines(cost), turns = turnLines(cost);
+  const lists = [tasks.length || crons.length, turns.length].filter(Boolean).length;
+  const budget = place.budget && t("places.budget", { today: usd(place.budget.todayUsd, true), limit: usd(place.budget.dailyUsd, true) });
+  return <div className="space-y-5">
+    <MadeOf split={cost.totals.byCategory} />
+    {lists > 0 && <div className={cn("grid grid-cols-1 gap-x-10 gap-y-5", lists > 1 && "@min-[640px]/study:grid-cols-2")}>
+      {(tasks.length > 0 || crons.length > 0) && <div className="min-w-0 space-y-5"><Lines heading={t("tasks")} rows={tasks} /><Lines heading={t("scheduled")} rows={crons} /></div>}
+      <Lines heading={t("turns")} rows={turns} />
+    </div>}
+    <p className="m-0 text-ui text-muted-foreground">{[modelLine(cost, 3), budget].filter(Boolean).join(" · ")}</p>
   </div>;
-});
-
-/** What cloud tasks cost in the range: real money on the API key, so apart from the estimates. */
-export function CloudCard({ cloud, range }: { cloud: WebCost["cloud"]; range: Range }) {
-  const { t } = useTranslation("cost");
-  return <Section title={t("period.cloud")} aside={t("period.last", { count: Number(range) })}>
-    <p className={cn(note, "pb-1")} data-testid="cost-cloud-total">{t("period.cloudTotal", { total: usd(cloud.costUsd, true) })}</p>
-    <Ranked label={t("period.cloudLabel")} color="var(--series-4)" format={(value) => usd(value, true)} rows={cloud.list.slice(0, TASKS_SHOWN).map((task) => ({ id: task.id, name: task.label, value: task.costUsd }))} />
-  </Section>;
 }
 
-/** Shown before "Show more". */
-const TASKS_SHOWN = 6;
-
-/** Spend group by group in the range, with today's against its daily budget when it has one. */
-function GroupsCard({ groups, range }: { groups: NonNullable<WebCost["groups"]>; range: Range }) {
+/** What is asked for less often, each folded to a line. */
+function More({ cost, models, open, onOpen }: { cost: WebCost; models: OpenModels; open: ReadonlySet<string>; onOpen: (key: string, open: boolean) => void }) {
   const { t } = useTranslation("cost");
-  return <Section title={t("period.groups")} aside={t("period.last", { count: Number(range) })}>
-    <p className={cn(note, "pb-1")}>{t("period.groupsNote")}</p>
-    <Ranked label={t("period.groupsLabel")} color="var(--series-2)" rows={groups.slice(0, TASKS_SHOWN).map((group) => {
-      const turns = t("period.turns", { count: group.turns });
-      const today = usd(group.todayUsd, true);
-      const note = group.dailyUsd === undefined ? t("period.groupToday", { turns, today })
-        : group.todayUsd >= group.dailyUsd ? t("period.groupOver", { turns, today, limit: usd(group.dailyUsd, true) })
-        : t("period.groupBudget", { turns, today, limit: usd(group.dailyUsd, true) });
-      return { name: group.label, value: group.costUsd, detail: note };
-    })} />
-  </Section>;
-}
-
-/**
- * Every sub-session in the range: its own turns plus what the main
- * conversation spent on it (its report, what it handed over for the owner),
- * with the category's total on top.
- */
-function TasksCard({ tasks, range }: { tasks: WebCost["tasks"]; range: Range }) {
-  const { t } = useTranslation("cost");
-  const [all, setAll] = useState(false);
-  const relay = tasks.relayCostUsd + tasks.unattributedRelayCostUsd;
-  const list = all ? tasks.list : tasks.list.slice(0, TASKS_SHOWN);
-  const hidden = tasks.list.length - list.length;
-  return <Section title={t("period.tasks")} aside={t("period.last", { count: Number(range) })}>
-    <p className={cn(note, "pb-1")} data-testid="cost-tasks-total">{t("period.tasksTotal", { total: usd(tasks.selfCostUsd + relay), self: usd(tasks.selfCostUsd), relay: usd(relay) })}</p>
-    {list.length > 0 && <Ranked label={t("period.tasksLabel")} color="var(--series-4)" rows={list.map((task) => ({ id: task.id, name: task.label, value: task.costUsd,
-      detail: task.relayCostUsd > 0 ? t("period.taskRelay", { turns: t("period.turns", { count: task.turns }), relay: usd(task.relayCostUsd, true) }) : t("period.turns", { count: task.turns }) }))} />}
-    {(hidden > 0 || all) && tasks.list.length > TASKS_SHOWN && <button type="button" aria-expanded={all} className={moreButton} onClick={() => setAll(!all)}>
-      {all ? t("period.tasksLess") : t("period.tasksMore", { count: hidden })}</button>}
-    {tasks.unattributedRelayCostUsd > 0 && <p className={cn(note, "pt-2")}>{t("period.tasksUnattributed", { cost: usd(tasks.unattributedRelayCostUsd, true) })}</p>}
-  </Section>;
+  const crons = cronLines(cost), turns = turnLines(cost);
+  const fold = (key: string) => ({ open: open.has(key), onOpen: (next: boolean) => onOpen(key, next) });
+  return <section aria-label={t("more")} className="mt-9">
+    <h2 className={sectionHeading}>{t("more")}</h2>
+    <Fold title={t("trend")} {...fold("trend")}><div className={cn(gutter, "pt-2")}><Trend cost={cost} /><div className="mt-4"><MadeOf split={cost.totals.byCategory} /></div></div></Fold>
+    <Fold title={t("models")} summary={modelLine(cost, 1)} {...fold("models")}><ModelList cost={cost} open={models} /></Fold>
+    {crons.length > 0 && <Fold title={t("scheduled")} summary={usd(crons.reduce((sum, cron) => sum + cron.value, 0))} {...fold("scheduled")}><Lines heading={t("scheduled")} bare rows={crons} /></Fold>}
+    {turns.length > 0 && <Fold title={t("turns")} summary={usd(turns[0]?.value ?? 0)} {...fold("turns")}><Lines heading={t("turns")} bare rows={turns} /></Fold>}
+    {cost.cloud.costUsd > 0 && <Fold title={t("cloud")} summary={t("cloudBilled", { cost: usd(cost.cloud.costUsd) })} {...fold("cloud")}>
+      <Lines heading={t("cloud")} bare rows={cost.cloud.list.map((task) => ({ key: task.id, name: task.title ?? t("unnamed", { count: 1 }), value: task.costUsd }))} /></Fold>}
+  </section>;
 }

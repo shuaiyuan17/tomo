@@ -154,7 +154,7 @@ describe("Cost charts", () => {
 
   it("says what a total is made of, leaving out what cost nothing", () => {
     const html = renderToStaticMarkup(createElement(MadeOf, { split: { you: 12.25, background: 0, scheduled: 1.5, tasks: 4 } }));
-    expect([...html.matchAll(/<li.*?<\/li>/g)].map(([li]) => li.replace(/<[^>]*>/g, "").trim())).toEqual(["Conversation $12.25", "Scheduled $1.50", "Sub-sessions $4.00"]);
+    expect([...html.matchAll(/<li.*?<\/li>/g)].map(([li]) => [...li.matchAll(/>([^<]+)/g)].map(([, text]) => text).join("").trim())).toEqual(["Conversation $12.25", "Scheduled $1.50", "Sub-sessions $4.00"]);
   });
 
   it("fills the bar with shares of the total, however little that is", () => {

@@ -115,4 +115,16 @@ describe("transcript rotation", () => {
   for (const inj of [KILL_BEFORE, KILL_AFTER, ENOSPC, ENOSPC_TORN, EIO, EACCES, EIO_READS]) {
     it(`breaks nothing: ${JSON.stringify(inj)}`, () => expectRun(ROTATION, inj, {}, 12));
   }
+
+  // The recovery runs two hours after the crash: started in a month's last hours, it is in the next month.
+  it("breaks nothing when the month ends before the recovery", async () => {
+    const now = new Date(vi.getRealSystemTime());
+    const lastHour = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1) - 30 * 60_000;
+    const clock = vi.spyOn(vi, "getRealSystemTime").mockReturnValue(lastHour);
+    try {
+      await expectRun(ROTATION, KILL_AFTER, {}, 12);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

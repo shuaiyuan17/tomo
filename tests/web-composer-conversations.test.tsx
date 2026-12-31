@@ -17,6 +17,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
   readStagedUpload: async () => undefined,
 }));
 const { Composer } = await import("../web/src/composer.js");
+const { askAbout } = await import("../web/src/ask.js");
 const { createWebStore } = await import("../web/src/use-web.js");
 const { keepDroppedFilesFromBrowser } = await import("../web/src/uploads.js");
 const { TooltipProvider } = await import("../web/src/components/ui/tooltip.js");
@@ -100,6 +101,47 @@ describe("a message accepted while another conversation is on screen", () => {
     await show(owner);
     expect(field().value).toBe("hello");
     await act(async () => { posts[0]!.accept(); });
+    expect(field().value).toBe("");
+  });
+});
+
+describe("a Shelf file asked about, and another conversation opened before sending", () => {
+  const strip = () => host.querySelector('[role=group][aria-label="Chatting about a Shelf file"]')?.textContent ?? "";
+  const frame = () => act(async () => { await new Promise((done) => requestAnimationFrame(done)); });
+  const ask = async () => { await act(async () => askAbout({ path: "plan.md", title: "Kyoto plan" })); await frame(); };
+
+  it("waits in the owner's conversation with the draft, never goes with a space's message, and takes no focus when it is back", async () => {
+    await show(owner);
+    await ask();
+    expect(document.activeElement).toBe(field());
+    await write("what is missing?");
+    await show(space);
+    expect(strip()).toBe("");
+    await write("water the beds");
+    await press();
+    expect(posts[0]!.input).toMatchObject({ targetId: "space-1", text: "water the beds" });
+    expect(posts[0]!.input).not.toHaveProperty("shelf");
+    await act(async () => { posts[0]!.accept(); });
+
+    field().blur();
+    await show(owner);
+    await frame();
+    expect(strip()).toContain("Kyoto plan");
+    expect(field().value).toBe("what is missing?");
+    expect(document.activeElement).not.toBe(field());
+    await press();
+    expect(posts[1]!.input).toMatchObject({ targetId: "owner", text: "what is missing?", shelf: { path: "plan.md" } });
+  });
+
+  it("sent just before the switch, it is not there on return", async () => {
+    await show(owner);
+    await ask();
+    await write("what is missing?");
+    await press();
+    await show(space);
+    await act(async () => { posts[0]!.accept(); });
+    await show(owner);
+    expect(strip()).toBe("");
     expect(field().value).toBe("");
   });
 });

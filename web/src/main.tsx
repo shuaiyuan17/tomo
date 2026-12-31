@@ -159,6 +159,13 @@ export function App() {
   const [selected, setSelected] = useState("");
   const selectedId = selected || ownerId || sessions[0]?.id || "";
   const session = useMemo(() => sessions.find((s) => s.id === selectedId), [sessions, selectedId]);
+  // The conversation shown is gone from the catalog (a space deleted, here or elsewhere): the owner's again. Not one
+  // the catalog does not list yet (just made), nor while the spaces cannot be read.
+  const listed = useRef("");
+  useEffect(() => {
+    if (session) listed.current = session.id;
+    else if (selected && listed.current === selected && !bootstrap?.spacesUnreadable) setSelected("");
+  }, [session, selected, bootstrap?.spacesUnreadable]);
   const history = useHistory(selectedId, revision, catchUp);
   const [theme, setTheme] = useTheme();
 
@@ -284,7 +291,14 @@ export function App() {
   const lastMessage = history.history.messages.at(-1);
   const [seenMessage, setSeenMessage] = useState<string>();
   const chatInSight = (!study && !beside) || chatPanel;
-  useEffect(() => { if (chatInSight || seenMessage === undefined) setSeenMessage(lastMessage?.id ?? ""); }, [chatInSight, lastMessage?.id, seenMessage]);
+  // Switched to another conversation, what its first read brings is not news, even if the panel closed before it came.
+  const readFor = useRef(selectedId);
+  const historyRead = history.status !== "loading";
+  useEffect(() => {
+    const switched = !!readFor.current && readFor.current !== selectedId;
+    if (chatInSight || switched || seenMessage === undefined) setSeenMessage(lastMessage?.id ?? "");
+    if (!switched || historyRead) readFor.current = selectedId;
+  }, [chatInSight, lastMessage?.id, seenMessage, selectedId, historyRead]);
   const chatUnread = beside && !chatPanel && !!lastMessage && seenMessage !== undefined && lastMessage.id !== seenMessage && lastMessage.role === "assistant";
 
   // The screen is the owner's: offered only with the owner conversation selected.
@@ -376,7 +390,7 @@ export function App() {
   const chatToggle = useMemo(() => beside ? { ref: chatButton, pressed: chatPanel, unread: chatUnread, shelf: !home, onToggle: toggleChat } : undefined, [beside, home, chatPanel, chatUnread, toggleChat]);
   const tasksToggle = useMemo(() => ({ ref: tasksButton, pressed: railOpen, running, asking, onToggle: toggleTasks }), [railOpen, running, asking, toggleTasks]);
   const screenToggle = useMemo(() => screenAllowed ? { ref: screenButton, pressed: screen, onToggle: toggleScreen } : undefined, [screenAllowed, screen, toggleScreen]);
-  const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat,
+  const chatPanelProp = useMemo(() => chatPanelMounted ? { open: chatPanel, modal: chatModal, shown: chatMotion.shown, slide: chatMotion.toggled, onClose: closeChat, onSelect: setSelected,
     ...(overlay ? {} : { swap: { main: chatMain, page: home ? "home" as const : "shelf" as const, onToggle: toggleChatMain } }) } : undefined,
   [chatPanelMounted, chatPanel, chatModal, chatMotion.shown, chatMotion.toggled, closeChat, overlay, chatMain, home, toggleChatMain]);
 

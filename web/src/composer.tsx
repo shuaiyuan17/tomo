@@ -151,29 +151,36 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const [replySession, setReplySession] = useState(sessionId);
   /** What the next send asks about (a Shelf file, a todo): the owner's own conversation only. */
   const [asking, setAsking] = useState<Ask | null>(null);
+  /** The last one handed over by its page, not one back with its conversation (which takes no focus). */
+  const [asked, setAsked] = useState<Ask | null>(null);
   const drafts = useRef(new Map<string, string>());
+  /** Its ask waits with the draft it was written under: a question sent without its file would be another question. */
+  const asks = useRef(new Map<string, Ask>());
   if (replySession !== sessionId) {
-    setReplySession(sessionId); setReplyingTo(null); setAsking(null);
+    setReplySession(sessionId); setReplyingTo(null);
     // From no conversation yet (the catalog loading) is not a switch: a draft handed over by a reload stays.
     if (replySession) {
       drafts.current.set(replySession, draft);
       setDraft(drafts.current.get(sessionId) ?? "");
       drafts.current.delete(sessionId);
+      if (asking) asks.current.set(replySession, asking);
+      setAsking(asks.current.get(sessionId) ?? null);
+      asks.current.delete(sessionId);
     }
   }
   const ownConversation = !!session && session.kind === "dm" && session.writable && session.id === bootstrap?.ownerId;
   useEffect(() => {
     if (!ownConversation || away) return;
-    const take = () => { const ask = takeAsk(); if (ask) setAsking(ask); };
+    const take = () => { const ask = takeAsk(); if (ask) { setAsking(ask); setAsked(ask); } };
     take();
     return onAsk(take);
   }, [ownConversation, away]);
   // The field takes focus once the conversation shows (the menu it was asked from has let go of it by then).
   useEffect(() => {
-    if (!asking) return;
+    if (!asked) return;
     const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [asking]);
+  }, [asked]);
   const askingTodo = !!asking && "todo" in asking;
   const askingLabel = askingTodo ? i18n.t("chat:composer.askingTodo") : i18n.t("chat:composer.askingAbout");
   const AskingIcon = asking && askIcon(asking);
@@ -312,7 +319,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (sent.done) return;
     sent.done = true;
     if (outgoing.current === sent) outgoing.current = null;
-    const { requestId, session: writtenIn, text, sentKeys, sentAs, replyTo, asking: asked } = sent;
+    const { requestId, session: writtenIn, text, sentKeys, sentAs, replyTo, asking: about } = sent;
     sentFrom.current = text && input.current?.value.trim() === text ? form.current?.offsetHeight ?? null : null;
     onSending(null); setSends((n) => n + 1);
     if (sentKeys.length) {
@@ -341,7 +348,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (kept === undefined) trimDraft(text);
     else drafts.current.set(writtenIn!, draftAfterSend(kept, text));
     setReplyingTo((old) => old && old === replyTo ? null : old);
-    setAsking((old) => old && old === asked ? null : old);
+    setAsking((old) => old && old === about ? null : old);
+    if (about && writtenIn !== undefined && asks.current.get(writtenIn) === about) asks.current.delete(writtenIn);
     setFeedback(null); remember(null); setSending(false);
   };
   /** The send `requestId` was, as far as this page still knows it (after a reload: only its text). */

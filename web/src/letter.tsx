@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, MessageCircle } from "lucide-react";
+import type { WebProjectRef } from "../../src/web/space-protocol.js";
 import { cn } from "@/lib/utils";
 import { useActivityEnv } from "./activity-env.js";
 import { useTranslation } from "./i18n/index.js";
-import type { ProjectRef } from "./left-by.js";
 import { Text } from "./markdown.js";
 import { messageDateTime, messageTime } from "./message-meta.js";
 import { useToggleHeight } from "./motion.js";
@@ -16,7 +16,7 @@ import { SpaceIcon } from "./space-icon.js";
  */
 
 /** One end of a letter: the main conversation, the conversation on screen, or a project. */
-export type LetterEnd = "main" | "here" | ProjectRef;
+export type LetterEnd = "main" | "here" | WebProjectRef;
 
 /** By its name and icon in the sidebar, so a rename shows at once. */
 function useEnd(end: LetterEnd): { name: string; icon: ReactNode } {
@@ -24,15 +24,15 @@ function useEnd(end: LetterEnd): { name: string; icon: ReactNode } {
   const { sessions, sessionId, ownerConversation } = useActivityEnv();
   if (end === "main" || (end === "here" && ownerConversation)) return { name: t("letter.main"), icon: <MessageCircle aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0" /> };
   const id = end === "here" ? sessionId : end.sessionId, listed = sessions.find((s) => s.id === id);
-  return { name: listed?.title ?? (end === "here" ? "" : end.title), icon: <SpaceIcon icon={listed?.icon} /> };
+  return { name: listed?.title || (end !== "here" && end.title) || t("letter.project"), icon: <SpaceIcon icon={listed?.icon} /> };
 }
 
 /** Lines shown before the rest is asked for. */
 const LINES = 3;
 
-function Words({ text }: { text: string }) {
+interface Opened { open: boolean; onOpen: (open: boolean) => void }
+function Words({ text, open, onOpen }: Opened & { text: string }) {
   const { t } = useTranslation("activity");
-  const [open, setOpen] = useState(false);
   // A first guess; once laid out, whether the clamp actually cut it.
   const [long, setLong] = useState(() => text.split("\n").length > LINES || text.length > LINES * 90);
   const ref = useRef<HTMLDivElement>(null);
@@ -49,12 +49,14 @@ function Words({ text }: { text: string }) {
   useToggleHeight(ref, open, { clamp: true });
   return <>
     <div ref={ref} data-slot="letter-text" className={cn("markdown letter-text max-w-[36rem]", !open && "line-clamp-3")}><Text breaks>{text}</Text></div>
-    {long && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+    {long && <button type="button" onClick={() => onOpen(!open)} aria-expanded={open}
       className="mt-1 -ml-1 rounded px-1 text-meta text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
   </>;
 }
 
-export function Letter({ from, to, text, at }: { from: LetterEnd; to: LetterEnd; text: string; at: number | undefined }) {
+/** `open` and `onOpen`: where the reader's choice is kept, for one whose element does not stay (a sent one moves as its turn is recorded). */
+export function Letter({ from, to, text, at, open: kept, onOpen }: { from: LetterEnd; to: LetterEnd; text: string; at: number | undefined } & Partial<Opened>) {
+  const [own, setOwn] = useState(false);
   const { t } = useTranslation("chat");
   const sender = useEnd(from), reader = useEnd(to);
   return <div data-slot="letter" className="flex gap-3 font-sans max-phone:gap-2.5">
@@ -62,10 +64,10 @@ export function Letter({ from, to, text, at }: { from: LetterEnd; to: LetterEnd;
     <div className="min-w-0 flex-1">
       <div className="flex min-h-7 items-center gap-1.5 text-ui">
         <span data-slot="letter-from" className="min-w-0 truncate font-semibold text-foreground">{sender.name}</span>
-        {reader.name && <><ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} /><span className="sr-only">{t("letter.to")}</span>
-          <span data-slot="letter-to" className="min-w-0 truncate text-muted-foreground">{reader.name}</span></>}
+        <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} /><span className="sr-only">{t("letter.to")}</span>
+        <span data-slot="letter-to" className="min-w-0 truncate text-muted-foreground">{reader.name}</span>
         {at !== undefined && <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className="ml-1.5 shrink-0 text-micro text-muted-foreground tabular-nums">{messageTime(at)}</time>}
       </div>
-      <Words text={text} />
+      <Words text={text} open={kept ?? own} onOpen={onOpen ?? setOwn} />
     </div></div>;
 }

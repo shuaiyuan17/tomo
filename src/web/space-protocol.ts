@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { isSpaceIcon } from "../spaces/limits.js";
 
+/** A project as another conversation's page names it: its title, and its WebSession.id. */
+export interface WebProjectRef { title: string; sessionId: string }
 /**
  * What a message in one conversation may carry (`WebSession.attachments`).
  * `none`: nothing. `images`: pictures the server knows by their bytes, `capabilities.maxImageBytes` at most, in a

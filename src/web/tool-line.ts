@@ -42,7 +42,13 @@ export function activityTitle(activity: ToolActivity, outcome: ToolOutcome | und
     case "task_done": return t("activity:line.taskDone", { id: activity.id });
     case "task_needs_owner": return t("activity:line.taskNeedsOwner", { id: activity.id });
     case "task_status": return activity.id ? t("activity:line.taskStatusOne", { id: activity.id }) : t("activity:line.taskStatusAll");
+    case "main_notify": return t("activity:line.toMain");
     case "send_message": {
+      // No claim that it went: the call shows as this while it runs and when it failed.
+      if (activity.project) {
+        const name = outcome?.to?.title ?? activity.target;
+        return name ? t("activity:line.toProjectNamed", { name }) : t("activity:line.toProject");
+      }
       const you = activity.target.startsWith("dm:");
       const name = { name: activity.target };
       return activity.mode === "delegate" ? (you ? t("activity:line.delegateYou") : t("activity:line.delegateTo", name))

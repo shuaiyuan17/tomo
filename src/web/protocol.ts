@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
-import { SPACE_RPCS, type WebAttachmentKinds } from "./space-protocol.js";
+import { SPACE_RPCS, type WebAttachmentKinds, type WebProjectRef } from "./space-protocol.js";
 import { DECISION_RPCS, type WebDecision, type WebPickedAnswer } from "./decision-protocol.js";
 export type { WebDecision, WebDecisionResult } from "./decision-protocol.js";
 import type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
@@ -327,9 +327,9 @@ export type ToolActivity =
   | { kind: "task_message"; id: string; text: string; textTruncated?: true; withOwner?: true }
   | { kind: "task_cancel" | "task_done" | "task_needs_owner"; id: string; reason?: string }
   | { kind: "task_status"; id?: string }
-  /** `text` without MEDIA:/STICKER: tags; `chars`: the whole length; `targetId`: the WebSession.id it went to. */
+  /** `text` without MEDIA:/STICKER: tags; `chars`: the whole length; `targetId`: the WebSession.id it went to. `project`: one project's message to another; `target` is then the title as it was asked for (none when it named a key). `main_notify`: a project's note to the owner's main conversation. */
   | { kind: "send_message"; target: string; toOwner?: true; targetId?: string; mode: "direct" | "delegate"; text: string; textTruncated?: true; chars: number; media?: string[]; stickers?: number;
-    replyTo?: string; effect?: string }
+    replyTo?: string; effect?: string; project?: true } | { kind: "main_notify"; text: string; textTruncated?: true; chars: number }
   | { kind: "react_to_message"; target: string; reaction: string; remove?: true }
   | { kind: "edit_message" | "unsend_message"; target: string }
   | { kind: "rename_group_chat"; target: string; title: string }
@@ -378,8 +378,8 @@ export interface ToolOutcome {
   everyMs?: number; cron?: string; tz?: string;
   /** Its schedule is a single date: it fires once, whatever `lifecycle` says about keeping the job. */
   firesOnce?: true;
-  /** request_credential: the channel the owner was asked on. */
-  channel?: string;
+  /** request_credential: the channel the owner was asked on. `to`, send_message to another project: the one it went to. */
+  channel?: string; to?: WebProjectRef;
   /** react_to_message's target as the daemon picked it; shown on the one message matching all three, or nowhere. */
   reacted?: { channel: string; at: number; text: string };
 }

@@ -220,6 +220,21 @@ describe("toolActivity reads the raw input", () => {
     expect(outcome("Note: effect \"slam\" was ignored.")).toEqual({ note: "Note: effect \"slam\" was ignored." });
     expect(toolOutcome(I("send_message"), "OK (delegate).")).toEqual({});
   });
+  it("a message to a project, and a project's note to the main conversation: whole, with no key or reference in them", () => {
+    const words = "w".repeat(3_990), sent = toolActivity(I("send_message"), { target: "space:c1", message: words, reply_to: "c1#3" });
+    expect(sent).toEqual({ kind: "send_message", project: true, mode: "direct", target: "", targetId: webSessionId("space:c1"), text: words, chars: 3_990 });
+    expect(toolActivity(I("main_notify"), { text: words, wake: true })).toEqual({ kind: "main_notify", text: words, chars: 3_990 });
+    expect(toolActivity(I("main_notify"), { text: " " })).toBeUndefined();
+    // Every other message keeps the shorter length.
+    expect(toolActivity(I("send_message"), { target: "telegram:-2", message: words })).toMatchObject({ text: words.slice(0, ACTIVITY_TEXT_LIMIT), textTruncated: true });
+  });
+  it("a message to a project is masked as any other, over all its length", () => {
+    registerSecretValue("correct-horse-battery-staple-9", "venue-login");
+    try {
+      const text = `${"w".repeat(ACTIVITY_TEXT_LIMIT + 500)} correct-horse-battery-staple-9 ${"w".repeat(4_000 - ACTIVITY_TEXT_LIMIT - 540)} correct-horse-battery-staple-9`;
+      for (const shown of [toolActivity(I("main_notify"), { text }), toolActivity(I("send_message"), { target: "space:c1", message: text })]) expect(JSON.stringify(shown)).not.toContain("correct-horse");
+    } finally { clearSecretValuesForTests(); }
+  });
   it("scrubs a secret in a text field", () => {
     const activity = toolActivity(I("task_message"), { id: "s1", text: "use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH" });
     expect(activity?.kind === "task_message" && activity.text).not.toContain("abcdefghijklmnop");

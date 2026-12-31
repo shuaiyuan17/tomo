@@ -4,13 +4,14 @@ import { ArrowUpRightIcon, BanIcon, BracesIcon, CalendarClockIcon, CircleCheckIc
 import type { ToolActivity } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
-import { knownActivity, type LeftFamily } from "./activity.js";
+import { knownActivity, sentLetter } from "./activity.js";
 import { useActivityEnv, useSubsessionById, type ActivityEnv } from "./activity-env.js";
 import type { LeftBlock } from "./inline-tools.js";
 import { isMemory, LeftDetail, MemoryPath, OpenTask } from "./left-detail.js";
 import { addsMore, editSides, joined, plainWords, quietState, runsOnce, sendName, stateOf, taskLatest, timing, todoSays, type CallState } from "./left-facts.js";
 import { useGiveWay } from "./left-glide.js";
-import { leftItems, type LeftItem } from "./left-items.js";
+import { leftItems, type LeftItem, type RowFamily } from "./left-items.js";
+import { Letter } from "./letter.js";
 import { useToggleHeight } from "./motion.js";
 import { RawPanel } from "./raw-call.js";
 import { ShelfLinksInline } from "./shelf-link.js";
@@ -26,7 +27,7 @@ import { useTranslation } from "./i18n/index.js";
 
 type T = TFunction<["activity", "common"]>;
 
-const ICONS: Record<LeftFamily, LucideIcon> = { task: ListChecksIcon, note: CornerDownRightIcon, cancel: BanIcon, todo: CircleCheckIcon, schedule: CalendarClockIcon,
+const ICONS: Record<RowFamily, LucideIcon> = { task: ListChecksIcon, note: CornerDownRightIcon, cancel: BanIcon, todo: CircleCheckIcon, schedule: CalendarClockIcon,
   memory: NotebookPenIcon, send: SendIcon };
 const KIND = { task: "activity:row.kind.task", note: "activity:row.kind.note", cancel: "activity:row.kind.cancel", todo: "activity:row.kind.todo",
   schedule: "activity:row.kind.schedule", memory: "activity:row.kind.memory", send: "activity:row.kind.send" } as const;
@@ -185,7 +186,7 @@ function useMerged(item: LeftItem, running: boolean, open: boolean): Heading {
 }
 
 /** What a row's icon says on screen, in words: its kind, and where the call has got to when that is not "done". */
-function saidOf(row: ToolRow, family: LeftFamily, state: CallState, t: T): string | undefined {
+function saidOf(row: ToolRow, family: RowFamily, state: CallState, t: T): string | undefined {
   const activity = knownActivity(row);
   if (state !== "done") return t("activity:row.sr", { kind: t(KIND[family]), state: t(STATE[state]) });
   return activity && done(activity, activity.kind === "schedule_create" && runsOnce(activity, row.result?.outcome), t);
@@ -201,7 +202,7 @@ function useTaskOf(row: ToolRow, failed: boolean) {
   return { task, goes: started && id && task && openTask ? () => openTask(id) : undefined };
 }
 /** Words sent to somebody always show, two lines of them; everything else has one, until it is opened. */
-const wordsClass = (family: LeftFamily, failed: boolean, whole: boolean) => cn(failed ? "text-destructive" : "text-muted-foreground",
+const wordsClass = (family: RowFamily, failed: boolean, whole: boolean) => cn(failed ? "text-destructive" : "text-muted-foreground",
   !whole && (family === "send" && !failed ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"), whole && "[overflow-wrap:anywhere]");
 
 function useSingle({ family, failed, rows: [row] }: LeftItem, running: boolean, open: boolean): Heading {
@@ -218,7 +219,7 @@ function useSingle({ family, failed, rows: [row] }: LeftItem, running: boolean, 
 }
 
 /** One of several, opened: its name, what stays in sight of it, and the whole of it. */
-function Part({ row, family, running }: { row: ToolRow; family: LeftFamily; running: boolean }) {
+function Part({ row, family, running }: { row: ToolRow; family: RowFamily; running: boolean }) {
   const { t } = useTranslation(["activity", "common"]);
   const env = useActivityEnv(), activity = knownActivity(row), state = stateOf(row, running);
   const id = activity?.kind === "task_spawn" ? row.result?.outcome?.id : undefined, listed = !!useSubsessionById(id) && !!env.openTask;
@@ -311,15 +312,23 @@ export const LeftBehind = memo(function LeftBehind({ block, running, under, ente
   const { t } = useTranslation("activity");
   const box = useRef<HTMLDivElement>(null);
   useGiveWay(box, block.key);
-  return <div ref={box} data-slot="left-behind" className={cn("@container mx-auto mb-[22px] max-w-[740px] font-sans", under === "words" ? "-mt-2.5" : under === "step" && "-mt-2")}>
+  const items = leftItems(block.calls), letters = block.calls.flatMap((row) => { const sent = sentLetter(row); return sent ? [{ row, sent }] : []; });
+  // Rows sit close under what they belong to; a letter keeps a message's distance.
+  return <div ref={box} data-slot="left-behind" className={cn("@container mx-auto max-w-[740px] font-sans", letters.length ? "mb-7" : "mb-[22px]", items.length > 0 && (under === "words" ? "-mt-2.5" : under === "step" && "-mt-2"))}>
     {/* A Shelf link is a chip in its line: a card would be a block of its own inside the row. */}
-    <ShelfLinksInline value={true}><ul aria-label={t("row.list")} className="m-0 flex list-none flex-col items-start gap-[3px] p-0 @max-[520px]:items-stretch">
-      {leftItems(block.calls).map((item) => {
+    {items.length > 0 && <ShelfLinksInline value={true}><ul aria-label={t("row.list")} className="m-0 flex list-none flex-col items-start gap-[3px] p-0 @max-[520px]:items-stretch">
+      {items.map((item) => {
         // Each opens by its first call, and so does its raw data: paging, live updates and the reply being recorded close nothing.
         const key = `left:${item.key}`, raw = `raw:${item.key}`, Item = item.rows.length > 1 ? MergedRow : SingleRow;
         return <Item key={item.key} item={item} running={running} entering={entering?.has(callKey(item.rows[0])) ?? false} open={choices[key] ?? false} rawOpen={choices[raw] ?? false}
           onOpen={(open) => onChoice(key, open)} onRawOpen={(open) => onChoice(raw, open)} />;
       })}
-    </ul></ShelfLinksInline>
+    </ul></ShelfLinksInline>}
+    {letters.map(({ row, sent }, i) => {
+      const key = `left:${row.toolUseId}`;
+      return <div key={row.toolUseId} data-left-letter className={cn((i > 0 || items.length > 0) && "mt-4", entering?.has(callKey(row)) && "motion-enter")}>
+        <Letter from="here" to={sent.kind === "main_notify" ? "main" : row.result?.outcome?.to ?? { title: sent.target, sessionId: sent.targetId ?? "" }}
+          text={sent.text} at={row.ts} open={choices[key] ?? false} onOpen={(open) => onChoice(key, open)} /></div>;
+    })}
   </div>;
 });

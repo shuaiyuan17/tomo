@@ -9,6 +9,7 @@ export const activity = {
     taskCancel: "Cancelled {{id}}", taskDone: "Marked {{id}} as handled", taskNeedsOwner: "Put {{id}} back under Needs you",
     taskStatusOne: "Checked on {{id}}", taskStatusAll: "Checked the tasks",
     sendYou: "Sent you a message", sendTo: "Sent a message to {{name}}", delegateYou: "Asked your conversation to write to you", delegateTo: "Asked {{name}} to write a message",
+    toMain: "Note to the main conversation", toProject: "Message to a project", toProjectNamed: "Message to {{name}}",
     react: "Reacted {{emoji}}", unreact: "Took back a reaction", edit: "Edited a message", unsend: "Unsent a message", rename: "Renamed a group to “{{title}}”",
     listSessions: "Listed conversations",
     todoAdd: "Added a to-do · {{title}}", todoAddId: "Added {{id}} · {{title}}",

@@ -24,6 +24,13 @@ describe("history merges keep unchanged messages, so memoized rows can skip them
     expect(next.messages[1]).not.toBe(old.messages[1]);
     expect(next.messages[1].content).toBe("edited");
   });
+  it("a message whose sending project reads otherwise is replaced, one read the same is kept", () => {
+    const from = (title: string, sessionId = "k") => msg("m1", "note", { role: "assistant", fromProject: { title, sessionId } } as Partial<HistoryMessage>);
+    const old = page([from("Kitchen")]);
+    expect(mergeLatest(old, page([from("Kitchen")]))).toBe(old);
+    expect(mergeLatest(old, page([from("Garden")]))).not.toBe(old);
+    expect(mergeLatest(old, page([from("Kitchen", "g")]))).not.toBe(old);
+  });
   it("keeps older loaded pages (and their cursor) when the latest page is read again", () => {
     const loaded = Array.from({ length: 120 }, (_, i) => msg(`m${i + 1}`));
     const old = page(loaded, { nextCursor: "older" });

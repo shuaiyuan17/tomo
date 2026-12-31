@@ -10,10 +10,21 @@ import { i18n } from "./i18n/index.js";
  * parsed (src/web/activity.ts). A row without them, or of a kind this page does not know, keeps its plain line.
  */
 
+/** Written to the main conversation or to a project. Its line claims nothing, so it stands whatever the result reads. */
+function isToConversation(activity: ToolActivity | undefined): activity is LetterActivity {
+  return activity?.kind === "main_notify" || (activity?.kind === "send_message" && activity.project === true);
+}
+type LetterActivity = Extract<ToolActivity, { kind: "main_notify" | "send_message" }>;
+/** What such a call sent, once it has: these tools return an error for whatever did not go, so any other result says it went, a pruned one too. */
+export function sentLetter(row: Pick<ToolRow, "activity" | "result">): LetterActivity | undefined {
+  const activity = row.activity;
+  return row.result && !row.result.isError && isToConversation(activity) ? activity : undefined;
+}
+
 /** An outcome the server could not read (a new wording) makes no claim, so the plain line stays. */
 export function knownActivity(row: Pick<ToolRow, "activity" | "result">): ToolActivity | undefined {
   const activity = row.activity;
-  if (row.result && !row.result.isError && !row.result.outcome) return undefined;
+  if (row.result && !row.result.isError && !row.result.outcome && !isToConversation(activity)) return undefined;
   return activity && typeof activity === "object" && typeof activity.kind === "string" && activity.kind in KINDS ? activity : undefined;
 }
 
@@ -29,7 +40,7 @@ const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind
   task_spawn: { icon: ListChecksIcon, kind: "task" }, task_message: { icon: CornerDownRightIcon, kind: "task" },
   task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_needs_owner: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
   send_message: { icon: SendIcon, kind: "message" }, edit_message: { icon: SendIcon, kind: "message" }, unsend_message: { icon: SendIcon, kind: "message" },
-  rename_group_chat: { icon: SendIcon, kind: "message" }, react_to_message: { icon: SmilePlusIcon, kind: "reaction" },
+  main_notify: { icon: SendIcon, kind: "message" }, rename_group_chat: { icon: SendIcon, kind: "message" }, react_to_message: { icon: SmilePlusIcon, kind: "reaction" },
   list_sessions: { icon: ListIcon, kind: "lookup" }, list_people: { icon: UserRoundIcon, kind: "lookup" },
   todo_add: { icon: CircleCheckIcon, kind: "todo" }, todo_resolve: { icon: CircleCheckIcon, kind: "todo" }, todo_list: { icon: CircleCheckIcon, kind: "lookup" },
   schedule_create: { icon: CalendarClockIcon, kind: "schedule" }, schedule_remove: { icon: CalendarClockIcon, kind: "schedule" },
@@ -46,13 +57,15 @@ const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind
 };
 
 /** What a call left behind, by kind (left-items.ts): shown under the reply, never among its steps. */
-export type LeftFamily = "task" | "note" | "cancel" | "todo" | "schedule" | "memory" | "send";
+export type LeftFamily = "task" | "note" | "cancel" | "todo" | "schedule" | "memory" | "send" | "letter";
 const LEFT: Partial<Record<ToolActivity["kind"], LeftFamily>> = {
   task_spawn: "task", task_message: "note", task_cancel: "cancel", todo_add: "todo", todo_resolve: "todo", schedule_create: "schedule", send_message: "send",
   memory_write: "memory", memory_str_replace: "memory", memory_append: "memory", memory_move: "memory", memory_delete: "memory",
 };
 export function leftFamily(row: Pick<ToolRow, "activity" | "result">): LeftFamily | undefined {
   const activity = knownActivity(row);
+  // One that did not go, or not yet, is a step: under the reply it would read as sent.
+  if (isToConversation(activity)) return sentLetter(row) && "letter";
   return activity && LEFT[activity.kind];
 }
 /** It asks for the owner's yes: a card of its own among the steps, in the place it was asked. */

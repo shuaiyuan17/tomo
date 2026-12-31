@@ -10,6 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { Agent, MockChannel, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { WebChannel } from "../src/channels/web.js";
 import { clearSecretValuesForTests } from "../src/credentials/redactor.js";
+import { failureReason, toolOutcome } from "../src/web/activity.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
 import { transcriptFileStem } from "../src/sessions/transcript-names.js";
@@ -200,6 +201,26 @@ describe("the main conversation's answer to a project's note", () => {
       expect(await answer1("c1#1")).toMatchObject({ isError: true, text: expect.stringContaining("with no group in it") });
     } finally { turns.turnAudiences.end(DM, id); }
     expect(notesOf(PROJECT)).toEqual([]);
+  });
+});
+
+describe("what the page makes of these calls (web/activity.ts)", () => {
+  const tool = (name: string) => `mcp__tomo-internal__${name}`;
+  it("a note and its answer that went are known as sent; one that did not is an error, whose reason names no key or reference", async () => {
+    for (const wake of [false, true, true]) {
+      const left = await notify("The draft is ready.", wake);
+      expect(toolOutcome(tool("main_notify"), left.text), left.text).toEqual({});
+    }
+    const answered = await answer1("c1#1");
+    expect(answered.isError).toBe(false);
+    expect(toolOutcome(tool("send_message"), answered.text), answered.text).toEqual({});
+    for (const refused of [await answer1("c1#1"), await answer1("c1#2", { target: SANDBOX })]) {
+      expect(refused.isError).toBe(true);
+      expect(toolOutcome(tool("send_message"), refused.text)).toBeUndefined();
+      const reason = failureReason(tool("send_message"), refused.text);
+      expect(reason).toMatch(/^That is (?:no note of this project|not a project)/);
+      expect(reason).not.toMatch(/space:c\d|#\d/);
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -8,7 +8,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { createTomoInternalMcpServer } from "../../src/mcp/internal-server.js";
@@ -19,8 +19,9 @@ import { watchBus } from "../../src/watch/bus.js";
 /**
  * A project's page while the owner's main conversation leaves it a message, through the real web
  * process, Agent and stores (the model's turns are scripted): the page is open and is not reloaded;
- * what the main conversation left appears as a quiet line that names where it came from, cut to
- * three lines until asked for whole; and what the coordinator answers appears under it.
+ * what the main conversation left appears as a letter that names who wrote it and to whom, cut to
+ * three lines until asked for whole; and what the coordinator answers appears under it. What either
+ * side sent has the same letter on its own page.
  */
 installAgentTestHooks();
 /** Set TOMO_PROJECT_SHOTS to a folder to keep screenshots (light and dark, wide and narrow, cut and whole), for review by eye. */
@@ -55,7 +56,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await browser?.close(); await agent.stop(); });
 
-it("shows what the main conversation left a project as a quiet line on the open page, and the coordinator's answer under it, with no reload", async () => {
+it("shows what the main conversation left a project as a letter on the open page, and the coordinator's answer under it, with no reload", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", deviceScaleFactor: 2, reducedMotion: "reduce", colorScheme: "light" });
   page = await context.newPage();
   const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
@@ -89,11 +90,12 @@ it("shows what the main conversation left a project as a quiet line on the open 
   expect(sent, "The owner turn must invoke send_message").toBeDefined();
   expect(await sent).toMatchObject({ content: [{ text: expect.stringContaining('Left for the coordinator of "Launch party"') }] });
 
-  // The line is there without a reload: named, lighter than a message, cut to three lines.
-  const line = page.locator('[data-slot="main-line"]');
+  // The letter is there without a reload: named, smaller than a message, cut to three lines.
+  const line = page.locator('[data-slot="letter"]');
   await browserExpect(line).toHaveCount(1);
-  await browserExpect(line.locator('[data-slot="main-line-source"]')).toHaveText("From the main conversation");
-  const text = line.locator('[data-slot="main-line-text"]');
+  await browserExpect(line.locator('[data-slot="letter-from"]')).toHaveText("Main conversation");
+  await browserExpect(line.locator('[data-slot="letter-to"]')).toHaveText("Launch party");
+  const text = line.locator('[data-slot="letter-text"]');
   await browserExpect(text).toHaveText(MESSAGE);
   const cutHeight = (await text.boundingBox())!.height;
   // Nothing of the old header sentence, and it is no bubble of the owner's.
@@ -104,11 +106,11 @@ it("shows what the main conversation left a project as a quiet line on the open 
   const reply = page.locator(".message.assistant").filter({ hasText: "I would pick the hall." });
   await browserExpect(reply).toBeVisible();
   expect((await reply.boundingBox())!.y).toBeGreaterThan((await line.boundingBox())!.y);
-  // Lighter than the reply: smaller and in the muted colour.
+  // A step under the reply in size, in the same ink.
   const style = (el: Locator) => el.first().evaluate((node) => { const s = getComputedStyle(node); return { size: Number.parseFloat(s.fontSize), color: s.color }; });
-  const [quiet, loud] = [await style(page.locator('[data-slot="main-line-text"]')), await style(reply.locator(".markdown"))];
+  const [quiet, loud] = [await style(page.locator('[data-slot="letter-text"]')), await style(reply.locator(".markdown"))];
   expect(quiet.size).toBeLessThan(loud.size);
-  expect(quiet.color).not.toBe(loud.color);
+  expect(quiet.color).toBe(loud.color);
 
   // The whole text on demand, and back.
   const more = line.getByRole("button", { name: "Show all" });
@@ -122,7 +124,8 @@ it("shows what the main conversation left a project as a quiet line on the open 
   // After a reload the page reads the same from the record.
   await page.reload();
   await page.getByRole("region", { name: "Spaces" }).getByRole("button", { name: /Launch party/ }).first().click();
-  await browserExpect(line.locator('[data-slot="main-line-source"]')).toHaveText("From the main conversation");
+  await browserExpect(line.locator('[data-slot="letter-from"]')).toHaveText("Main conversation");
+  await browserExpect(line.locator('[data-slot="letter-to"]')).toHaveText("Launch party");
   await browserExpect(reply).toBeVisible();
 
   if (SHOTS) {
@@ -140,13 +143,63 @@ it("shows what the main conversation left a project as a quiet line on the open 
     }
   }
 
-  // In Chinese the line says where it came from in Chinese.
+  // In Chinese the head is in Chinese.
   const zh = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", deviceScaleFactor: 2, reducedMotion: "reduce" })).newPage();
   await zh.goto(url);
   await zh.getByRole("button", { name: /Launch party/ }).first().click();
-  await browserExpect(zh.locator('[data-slot="main-line-source"]')).toHaveText("来自主会话");
-  await browserExpect(zh.locator('[data-slot="main-line"]').getByRole("button", { name: "展开全文" })).toBeVisible();
+  await browserExpect(zh.locator('[data-slot="letter-from"]')).toHaveText("主会话");
+  await browserExpect(zh.locator('[data-slot="letter"]').getByRole("button", { name: "展开全文" })).toBeVisible();
   if (SHOTS) await zh.screenshot({ path: `${SHOTS}/project-page-wide-light-collapsed-zh.png` });
+}, 120_000);
+
+it("what a project and the main conversation sent each other: the same letter on both pages, under the reply of its turn; one that did not go stays a step", async () => {
+  mockSdk.responseFn = () => "NO_REPLY";
+  agent.webSpaces()!.create("Launch party", undefined, true);
+  const toolOf = (key: string, name: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools.find((t) => t.name === name)!;
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const start = Date.now() - 60_000;
+  /** A turn as it is recorded: the owner's words, its calls with what the tools really answered, its reply. */
+  const turn = async (key: string, sdkId: string, ask: string, reply: string, calls: Array<[name: string, input: Record<string, unknown>]>) => {
+    const lines: string[] = [];
+    for (const [i, [name, input]] of calls.entries()) {
+      const said = await toolOf(key, name).handler(input, OWN_THREAD_CALL), at = new Date(start + 10_000 + i * 1_000).toISOString();
+      const line = (role: string, block: object) => lines.push(JSON.stringify({ type: role, isSidechain: false, timestamp: at, message: { role, content: [block] } }));
+      line("assistant", { type: "tool_use", id: `${sdkId}-${i}`, name: `mcp__tomo-internal__${name}`, input });
+      line("user", { type: "tool_result", tool_use_id: `${sdkId}-${i}`, content: said.content[0]!.text, ...(said.isError ? { is_error: true } : {}) });
+    }
+    mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+    writeFileSync(resolve(mockConfig.sdkSessionsDir, `${sdkId}.jsonl`), `${lines.join("\n")}\n`);
+    store.append(key, { role: "user", channel: "web", content: ask, timestamp: start });
+    store.append(key, { role: "assistant", channel: "web", content: reply, timestamp: start + 30_000 });
+    store.setSdkSessionId(key, sdkId);
+  };
+  const NOTE = `Is Saturday free?\n\n${"The hall holds the date until noon. ".repeat(100)}Last words.`;
+  await turn(PROJECT, "sdk-project", "Find a hall.", "The hall is the best of the three.", [["main_notify", { text: NOTE }]]);
+  await turn(DM, "sdk-main", "Is Saturday free?", "It is free.", [
+    ["send_message", { target: PROJECT, message: "Saturday is free.", reply_to: "c1#1" }], ["send_message", { target: PROJECT, message: "Saturday is free.", reply_to: "c1#1" }]]);
+
+  page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", deviceScaleFactor: 2, reducedMotion: "reduce", colorScheme: "light" })).newPage();
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  const letters = page.locator('[data-slot="letter"]'), conversation = page.locator("#conversation");
+  const ends = () => letters.evaluateAll((all) => all.map((el) => ["from", "to"].map((end) => el.querySelector(`[data-slot="letter-${end}"]`)!.textContent).join(" > ")));
+  const top = async (el: Locator) => (await el.boundingBox())?.y ?? Number.NaN;
+  // The main conversation: what went is under the reply; the second answer to the same note was refused, and is a step that says so.
+  await browserExpect.poll(ends).toEqual(["Main conversation > Launch party"]);
+  expect(await top(letters.first())).toBeGreaterThan(await top(page.getByText("It is free.", { exact: true })));
+  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toHaveCount(1);
+  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toContainText("Message to a project");
+  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toContainText("That is no note of this project");
+  await browserExpect(conversation).not.toContainText(/space:c|#1/);
+
+  // The project: its note whole, then the one answer it got.
+  await page.getByRole("button", { name: "Launch party, project" }).click();
+  await browserExpect.poll(ends).toEqual(["Launch party > Main conversation", "Main conversation > Launch party"]);
+  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toHaveCount(0);
+  await letters.first().getByRole("button", { name: "Show all" }).click();
+  await browserExpect(letters.first()).toContainText("Last words.");
+  await page.reload();
+  await page.getByRole("button", { name: "Launch party, project" }).click();
+  await browserExpect.poll(ends).toEqual(["Launch party > Main conversation", "Main conversation > Launch party"]);
 }, 120_000);
 
 it("a question on a project's page: the project's row carries the mark while it waits, wherever the owner is, and a click there answers it", async () => {

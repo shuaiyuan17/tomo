@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { ACTIVITY_TEXT_LIMIT, failureReason, toolActivity, toolOutcome } from "../src/web/activity.js";
 import { pairOutputs, toolItemsFromLine } from "../src/web/session-tools.js";
 import { readLine } from "../src/web/subagent-reader.js";
@@ -206,8 +206,11 @@ describe("toolActivity reads the raw input", () => {
     const inline = toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: 'Here is the chart\nMEDIA:"/Users/me/my chart.png"\nand media:/tmp/b.pdf\nSTICKER:abc' });
     expect(inline).toMatchObject({ text: "Here is the chart\nand media:/tmp/b.pdf", media: ["my chart.png"], stickers: 1 });
     expect(JSON.stringify(inline)).not.toContain("/Users/me");
-    // An unquoted name with spaces is one name.
-    expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: "Look\nMEDIA:/Users/me/1 my chart.png" })).toMatchObject({ text: "Look", media: ["1 my chart.png"] });
+    // An unquoted name with spaces is one name when the file is there.
+    const dir = mkdtempSync(join(tmpdir(), "tomo-activity-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "1 my chart.png"), "x");
+    expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "direct", message: `Look\nMEDIA:${dir}/1 my chart.png` })).toMatchObject({ text: "Look", media: ["1 my chart.png"] });
     // Delegated: passed on verbatim, so shown verbatim.
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).toMatchObject({ text: "Send them MEDIA:/tmp/b.pdf" });
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).not.toHaveProperty("media");

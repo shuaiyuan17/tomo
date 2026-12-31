@@ -20,7 +20,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, agentEnv, agentInternals, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, agentEnv, SessionStore, agentInternals, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { webOutgoingMedia } from "../src/cli/start.js";
@@ -808,6 +808,8 @@ const NONE = { unlisted: [], stale: [] };
 // The type checker answers these: about 1 s alone, over the default 5 s on a CI runner under coverage.
 describe("an unquoted path with spaces, a line of its own", { timeout: 30_000 }, () => {
   const NAME = "1 带空格的 名字 (v2) ";
+  /** A conversation's assistant records as stored. */
+  const recorded = (key: string) => new SessionStore(mockConfig.sessionsDir, 200, mockConfig.sdkSessionsDir).get(key).messages.filter((m) => m.role === "assistant").map((m) => m.content);
 
   it("goes out as the file at each outlet, and reads back as it once the file is gone", async () => {
     const w = await world();
@@ -823,6 +825,7 @@ describe("an unquoted path with spaces, a line of its own", { timeout: 30_000 },
         await waitFor(() => expect(w.sentSince(from)).not.toEqual([]));
         await drainQueue(w.agent);
       }],
+      ["a reply cut short", async (p) => { mockSdk.responseFn = cutOffThen(say(p), apiError("API Error: 500 upstream")); await w.owner("the look"); }],
       ["send-direct", (p) => w.asTurn(DM, ["dm"], () => send.sendToSession("owner", say(p), DM))],
     ];
     for (const [outlet, go] of outlets) {
@@ -831,7 +834,8 @@ describe("an unquoted path with spaces, a line of its own", { timeout: 30_000 },
       await go(p);
       expect(photos(w.sentSince(from)).map((m) => m.photo), outlet).toEqual([p]);
       rmSync(p);
-      expect((await w.history()).at(-1), outlet).toMatch(new RegExp(`^(?:\\[proactive\\] )?The look\\.\\n${FILED.source}$`));
+      expect((await w.history()).filter((m) => m.includes("The look.")).at(-1), outlet).toMatch(new RegExp(`^(?:\\[proactive\\] )?The look\\.\\n${FILED.source}(?:$|\\n…)`));
+      expect(recorded(DM).filter((m) => m.includes("The look.")).at(-1), outlet).toContain(`The look.\nMEDIA:"${p}"`);
     }
     // A reply sent whole: its file is not copied for the web view, which says so and shows no path.
     const p = w.picture("shelf", NAME);
@@ -839,6 +843,55 @@ describe("an unquoted path with spaces, a line of its own", { timeout: 30_000 },
     await w.owner("the look");
     expect(photos(w.tg.sent).at(-1)?.photo).toBe(p);
     expect((await w.history()).at(-1)).toBe("The look.\nMEDIA:web:gone");
+    noBlocksOnce(w, say(p));
+    await w.agent.handleCronMessage("scheduled", DM);
+    await drainQueue(w.agent);
+    expect(photos(w.tg.sent)).toHaveLength(outlets.length + 2);
+    expect(recorded(DM).at(-1)).toBe(`The look.\nMEDIA:"${p}"`);
+  });
+
+  it("each block of a turn is read on its own: two names where one begins the other, and code quoting an earlier line", async () => {
+    const w = await world();
+    const [doc, docx] = ["my report.doc", "my report.docx"].map((name) => join(dirname(w.picture()), name)) as [string, string];
+    for (const path of [doc, docx]) writeFileSync(path, "x");
+    const code = `The line was:\n\`\`\`\nMEDIA:${doc}\n\`\`\``;
+    const reply = [`MEDIA:${doc}`, `MEDIA:${docx}`, code];
+    mockSdk.responseFn = () => reply;
+    await w.owner("the reports");
+    expect(photos(w.tg.sent).map((m) => m.photo)).toEqual([doc, docx]);
+    expect(w.tg.sent.at(-1)?.text).toBe(code);
+    // One record for the turn (the web chat's) and one per block (a scheduled turn's) say the same.
+    const record = [`MEDIA:"${doc}"`, `MEDIA:"${docx}"`, code];
+    expect(recorded(DM).at(-1)).toBe(record.join("\n"));
+    await w.agent.handleCronMessage("scheduled", DM);
+    await drainQueue(w.agent);
+    expect(recorded(DM).slice(-3).join("\n")).toBe(record.join("\n"));
+  });
+
+  it("a record joins the blocks as they went out, a file gone since or an earlier block's open fence included", async () => {
+    const w = await world();
+    const p = w.picture("shelf", NAME);
+    const send = w.tg.send.bind(w.tg);
+    vi.spyOn(w.tg, "send").mockImplementation(async (m) => { const sent = await send(m); if (m.photo) rmSync(p); return sent; });
+    mockSdk.responseFn = () => ["```\nnever closed", `MEDIA:${p}`];
+    await w.owner("the look");
+    expect(photos(w.tg.sent).map((m) => m.photo)).toEqual([p]);
+    expect(recorded(DM).at(-1)).toBe(`\`\`\`\nnever closed\nMEDIA:"${p}"`);
+  });
+
+  it("a turn whose text is not delivered names a private attachment in its note the same way, there or not", async () => {
+    const w = await world({ groupPolicies: { [GROUP]: { strictDelivery: true } } });
+    const notes: string[] = [];
+    const there = w.picture("private", "a b");
+    const missing = join(dirname(there), "a c.png");
+    for (const p of [there, missing]) {
+      mockSdk.responseFn = () => `MEDIA:${p}`;
+      await w.group("hello");
+      mockSdk.responseFn = () => "NO_REPLY";
+      await w.group("and now?");
+      notes.push(mockSdk.promptsBySession.at(-1)!.text.split(p).join("<path>"));
+    }
+    for (const note of notes) expect(note).toContain("named an attachment (\"<path>\")");
   });
 
   it("the web chat and the phone show the words and the picture, nothing of the path", async () => {
@@ -851,8 +904,21 @@ describe("an unquoted path with spaces, a line of its own", { timeout: 30_000 },
     expect(shown.map((b) => b.text).join("")).toBe("The look.");
     expect(shown.flatMap((b) => b.images ?? [])).toHaveLength(1);
     await waitFor(() => expect(w.pushes).toEqual(["The look."]));
+    noBlocksOnce(w, `The look, whole.\nMEDIA:${p}`);
+    await w.webTurn("again", "ios");
+    await waitFor(() => expect(w.pushes).toEqual(["The look.", "The look, whole."]));
+    expect((await w.history()).at(-1)).toMatch(/^The look, whole\.\nMEDIA:web:\S+$/);
     rmSync(p);
-    expect((await w.history()).at(-1)).toMatch(new RegExp(`^The look\\.\\n${FILED.source}$`));
+    expect((await w.history()).find((t) => t.startsWith("The look."))).toMatch(new RegExp(`^The look\\.\\n${FILED.source}$`));
+  });
+
+  it("the push of a file whose name has no extension holds none of it", async () => {
+    const w = await world();
+    const p = join(dirname(w.picture()), "read me first");
+    writeFileSync(p, "x");
+    mockSdk.responseFn = () => `The notes.\nMEDIA:${p}`;
+    await w.webTurn("the notes", "ios");
+    await waitFor(() => expect(w.pushes).toEqual(["The notes."]));
   });
 
   it("a group is not sent a private one, and the record marks it whole as not delivered", async () => {

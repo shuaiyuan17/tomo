@@ -17,7 +17,7 @@ export interface BlockSink {
   shownText: () => string | null;
   handedText: () => string | null;
   spokenAudio: () => readonly string[];
-  /** The turn's text as its blocks go out and are recorded (tagQuoter). */
+  /** The turn's whole text with its paths quoted (quoteBareTags), each block as it was when it went out. */
   quoted: (text: string) => string;
   end: () => void;
 }

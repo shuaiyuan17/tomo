@@ -26,7 +26,7 @@ import type {
   TurnEnd,
   WaitingTurn,
 } from "./deferred-group-turns.js";
-import { deliveredEntry, failedDeliveryEntry, isAgentErrorResponse, tagQuoter, type DeliveryPipeline } from "./delivery-pipeline.js";
+import { attachableIn, attachmentBar, deliveredEntry, failedDeliveryEntry, isAgentErrorResponse, type DeliveryPipeline } from "./delivery-pipeline.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
 import type { GroupBudget } from "./group-budget.js";
@@ -38,7 +38,7 @@ import { UNDELIVERED_REPLY_TURN_END_NOTICE } from "./sdk-options.js";
 import type { SessionAccess } from "./session-access.js";
 import type { SubsessionService } from "./subsessions/service.js";
 import { watchSendAttempts } from "./send-attempts.js";
-import { isSilentReply } from "./text-utils.js";
+import { isSilentReply, quoteBareTags } from "./text-utils.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnRunnerDeps, TurnSpec } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
@@ -443,11 +443,7 @@ export class BackgroundTurns {
     // It answers no message, so it has no turn id to file its attachments under: a ref of its own, which its records carry.
     const mediaRef = randomUUID();
     const mirror = channel.name !== "web" ? this.deps.mirrorMedia : undefined;
-    const bar = {
-      blockPrivateMedia: () => this.deps.access.isPrivateMemoryBarred(key),
-      attachmentBarred: (path: string) => this.deps.access.isAttachmentBarred(key, path),
-    };
-    const quoted = tagQuoter(bar);
+    const bar = attachmentBar(this.deps.access, key);
     const sender = this.deps.delivery.createBlockSender(channel, chatId, {
       ...bar,
       ...(mirror ? { onMediaShipped: (path: string) => mirror(key, mediaRef, path) } : {}),
@@ -467,17 +463,17 @@ export class BackgroundTurns {
     };
 
     return {
-      onBlock: async (written, given = written, at = Date.now()) => {
+      onBlock: async (written, outgoing = written, at = Date.now()) => {
         if (isAgentErrorResponse(written) || isSilentReply(written)) return;
         // Read per block: the setting can change while the session lives.
         if (groupStrictDelivery(key, config)) {
           log.info({ key }, "Background task output kept out of the chat (strict delivery: the group hears send_message only)");
           return;
         }
-        const block = quoted(written);
+        const block = quoteBareTags(written, attachableIn(bar));
         const slot = transcript.reserve(block, at);
         try {
-          const receipt = await sender.deliver(quoted(given));
+          const receipt = await sender.deliver(outgoing);
           slot.settle(deliveredEntry(block, receipt));
         } catch (err) {
           log.error({ err, key }, "Background task block delivery failed");

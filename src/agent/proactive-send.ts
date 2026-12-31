@@ -19,11 +19,11 @@ import {
   parseRawSessionKey,
   rawSessionKey,
 } from "../sessions/keys.js";
-import { extractAttachments, isExistingFile, quoteBareTags, quotedTag, type AttachableCheck } from "./text-utils.js";
+import { extractAttachments, isExistingFile, quoteBareTags, quotedTag } from "./text-utils.js";
 import { HARNESS_FRAMING, prepareToolText } from "./block-render.js";
 import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
-import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
+import { attachableIn, groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
 import { noteDirectSend } from "./send-attempts.js";
@@ -356,9 +356,7 @@ export class ProactiveSendService {
     const barredPath = callerSessionKey !== undefined
       ? (p: string) => this.deps.isAttachmentBarred(callerSessionKey, p)
       : isPrivateAttachmentPath;
-    // A path the caller may not read is refused whether or not a file is
-    // there, so the refusal does not tell it which private files exist.
-    const attachable: AttachableCheck = callerBarred ? (p) => (barredPath(p) ? "unseen" : isExistingFile(p)) : isExistingFile;
+    const attachable = attachableIn({ blockPrivateMedia: () => callerBarred, attachmentBarred: barredPath });
     const text = quoteBareTags(finalised.text, attachable);
     const { cleanText, mediaPaths, stickerIds } = extractAttachments(text, attachable);
     // What a non-web send delivered is filed for the web view under this ref,

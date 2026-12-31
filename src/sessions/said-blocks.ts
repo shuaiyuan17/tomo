@@ -14,6 +14,19 @@ export function saidBlocks(content: string, blocks: ReadonlyArray<{ text: string
   return said.length ? said : undefined;
 }
 
+/** `content`, the blocks joined, with each block as `written` replaced in place, in order, by what is recorded of it (`block`). */
+export function recordBlocks(content: string, blocks: ReadonlyArray<{ written: string; block: string }>): string {
+  let out = "";
+  let end = 0;
+  for (const { written, block } of blocks) {
+    const start = content.indexOf(written, end);
+    if (start < 0) continue;
+    out += content.slice(end, start) + block;
+    end = start + written.length;
+  }
+  return out + content.slice(end);
+}
+
 /** A record's `said` as read back from its file: undefined unless it fits `content` and its times go forward. */
 export function readSaid(content: string, timestamp: number, value: unknown): SaidBlock[] | undefined {
   if (!Array.isArray(value) || !value.length) return undefined;

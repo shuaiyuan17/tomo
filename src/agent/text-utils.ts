@@ -97,9 +97,12 @@ export function trimBlock(text: string): string {
 /**
  * Is `path` (absolute) to be sent as an attachment? "unseen": yes, but not
  * because a file was seen there. It says nothing of where an unquoted path
- * ends, so the words decide that ({@link readsAsOnePath}).
+ * ends, so the words decide that ({@link ONE_PATH}).
+ * "barred": the same of a path the turn may not read; unless its first word
+ * has an extension the whole line is withheld, so no half of a private name
+ * goes out as words.
  */
-export type AttachableCheck = (path: string) => boolean | "unseen";
+export type AttachableCheck = (path: string) => boolean | "unseen" | "barred";
 
 /** For a reader of text already sent, or not to be sent: every tag that could have been one. */
 export const UNSEEN: AttachableCheck = () => "unseen";
@@ -107,8 +110,8 @@ export const UNSEEN: AttachableCheck = () => "unseen";
 const QUOTED = String.raw`"((?:\\"|[^"\n])+)"`;
 const TAG_LINE = new RegExp(String.raw`^( {0,3})(MEDIA|STICKER):[ \t]*(?:${QUOTED}|([^\s"]+))`);
 const unescapeQuotes = (quoted: string): string => quoted.replaceAll('\\"', '"');
-/** A file extension at the end of a name: letters or digits, at least one a letter. */
-const EXTENSION = /\.(?=\d*[a-z])[a-z0-9]{1,8}$/i;
+/** A line that is plainly one path: a word with no extension, then one more that ends in a picture's, a video's or a PDF's. Anything less plain is a path and words. */
+const ONE_PATH = /^\S*\/[^\s./]+\s\S+\.(?:png|jpe?g|gif|webp|heic|pdf|mp4|mov)$/i;
 const MAY_HOLD_TAG = /^ {0,3}(?:MEDIA|STICKER):/m;
 /** A Telegram sticker `file_id`. */
 const STICKER_FILE_ID = /^[A-Za-z0-9_-]+$/;
@@ -119,14 +122,18 @@ function expandHome(path: string): string {
   return path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path;
 }
 
-/** Does an unquoted `whole` line read as one path, not as the path `first` and words after it? Its first word has no extension and its end does. */
-function readsAsOnePath(first: string, whole: string): boolean {
-  return EXTENSION.test(whole) && !EXTENSION.test(first);
-}
-
 /** A regular file there now (links followed). */
 export function isExistingFile(path: string): boolean {
   try { return statSync(expandHome(path)).isFile(); } catch { return false; }
+}
+
+/** Where a path ends: at its first whitespace (`first`) or with its line (`whole`; the same string when nothing follows). `bare`: only the file could tell. Null when neither is to be sent. */
+function pathEnd(first: string, whole: string, attachable: AttachableCheck): { path: string; takesLine: boolean; bare: boolean } | null {
+  const word = attachable(expandHome(first));
+  const line = whole !== first && attachable(expandHome(whole));
+  const onePath = whole !== first && ONE_PATH.test(whole);
+  const takesLine = line === true || (line !== false && word !== true && (onePath || !word || (line === "barred" && !/\.\w+$/.test(first))));
+  return takesLine || word ? { path: takesLine ? whole : first, takesLine, bare: takesLine || onePath } : null;
 }
 
 /**
@@ -158,21 +165,13 @@ export function findAttachmentTags(text: string, attachable: AttachableCheck = i
       if (kind === "sticker" && STICKER_FILE_ID.test(written)) tags.push({ kind, index, text: m[0].slice(m[1]!.length), value: written });
       continue;
     }
-    const first = attachable(expandHome(written));
-    const whole = m[3] === undefined ? line.slice(m[0].length - written.length).trimEnd() : written;
-    if (whole !== written) {
-      const all = attachable(expandHome(whole));
-      const onePath = readsAsOnePath(written, whole);
-      if (all === true || (all === "unseen" && first !== true && (onePath || !first))) {
-        tags.push({ kind, index, text: line.slice(m[1]!.length).trimEnd(), value: expandHome(whole), bare: whole });
-        continue;
-      }
-      if (first && onePath) {
-        tags.push({ kind, index, text: m[0].slice(m[1]!.length), value: expandHome(written), bare: written });
-        continue;
-      }
-    }
-    if (first) tags.push({ kind, index, text: m[0].slice(m[1]!.length), value: expandHome(written) });
+    const end = pathEnd(written, m[3] === undefined ? line.slice(m[0].length - written.length).trimEnd() : written, attachable);
+    if (!end) continue;
+    tags.push({
+      kind, index, value: expandHome(end.path),
+      text: end.takesLine ? line.slice(m[1]!.length).trimEnd() : m[0].slice(m[1]!.length),
+      ...(end.bare ? { bare: end.path } : {}),
+    });
   }
   return tags;
 }

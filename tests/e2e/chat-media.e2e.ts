@@ -161,12 +161,12 @@ it("a picture the agent sends (MEDIA:<path>) shows as a thumbnail by id, never a
   expect(await page.content()).not.toContain("long-gone");
 });
 
-it("a picture whose unquoted name has spaces is shown, live and from the record; an old record of one leaves no half of its name", async () => {
+it("a picture whose unquoted name has spaces is shown, live and from the record; an old record that is plainly one path leaves no half of its name", async () => {
   const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-out-"));
   const file = resolve(dir, "1 带空格的 名字.png");
   writeFileSync(file, solidPng(640, 400));
   new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).append("dm:owner",
-    { role: "assistant", channel: "web", timestamp: Date.now() - 1_000, content: "From before:\nMEDIA:/tmp/2 旧的 名字.png" });
+    { role: "assistant", channel: "web", timestamp: Date.now() - 1_000, content: "From before:\nMEDIA:/tmp/2 旧的名字.png" });
   mockSdk.responseFn = () => `Here is the look.\nMEDIA:${file}`;
   await page.reload();
   await browserExpect(page.getByText("Attachment (no longer available)")).toHaveCount(1);

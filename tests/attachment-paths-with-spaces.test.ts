@@ -25,7 +25,7 @@ vi.mock("../src/workspace/index.js", () => ({ MEMORY_DIR: MEMORY, PRIVATE_MEMORY
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 const { extractAttachments, findAttachmentTags, isExistingFile, quoteBareTags, tagShapedValues, UNSEEN } = await import("../src/agent/text-utils.js");
-const { DeliveryPipeline, tagQuoter, deliveredEntry } = await import("../src/agent/delivery-pipeline.js");
+const { DeliveryPipeline, attachableIn, deliveredEntry } = await import("../src/agent/delivery-pipeline.js");
 const { ProactiveSendService } = await import("../src/agent/proactive-send.js");
 const { isPrivateAttachmentPath } = await import("../src/agent/private-memory-guard.js");
 const { isPrivateMemoryAccess, SEND_MESSAGE_TOOL } = await import("../src/agent/private-memory-access.js");
@@ -67,7 +67,7 @@ const opened = (channel: RecordingChannel) => channel.sent.flatMap((m) => [m.pho
 async function reply(text: string, barred = false) {
   const channel = new RecordingChannel();
   const bar = { blockPrivateMedia: () => barred, attachmentBarred: isPrivateAttachmentPath };
-  const block = tagQuoter(bar)(text);
+  const block = quoteBareTags(text, attachableIn(bar));
   const receipt = await new DeliveryPipeline({ queuePendingErrorNote: () => {} }).createBlockSender(channel, "chat", bar).deliver(block);
   return { channel, receipt, entry: deliveredEntry(block, receipt) };
 }
@@ -168,7 +168,12 @@ describe("the web history, which does not look for the file", () => {
   const rewrite = (turn: string, text: string) => new OutgoingMediaStore(dir).rewrite("dm:owner", [turn], text).content;
 
   it("a record from before paths were quoted: one attachment, and nothing of the path left over", () => {
-    expect(rewrite("old", `Three:\nMEDIA:${PICS}/1 带空格的名字.png\nMEDIA:${PICS}/2 b c.png\nend`)).toBe("Three:\nMEDIA:web:gone\nMEDIA:web:gone\nend");
+    expect(rewrite("old", `Three:\nMEDIA:${PICS}/1 带空格的名字.png\nMEDIA:${PICS}/2 b.PNG\nend`)).toBe("Three:\nMEDIA:web:gone\nMEDIA:web:gone\nend");
+  });
+
+  it.each(["chart 说明见 README.md", "chart 说明见README.md", "chart see b.png", "a.png b.png", "v2.b final.png", "notes from May"])("an old record that is not plainly one path keeps its words: %s", (line) => {
+    const [, ...words] = line.split(" ");
+    expect(rewrite("old", `MEDIA:/x/${line}`)).toBe(`MEDIA:web:gone ${words.join(" ")}`);
   });
 
   it("an old record whose first word was filed keeps its picture and its words", () => {
@@ -178,7 +183,7 @@ describe("the web history, which does not look for the file", () => {
   });
 
   it("the task mirror masks the whole of it", () => {
-    const note = formatMirrorNote([{ record: { id: "s1", title: "T", status: "active" } as never, entries: [{ at: 1, from: "task", kind: "reply", text: `Done.\nMEDIA:${PICS}/1 带空格 名字.png` } as never] }]);
+    const note = formatMirrorNote([{ record: { id: "s1", title: "T", status: "active" } as never, entries: [{ at: 1, from: "task", kind: "reply", text: `Done.\nMEDIA:${PICS}/1 带空格名字.png` } as never] }]);
     expect(note).toContain("[attachment]");
     expect(note).not.toContain("名字.png");
     expect(note).not.toContain(PICS);
@@ -228,6 +233,14 @@ describe("the path judged is the path opened", () => {
     expect([opened(channel), receipt?.withheld]).toEqual([[], [viaDecoy]]);
   });
 
+  it("words after a private path on its line still go out, there or not", async () => {
+    for (const path of [file(join(PRIVATE, "plain.png")), join(PRIVATE, "none.png")]) {
+      const { channel, receipt } = await reply(`MEDIA:${path} the look`, true);
+      expect(channel.sent).toEqual([{ chatId: "chat", text: "the look" }]);
+      expect(receipt?.withheld).toEqual([path]);
+    }
+  });
+
   it("a public file with spaces still goes to a group, and the owner may still send a private one", async () => {
     const pub = file(join(MEMORY, "the cat.png"));
     expect(opened((await reply(`MEDIA:${pub}`, true)).channel)).toEqual([pub]);
@@ -244,7 +257,7 @@ describe("the path judged is the path opened", () => {
     fc.array(fc.constantFrom("/", "~/", "a", "b.png", " ", "  ", '"', '\\"', "\\", "(", "名", "\u202f", "\t", "\r", "MEDIA:", "STICKER:/s", "."), { maxLength: 9 }).map((parts) => parts.join("")),
   ).map((parts) => parts.join(""));
   const TEXT = fc.array(fc.oneof(LINE, LINE, fc.constantFrom("", "```", "words", "`")), { maxLength: 5 }).map((lines) => lines.join("\n"));
-  const DISK = fc.func(fc.constantFrom<boolean | "unseen">(true, false, "unseen"));
+  const DISK = fc.func(fc.constantFrom<ReturnType<AttachableCheck>>(true, false, "unseen", "barred"));
   const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), "/") + p.slice(2) : p);
 
   it("tagShapedValues holds every value findAttachmentTags can give", async () => {
@@ -266,13 +279,4 @@ describe("the path judged is the path opened", () => {
       expect(sent.slice(at)).toEqual([]);
     }), { numRuns: 5000 });
   });
-});
-
-it("a turn's record is quoted as its blocks were, a file gone since or an earlier block's open fence included", () => {
-  const path = file(join(PICS, "one time.png"));
-  const quoted = tagQuoter({});
-  const block = quoted(`MEDIA:${path}`);
-  expect(block).toBe(`MEDIA:"${path}"`);
-  rmSync(path);
-  expect(quoted(`\`\`\`\nnever closed\nMEDIA:${path}`)).toBe(`\`\`\`\nnever closed\n${block}`);
 });

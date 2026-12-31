@@ -14,12 +14,12 @@ import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, typedApiErrorOf } from "./sdk-result.js";
 import type { SuppressedErrorFacts } from "./owner-error-notice.js";
-import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse, UNSEEN } from "./text-utils.js";
+import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse, quoteBareTags, UNSEEN } from "./text-utils.js";
 import { replyPushText, type BlockSink } from "./block-sink.js";
 import { prepareReplyBlock } from "./block-render.js";
-import { type BlockSender, DeliveryPipeline, attachmentBar, tagQuoter, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
+import { type BlockSender, DeliveryPipeline, attachableIn, attachmentBar, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { DEFAULT_BLOCK_RETRY_DELAY_MS, blockRetryDelay, retryableBlockFailure } from "./block-resend.js";
-import { saidBlocks } from "../sessions/said-blocks.js";
+import { recordBlocks, saidBlocks } from "../sessions/said-blocks.js";
 import type { SaidBlock } from "../sessions/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
@@ -895,7 +895,8 @@ export class TurnRunner {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
     const suppressed = isSuppressed(delivery);
-    const quoted = tagQuoter(attachmentBar(this.deps, spec.key));
+    const attachable = attachableIn(attachmentBar(this.deps, spec.key));
+    const quoted = (text: string) => quoteBareTags(text, attachable);
 
     // "This turn's output was the sink's job", not "bytes left the machine":
     // a block whose MEDIA: path is missing legitimately sends nothing. Set
@@ -962,7 +963,7 @@ export class TurnRunner {
         // A silent turn's MEDIA: goes nowhere either; noted once per block so
         // the next turn does not claim a delivery (not for a task).
         if (!isTaskSessionKey(spec.key)) {
-          const { mediaPaths, stickerIds } = extractAttachments(block);
+          const { mediaPaths, stickerIds } = extractAttachments(block, attachable);
           const named = [...mediaPaths, ...stickerIds.filter((id) => /^[/~]/.test(id))];
           if (named.length) this.queueDeliveryNote(spec.key, suppressedAttachmentsNote(named, reply !== undefined));
         }
@@ -1088,13 +1089,14 @@ export class TurnRunner {
     };
     // Every block handed over, in order (onBlockRetract's `seq`): its wire
     // text, and whether it went out whole and is still shown.
-    // `slot` and `outcome` are its transcript place and send outcome, when it took one.
-    type Handed = { block: string; at: number; superseded?: true; outgoing: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
+    // `slot` and `outcome` are its transcript place and send outcome, when it took one;
+    // `block` and `sent` are `written` and `outgoing` with their paths quoted (quoteBareTags).
+    type Handed = { written: string; block: string; at: number; superseded?: true; outgoing: string; sent: string; shown: boolean; slot?: BlockTranscriptSlot; outcome?: BlockOutcome };
     const handed: Handed[] = [];
-    const onBlock = async (written: string, given: string = written, at: number = Date.now()): Promise<void> => {
-      const entry: Handed = { block: quoted(written), at, outgoing: quoted(given), shown: false };
+    const onBlock = async (written: string, outgoing: string = written, at: number = Date.now()): Promise<void> => {
+      const entry: Handed = { written, block: quoted(written), at, outgoing, sent: quoted(outgoing), shown: false };
       handed.push(entry);
-      entry.shown = await deliverBlock(entry.block, entry.outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, true, at);
+      entry.shown = await deliverBlock(entry.block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, true, at);
       // A web client has the words now (its `block` event went out) and the turn's record comes only at
       // its end. Another channel's block shows in the conversation with its record, which says so itself.
       if (entry.shown && channelName === "web") this.deps.delivery.replyShown(spec.key, at);
@@ -1103,8 +1105,8 @@ export class TurnRunner {
     // is named by how many shown copies precede it. In an `always` transcript
     // the held entry goes too (LiveSession.dropSuperseded); an `on-delivery`
     // one is written and stays.
-    const onBlockRetract = async (_block: string, given: string, seq: number): Promise<void> => {
-      const entry = handed[seq], outgoing = quoted(given);
+    const onBlockRetract = async (_block: string, outgoing: string, seq: number): Promise<void> => {
+      const entry = handed[seq];
       if (!entry || entry.outgoing !== outgoing) return;
       entry.superseded = true;
       if (spec.transcript !== "on-delivery") {
@@ -1121,7 +1123,7 @@ export class TurnRunner {
     return {
       onBlock,
       onBlockRetract,
-      deliverBlock: (block, outgoing = block) => deliverBlock(quoted(block), quoted(outgoing)),
+      deliverBlock: (block, outgoing = block) => deliverBlock(quoted(block), outgoing),
       // An abandoned block (blew its delivery budget) is not known to have
       // landed either: same honesty rule as a send that threw.
       onBlockAbandoned: () => {
@@ -1155,10 +1157,10 @@ export class TurnRunner {
       // send came to. null when none was handed.
       handedText: () => {
         const kept = handed.filter((e) => !e.superseded);
-        return kept.length ? kept.map((e) => e.outgoing).join("\n") : null;
+        return kept.length ? kept.map((e) => e.sent).join("\n") : null;
       },
       spokenAudio: () => spoken,
-      quoted,
+      quoted: (text) => handledAny ? recordBlocks(text, handed.filter((e) => !e.superseded)) : quoted(text),
       end: () => { ended = true; },
     };
   }

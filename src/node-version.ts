@@ -9,11 +9,11 @@ export function nodeSupported(version: string): boolean {
   return major >= 24;
 }
 
-/** The sentence to print on an unsupported Node; null when this one is fine. */
-export function nodeVersionProblem(version: string): string | null {
+/** The sentence to print on an unsupported Node; null when this one is fine. `reinstall`: `reinstallTarget("plain")`. */
+export function nodeVersionProblem(version: string, reinstall: string): string | null {
   if (nodeSupported(version)) return null;
   return [
     `Tomo needs Node.js ${SUPPORTED_NODE}; this is Node ${version.replace(/^v/, "")}.`,
-    "Install Node 24 (with Homebrew: brew install node@24, or from https://nodejs.org), then reinstall Tomo: npm install -g tomo-ai",
+    `Install Node 24 (with Homebrew: brew install node@24, or from https://nodejs.org), then reinstall ${reinstall}`,
   ].join("\n");
 }

@@ -12,6 +12,8 @@ const fixture = await vi.hoisted(async () => {
     enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[], warnings: [] as unknown[], errors: [] as unknown[],
     /** The package's defaults folder looks missing (package-files.ts). */
     defaultsMissing: false,
+    /** How this Tomo was installed (install-kind.ts). */
+    install: { kind: "source" } as import("../src/install-kind.js").Install,
     /** Telegram configured beside the web UI; off, the web UI is the only channel. */
     telegram: true,
     /** Where the agent reports each channel's health: the start's report. */
@@ -94,6 +96,10 @@ vi.mock("../src/package-files.js", async (original) => {
   const real = await original<typeof import("../src/package-files.js")>();
   return { ...real, get BUNDLED_DEFAULTS_DIR() { return fixture.defaultsMissing ? `${fixture.root}/no-defaults` : real.BUNDLED_DEFAULTS_DIR; } };
 });
+vi.mock("../src/install-kind.js", async (original) => {
+  const real = await original<typeof import("../src/install-kind.js")>();
+  return { ...real, get INSTALL() { return fixture.install; }, reinstallTarget: (style: Parameters<typeof real.reinstallTarget>[0]) => real.reinstallTarget(style, fixture.install) };
+});
 vi.mock("../src/cron/scheduler.js", () => ({ CronScheduler: class extends fixture.part("cron") {} }));
 vi.mock("../src/cron/store.js", async (original) => ({ ...await original<typeof import("../src/cron/store.js")>(), CronStore: class {} }));
 vi.mock("../src/mcp/pet-scheduler.js", () => ({ PetScheduler: class extends fixture.part("pets") {} }));
@@ -134,7 +140,7 @@ beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
   mkdirSync(`${fixture.root}/assets`, { recursive: true });
   writeFileSync(`${fixture.root}/assets/index.html`, "<!doctype html><title>Tomo — Conversation</title>");
-  fixture.defaultsMissing = false; fixture.health = undefined; fixture.telegram = true;
+  fixture.defaultsMissing = false; fixture.install = { kind: "source" }; fixture.health = undefined; fixture.telegram = true;
   fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; fixture.duringStartup = null; fixture.ownerNotices = []; assertChannels.mockClear(); watchBus.reset();
 });
 afterEach(async () => {
@@ -289,7 +295,8 @@ it("refuses to start on a database a newer Tomo migrated, and says so in the sta
     expect(fixture.registered).toEqual([]);
     const report = readStartupReport(startupReportPath(fixture.root));
     expect(report?.state).toBe("failed");
-    expect(report?.problem).toMatchObject({ setup: true, reason: expect.stringContaining("was written by a newer Tomo (schema version 9999") });
+    expect(report?.problem).toMatchObject({ setup: true, reason: expect.stringContaining("was written by a newer Tomo (schema version 9999"),
+      fix: "Install the newer Tomo again (`npm install -g tomo-ai`), then `tomo restart`. To go back to this version, first export the data with the newer one (`tomo db export`)." });
   } finally { exit.mockRestore(); error.mockRestore(); }
 });
 it("after a run that was killed, carries how it ended into the new report and tells the owner once", async () => {
@@ -340,4 +347,13 @@ it("starts without the package's defaults folder, and says so in the log", async
   await startCommand.parseAsync(["--foreground"], { from: "user" });
   expect(readStartupReport(startupReportPath(fixture.root))?.state).toBe("running");
   expect(fixture.warnings).toContainEqual(expect.stringContaining("This Tomo install has no defaults folder"));
+  expect(fixture.warnings).toContainEqual(expect.stringContaining("Reinstall Tomo (`npm install -g tomo-ai`)."));
+});
+it("in the app, says to reinstall the app where files are missing, not to use npm", async () => {
+  fixture.install = { kind: "app", name: "Tomo.app", bundlePath: "/no-such/Tomo.app", launcherPath: "/no-such/Tomo.app/Contents/MacOS/Tomo" };
+  fixture.defaultsMissing = true;
+  rmSync(`${fixture.root}/assets/index.html`);
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  expect(fixture.warnings).toContainEqual(expect.stringContaining("bundled skills are installed. Reinstall Tomo.app."));
+  await vi.waitFor(() => expect(fixture.ownerNotices).toEqual([expect.stringContaining("Reinstall Tomo.app, then run `tomo restart`.")]));
 });

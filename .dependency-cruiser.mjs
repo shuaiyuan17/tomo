@@ -26,7 +26,7 @@
  */
 /** The modules of `shared-modules-stand-alone`. */
 const SHARED = [
-  "bool-like", "child-env", "error-text", "file-lock", "fs-utils", "is-record", "jsonl", "log-rotation", "restart-reason",
+  "bool-like", "child-env", "error-text", "file-lock", "fs-utils", "install-kind", "is-record", "jsonl", "log-rotation", "package-files", "restart-reason",
   "restore-lock", "runtime-paths", "sleep", "startup-errors", "startup-report", "tomo-event", "truncate", "zod-issues",
 ].join("|");
 

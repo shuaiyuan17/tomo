@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { INSTALL } from "../install-kind.js";
 import { getCurrentVersion, fetchLatestVersion, isNewer } from "../version.js";
 
 const execFileAsync = promisify(execFile);
@@ -10,6 +11,10 @@ export const updateCommand = new Command("update")
   .action(async () => {
     const current = getCurrentVersion();
     console.log(`Current version: v${current}`);
+    if (INSTALL.kind === "app") {
+      console.error(`\`tomo update\` can't update ${INSTALL.name}. Nothing was changed.`);
+      process.exit(1);
+    }
     console.log("Checking for updates...");
 
     const latest = await fetchLatestVersion();

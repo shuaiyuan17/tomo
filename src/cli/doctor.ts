@@ -15,6 +15,7 @@ import { ownerSessionKey, isDmAllowlistEntry, isOwnerHandle, type OwnerConfig } 
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 import { nodeSupported } from "../node-version.js";
+import { INSTALL, loginProgram, reinstallTarget } from "../install-kind.js";
 import type { McpConnectionStatusRecord } from "../mcp/connection-status-file.js";
 import type { OAuthTokenStoreSummary } from "../mcp/oauth-token-summary.js";
 import type { PluginResolution } from "../agent/plugins.js";
@@ -123,7 +124,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
 function nodeCheck(env: DoctorEnv): CheckResult {
   return nodeSupported(env.nodeVersion)
     ? { name: "Node.js", status: "ok", detail: env.nodeVersion }
-    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: "Install Node 24 (brew install node@24), then reinstall Tomo: npm install -g tomo-ai" };
+    : { name: "Node.js", status: "fail", detail: `${env.nodeVersion} is not supported (needs 24 or newer)`, fix: `Install Node 24 (brew install node@24), then reinstall ${reinstallTarget("plain")}` };
 }
 
 function configCheck(env: DoctorEnv): CheckResult {
@@ -135,15 +136,14 @@ function configCheck(env: DoctorEnv): CheckResult {
     : { name: "Config", status: "fail", detail: env.configIssues[0] + (env.configIssues.length > 1 ? ` (and ${env.configIssues.length - 1} more)` : ""), fix: "Fix the value in ~/.tomo/config.json, or change it with `tomo config`" };
 }
 
-const CLAUDE_MISSING_FIX = "Reinstall Tomo: npm install -g tomo-ai";
-
 async function claudeCheck(env: DoctorEnv): Promise<CheckResult> {
   if (env.authError) return { name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" };
   const auth = await env.claudeAuth();
+  const missingFix = `Reinstall ${reinstallTarget("plain")}`;
   if (env.privateOpencode && (auth.kind === "missing" || (auth.kind === "logged-out" && env.authMethod !== "api-key"))) {
-    return { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: auth.kind === "missing" ? CLAUDE_MISSING_FIX : "Run `tomo login` to use Claude" };
+    return { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: auth.kind === "missing" ? missingFix : "Run `tomo login` to use Claude" };
   }
-  if (auth.kind === "missing") return { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: CLAUDE_MISSING_FIX };
+  if (auth.kind === "missing") return { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: missingFix };
   // No login needed, but turns still run on Tomo's Claude Code program.
   if (env.authMethod === "api-key") return { name: "Claude", status: "ok", detail: "using an Anthropic API key" };
   switch (auth.kind) {
@@ -198,7 +198,7 @@ async function imessageChecks(env: DoctorEnv): Promise<CheckResult[]> {
   // privacy database (more permissions, keyed to a program we would have to
   // guess) or shows the very prompt we would check for: say where to look.
   results.push({ name: "Automation", status: "info", detail: "can't be checked without a macOS prompt; check it by hand",
-    fix: "System Settings → Privacy & Security → Automation → your terminal app (or node, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends." });
+    fix: `System Settings → Privacy & Security → Automation → your terminal app (or ${loginProgram()}, if Tomo starts at login) → Messages on. Not listed yet: macOS asks the first time Tomo sends.` });
   // Only what the running Tomo saw: the file starts clean at each start.
   const checks = env.daemonPid !== null ? env.imessageChecks : null;
   const sighting = checks?.ownerAddressOnThisMac;
@@ -212,7 +212,7 @@ async function imessageChecks(env: DoctorEnv): Promise<CheckResult[]> {
 function messagesDatabaseCheck(dbError: ReturnType<DoctorEnv["chatDbReadError"]>, terminalApp: string): CheckResult {
   switch (dbError) {
     case "missing": return { name: "Messages database", status: "fail", detail: "no Messages history on this Mac yet", fix: "Open Messages, sign in to iMessage, and send or receive one message" };
-    case "no-access": return { name: "Messages database", status: "fail", detail: `this terminal can't read it`, fix: `Give ${terminalApp} Full Disk Access: System Settings → Privacy & Security → Full Disk Access` };
+    case "no-access": return { name: "Messages database", status: "fail", detail: `this terminal can't read it`, fix: `Give ${terminalApp} Full Disk Access: System Settings → Privacy & Security → Full Disk Access${INSTALL.kind === "app" ? `. If Tomo starts at login, ${INSTALL.name} needs it too` : ""}` };
     case null: return { name: "Messages database", status: "ok", detail: "readable from this terminal" };
   }
 }
@@ -269,12 +269,14 @@ function packageCheck(env: DoctorEnv): CheckResult | null {
   const listed = (problem: PackageFileProblem["problem"]) => problems.filter((p) => p.problem === problem).map((p) => p.path);
   const missing = listed("missing");
   const unreadable = listed("unreadable");
+  const target = reinstallTarget("code");
+  const fromSource = INSTALL.kind === "app" ? "" : " (from a source checkout: `npm run build`)";
   return {
     name: "Install", status: problems.some((p) => p.path === WEB_INDEX_HTML) ? "fail" : "warn",
     detail: [missing.length ? `missing from this install: ${missing.join(", ")}` : "", unreadable.length ? `cannot be read: ${unreadable.join(", ")}` : ""].filter(Boolean).join("; "),
     fix: unreadable.length && !missing.length
-      ? "Give the account Tomo runs as read access to the installed package's files, or reinstall Tomo: `npm install -g tomo-ai`"
-      : "Reinstall Tomo: `npm install -g tomo-ai` (from a source checkout: `npm run build`), then `tomo restart`",
+      ? `Give the account Tomo runs as read access to the installed package's files, or reinstall ${target}`
+      : `Reinstall ${target}${fromSource}, then \`tomo restart\``,
   };
 }
 

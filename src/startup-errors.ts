@@ -1,3 +1,4 @@
+import { appRunning, INSTALL, reinstallTarget } from "./install-kind.js";
 import { truncate } from "./truncate.js";
 
 /** For `tomo start`, `status` and the log instead of a stack trace. Never throws. */
@@ -56,8 +57,10 @@ export function terminalAppName(env: NodeJS.ProcessEnv = process.env): string | 
   return env.TERM_PROGRAM ? TERMINAL_APPS[env.TERM_PROGRAM] : undefined;
 }
 
-/** The program that started Tomo: node under the LaunchAgent, else the terminal app. */
+/** The program that started Tomo: the app when its own node runs this, node under the LaunchAgent, else the terminal app. */
 export function fullDiskAccessHolder(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath): string {
+  const own = appRunning(execPath);
+  if (own) return own.name;
   if (env.XPC_SERVICE_NAME === LAUNCH_AGENT_LABEL) {
     return `the node program at ${execPath} (in the file picker, press ⌘⇧G and paste that path)`;
   }
@@ -142,7 +145,7 @@ export function webStartProblem(lastError: string | null, port: number | null): 
     return {
       setup: true,
       reason: "This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable.",
-      fix: "Reinstall Tomo (`npm install -g tomo-ai`), or run `npm run build` in a source checkout, then `tomo restart`.",
+      fix: `Reinstall ${reinstallTarget("parens")}${INSTALL.kind === "app" ? "" : ", or run `npm run build` in a source checkout"}, then \`tomo restart\`.`,
     };
   }
   if (lastError === WEB_TOKEN_UNUSABLE) {

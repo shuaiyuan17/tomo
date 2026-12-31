@@ -3,11 +3,12 @@
 // static import of the CLI would load `node:sqlite` (and other modules an old
 // Node lacks) before any line here runs. Keep this file's own imports to
 // node-version.js, and its syntax plain.
-import { nodeVersionProblem } from "./node-version.js";
+import { nodeSupported, nodeVersionProblem } from "./node-version.js";
 
-const problem = nodeVersionProblem(process.versions.node);
-if (problem) {
-  process.stderr.write(`${problem}\n`);
+if (!nodeSupported(process.versions.node)) {
+  // Loads only node:fs, node:path and node:url, which every Node that can run this file has.
+  const { reinstallTarget } = await import("./install-kind.js");
+  process.stderr.write(`${nodeVersionProblem(process.versions.node, reinstallTarget("plain"))}\n`);
   process.exit(1);
 }
 // `tomo task-bridge` speaks MCP on stdout: it must not load the CLI (or

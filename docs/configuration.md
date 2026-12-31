@@ -506,7 +506,7 @@ On by default (`"subsessions": { "enabled": false }` turns them off). The owner'
 
 **Tools.** A task runs unattended: no external MCP servers (from `mcpServers`, a plugin or a settings file) and no claude.ai connectors (Gmail, Calendar, Drive…); only Tomo's tools plus the built-in ones.
 
-**Giving way.** A task on this machine, an agent CLI's too, runs at a lower priority with every command it starts (`taskpolicy -c utility` on macOS, `nice -n 10` on Linux), so a build in a task does not slow down your own conversation. A task alone on the machine is as fast as before. Your conversations, groups and a project's own conversation keep the normal priority; so does a task on OpenCode, whose commands Tomo starts itself, and what a system service runs for a task (a simulator, part of an Xcode build). `TOMO_LOAD_AWARE=0` turns it off.
+**Giving way.** A task on this machine, an agent CLI's too, runs at a lower priority with every command it starts (`taskpolicy -c utility` on macOS, `nice -n 10` on Linux), so a build in a task does not slow down your own conversation. A task alone on the machine is as fast as before. Your conversations, groups and a project's own conversation keep the normal priority; so does a task on OpenCode, whose commands Tomo starts itself, and an iOS simulator a task starts, which the system runs (an Xcode build itself is lowered). `TOMO_LOAD_AWARE=0` turns it off.
 
 **From your DM** (Telegram or iMessage):
 

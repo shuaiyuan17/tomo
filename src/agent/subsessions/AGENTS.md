@@ -12,6 +12,7 @@ A long task runs in its own SDK session under `task:<id>`. What it keeps true, r
 - **Turns are silent.** A task speaks only through `task_reply`, `task_ask` and `task_finish`, always via the owning session; "handed over" is said only once the note is on disk. Only a harness notice whose note cannot be saved, or one about the list while the registry is unreadable, goes straight to the chat (`tellDirect`, `noticeOwner`).
 - **A task's pull requests are read from its own shell calls** (`pull-request-refs.ts`: a real `gh pr create` / `glab mr create` and the link in its output); a doubtful one is left out. Title and state are other people's words: kept in memory for the web UI (`pull-request-watch.ts`), never on the record, in a prompt or in `task_status`. Only the owner's tasks are asked about, only on a host `gh` / `glab` has a login for.
 - **Unattended, so fenced**: no external MCP server, no claude.ai connector, nothing the CLI discovers itself (`strictMcpConfig`, `skipMcpDiscovery`).
+- **A task's processes give way to the owner's** (`../lower-priority.ts`): its CLI, or agent CLI, is started one scheduling class lower and its commands inherit it. Only a task's: never lower a process the owner's own turn runs in.
 - **A failed write is retried by timer** (`SETTLE_RETRY_MS`), never re-kicked at once.
 - **Recovery runs before any channel ingests**, is one idempotent pass, and dispatch opens only after the inbox replay. Every destructive cleanup asks `mayCleanUp()`. An unreadable registry or cron store means "unknown", never "none".
 

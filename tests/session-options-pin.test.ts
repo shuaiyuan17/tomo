@@ -33,6 +33,8 @@ vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js"
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+// Its paths are this machine's: what it gives is lower-priority.test.ts's to check.
+vi.mock("../src/agent/lower-priority.js", () => ({ lowerPriorityCli: () => ({ pathToClaudeCodeExecutable: "<launcher>", executableArgs: ["<the SDK's CLI>"] }) }));
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { agentEnv, installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";

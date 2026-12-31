@@ -9,7 +9,6 @@ import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
 import { trackInputModality } from "./input-modality.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
-import { LinkedFileViewer } from "./shelf-link.js";
 import { ToolPictureViewer } from "./tool-pictures.js";
 import { useArrival, useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
@@ -383,7 +382,7 @@ export function App() {
 
   // With the conversation in the middle, "skip to content" goes to it, the main column.
   const skipTarget = study ? "study" : home && !chatMain ? "home" : shelf && !chatMain ? "shelf" : "conversation";
-  return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><LinkedFileViewer conversation={selectedId}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
+  return <TooltipProvider delayDuration={350} skipDelayDuration={200}><AgentNameContext.Provider value={agent}><div data-app-shell className="flex h-[var(--app-height,100dvh)] [transform:var(--app-shift,none)] flex-col">
     <a className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-card focus:p-3" href={`#${skipTarget}`} onClick={(e) => { e.preventDefault(); document.getElementById(skipTarget)?.focus(); }}>{study ? t("skip.to", { target: studyLabel(study) }) : home && !chatMain ? t("skip.home") : shelf && !chatMain ? t("skip.shelf") : t("skip.conversation")}</a>
     <AppHeader headerRef={header} connection={connection}
       title={study ? t("nav.study") : home ? t("nav.home") : shelf ? t("nav.shelf") : session?.kind === "group" || session?.kind === "space" ? session.title : t("nav.conversation")}
@@ -433,7 +432,7 @@ export function App() {
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} view={view} study={study} sessions={sessions} ownerId={ownerId} selectedSessionId={selectedId} theme={theme}
         onNavigate={openPlace} onStudyPage={onStudyPage} onOpenSession={openSession} onTheme={setTheme} onToggleTasks={toggleTasks} />
     </ChunkBoundary>}
-  </div></LinkedFileViewer></AgentNameContext.Provider></TooltipProvider>;
+  </div></AgentNameContext.Provider></TooltipProvider>;
 }
 
 // The entrance plays from the first render (intro.ts).

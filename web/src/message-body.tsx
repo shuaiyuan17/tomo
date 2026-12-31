@@ -291,6 +291,9 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
     if (!open) return;
     const giveBack = focusBack(focusOrigin());
     const onKey = (e: KeyboardEvent) => {
+      // Pressed in another overlay, opened from this one or this from it: its keys are its own.
+      const pressedIn = e.target instanceof Element ? e.target.closest("[data-file-preview], [data-lightbox]") : null;
+      if (pressedIn && dialog.current && pressedIn !== dialog.current) return;
       if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key === "Tab" && dialog.current) trapTab(dialog.current, e);
     };

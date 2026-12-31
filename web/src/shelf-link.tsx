@@ -215,20 +215,19 @@ function Caption({ title, detail, failed }: { title: string; detail?: string; fa
       : detail && <span className="truncate font-sans text-micro text-muted-foreground">{detail}</span>}</span>;
 }
 
-interface LinkedFile { item: WebShelfItem; urls: ReturnType<LinkFolder["urls"]>; inline: boolean; project: string | undefined; /** Whether it is still there. */ check: () => Promise<boolean>; onFailed: (failed: boolean) => void }
-const Viewer = createContext<(file: LinkedFile) => void>(() => { /* Nothing to show it in. */ });
+interface LinkedFile { item: WebShelfItem; urls: ReturnType<LinkFolder["urls"]>; inline: boolean; /** Whether it is still there. */ check: () => Promise<boolean>; onFailed: (failed: boolean) => void }
+type View = (file: LinkedFile) => void;
+const Viewer = createContext<View | undefined>(undefined);
 
-/**
- * The one viewer of the files links name, over the app rather than in a link: a reply is drawn anew once
- * it is written, and a viewer inside it would close under whoever is reading. It closes when `conversation` changes.
- */
-export function LinkedFileViewer({ conversation, children }: { conversation?: string; children: ReactNode }) {
+/** The viewer of a file a link names: `view` opens one in `overlay`, `close` closes it, or gives up on one not there yet. */
+function useLinkedFile(): { view: View; close: () => void; overlay: ReactNode } {
   const [shown, setShown] = useState<LinkedFile>();
   const file = useFileOpener(shown?.item.name ?? "", shown?.urls.file, undefined, shown?.urls.pdf, shown && isVideoName(shown.item.name) ? shown.urls.video : undefined, shown?.urls.file);
   const [picture, setPicture] = useState<string>();
   const opening = useRef(0);
   useEffect(() => () => { if (picture) URL.revokeObjectURL(picture); }, [picture]);
   const close = () => { opening.current++; file.dismiss(); setPicture(undefined); };
+  useEffect(() => () => { opening.current++; }, []);
   const view = useCallback((next: LinkedFile) => {
     const mine = ++opening.current;
     void next.check().then((there) => { if (there && opening.current === mine) setShown(next); });
@@ -243,22 +242,30 @@ export function LinkedFileViewer({ conversation, children }: { conversation?: st
     }).catch(() => { if (opening.current === mine) shown.onFailed(true); });
   });
   useEffect(() => { if (shown) show(shown); }, [shown]);
-  const leave = useEffectEvent(close);
-  useEffect(() => { leave(); }, [conversation]);
-  return <Viewer value={view}>
-    {children}
-    <LinkedProject value={shown?.project}>{file.overlay}</LinkedProject>
+  const overlay = <>{file.overlay}
     <Lightbox src={picture} pictures={picture ? [picture] : []} onShow={() => {}} onClose={close}
-      {...(shown?.inline ? { download: { name: shown.item.name, save: () => void file.download() } } : {})} />
-  </Viewer>;
+      {...(shown?.inline ? { download: { name: shown.item.name, save: () => void file.download() } } : {})} /></>;
+  return { view, close, overlay };
+}
+
+/**
+ * Shows the files that links in a conversation name, over it rather than in the link: a reply is drawn anew
+ * once it is written, and a viewer inside it would close under whoever is reading. It closes when `page`, what
+ * the conversation shows, changes. Everywhere else, in an open file too, a link has a viewer of its own.
+ */
+export function LinkedFileViewer({ page, children }: { page: string | undefined; children: ReactNode }) {
+  const { view, close, overlay } = useLinkedFile();
+  const leave = useEffectEvent(close);
+  useEffect(() => { leave(); }, [page]);
+  return <><Viewer value={view}>{children}</Viewer>{overlay}</>;
 }
 
 function FoundLink({ folder, inline, item, title, targets, onMissing }: { folder: LinkFolder; inline: boolean; item: WebShelfItem; title: string; targets: readonly ShelfTarget[]; onMissing: () => void }) {
   const path = shelfPath(item);
   const urls = folder.urls(path);
   const file = useFileOpener(item.name, urls.file, undefined, urls.pdf, isVideoName(item.name) ? urls.video : undefined, urls.file);
-  const view = useContext(Viewer);
-  const project = useContext(LinkedProject);
+  const own = useLinkedFile();
+  const view = useContext(Viewer) ?? own.view;
   const open = async () => {
     // Opened within the click, or the browser blocks the new tab as a pop-up.
     if (file.kind === "pdf" && !framesPdf()) {
@@ -268,13 +275,13 @@ function FoundLink({ folder, inline, item, title, targets, onMissing }: { folder
     }
     // The file may have moved since the card appeared.
     const check = async () => { const now = await find(folder, targets, true); if (now.state === "missing") onMissing(); return now.state !== "missing"; };
-    if (item.kind === "image" || file.kind) view({ item, urls, inline, project, check, onFailed: file.setFailed });
+    if (item.kind === "image" || file.kind) view({ item, urls, inline, check, onFailed: file.setFailed });
     else if (await check()) void file.open();
   };
   const Icon = SHELF_ICONS[item.kind];
-  if (inline) return <button type="button" onClick={() => void open()} aria-label={folder.open(title)} title={path}
+  if (inline) return <><button type="button" onClick={() => void open()} aria-label={folder.open(title)} title={path}
     data-shelf-link="found" data-opens={urls.file} data-kind={item.kind} data-press="control" className={cn(CHIP, CHIP_BUTTON)}>
-    <Icon className={CHIP_ICON} strokeWidth={2} aria-hidden="true" /><ChipName name={title} />{file.failed && <ChipFailed />}</button>;
+    <Icon className={CHIP_ICON} strokeWidth={2} aria-hidden="true" /><ChipName name={title} />{file.failed && <ChipFailed />}</button>{own.overlay}</>;
   const ext = extensionOf(item.name).toUpperCase();
   const detail = title === item.name ? ext : [ext, item.name].filter(Boolean).join(" · ");
   const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-hover hover:text-foreground";
@@ -285,5 +292,6 @@ function FoundLink({ folder, inline, item, title, targets, onMissing }: { folder
       <Caption title={title} detail={detail} failed={file.failed} /></button>
     <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name: item.name })} title={i18n.t("chat:file.download", { name: item.name })}
       className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
+    {own.overlay}
   </span>;
 }

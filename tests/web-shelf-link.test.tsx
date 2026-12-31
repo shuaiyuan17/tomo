@@ -74,7 +74,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
-const render = (node: ReactNode, conversation = "s1") => root.render(createElement(LinkedFileViewer, { conversation, children: node }));
+const render = (node: ReactNode, page = "s1") => root.render(createElement(LinkedFileViewer, { page, children: node }));
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5)); });
 const show = async (body: string) => { await act(async () => render(createElement(MessageBody, { body, sessionId: "s1" }))); await settle(); };
 const card = () => host.querySelector<HTMLElement>("[data-shelf-link]");

@@ -18,8 +18,8 @@ let root: Root;
 let state: ReturnType<typeof useSessionTools>;
 let toolEvent: (id: string, picturesOf?: string) => void;
 const onToolEvent = (listener: (id: string, picturesOf?: string) => void) => { toolEvent = listener; return () => {}; };
-function Probe({ active, since }: { active: boolean; since: number }) { state = useSessionTools("s1", since, 0, active, onToolEvent); return null; }
-const render = (active = false, since = 0) => act(() => root.render(createElement(Probe, { active, since })));
+function Probe({ active, since, revision }: { active: boolean; since: number; revision: number }) { state = useSessionTools("s1", since, revision, active, onToolEvent); return null; }
+const render = (active = false, since = 0, revision = 0) => act(() => root.render(createElement(Probe, { active, since, revision })));
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 beforeEach(() => { vi.useFakeTimers(); calls.length = 0; root = createRoot(document.createElement("div")); });
 afterEach(() => { act(() => root.unmount()); vi.useRealTimers(); });
@@ -193,6 +193,21 @@ it("stops rescanning when a picture event has no transcript to read", async () =
   await act(async () => toolEvent("s1", "picture"));
   await pass(200);
   await act(async () => calls[1].resolve(page("")));
+  await pass(TOOLS_POLL_MS);
+  expect(calls).toHaveLength(2);
+});
+
+it.each([0, 200])("keeps a reconnect during an idle scan that ends %i ms later", async (delay) => {
+  render(false, 0, 5);
+  render(false, 0, 6);
+  render(false, 0, 7);
+  await pass(delay);
+  expect(calls).toHaveLength(1);
+  await act(async () => calls[0].resolve(page("")));
+  await pass(200);
+  expect(calls).toHaveLength(2);
+  await act(async () => calls[1].resolve(page("new-transcript")));
+  expect(state.transcript).toBe("new-transcript");
   await pass(TOOLS_POLL_MS);
   expect(calls).toHaveLength(2);
 });

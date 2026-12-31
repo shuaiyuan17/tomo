@@ -39,11 +39,16 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
   const covered = useRef({ since: Infinity, rescan: 0 });
   /** The calls whose pictures to ask for (picturesFrom), and what asks for them once a scan is done. */
   const late = useRef(new Set<string>());
-  const eventDuringScan = useRef(false);
+  const refreshAfterScan = useRef(false);
   const readSoon = useRef<() => void>(() => {});
   const set = (next: ToolsState) => { ref.current = next; setState(next); };
 
-  useEffect(() => () => { scanning.current?.abort(); scanning.current = null; covered.current = { since: Infinity, rescan: 0 }; late.current.clear(); eventDuringScan.current = false; }, [sessionId]);
+  useEffect(() => () => { scanning.current?.abort(); scanning.current = null; covered.current = { since: Infinity, rescan: 0 }; late.current.clear(); refreshAfterScan.current = false; }, [sessionId]);
+  // Run before starting a scan: only one already in flight can predate this invalidation.
+  useEffect(() => {
+    if (scanning.current) refreshAfterScan.current = true;
+  }, [revision]);
+
   useEffect(() => {
     if (!sessionId || since === null) return;
     if (scope.current !== sessionId) { scope.current = sessionId; set(NO_TOOLS); }
@@ -55,8 +60,8 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
     const done = () => {
       if (scanning.current !== controller) return;
       scanning.current = null;
-      if (eventDuringScan.current || (late.current.size && ref.current.transcript)) readSoon.current();
-      eventDuringScan.current = false;
+      if (refreshAfterScan.current || (late.current.size && ref.current.transcript)) readSoon.current();
+      refreshAfterScan.current = false;
     };
     void api<SessionTools>(`/sessions/${sessionId}/tools?from=${Math.max(0, Math.floor(since))}`, { signal: controller.signal })
       .then((page) => { if (!controller.signal.aborted) set(mergeTools(ref.current, page, "full")); }, () => { if (!controller.signal.aborted) covered.current = { since: before, rescan }; })
@@ -115,7 +120,7 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
     soon();
     const stop = onToolEvent((id, picturesOf) => {
       if (id !== sessionId) return;
-      if (scanning.current) eventDuringScan.current = true;
+      if (scanning.current) refreshAfterScan.current = true;
       if (picturesOf) { late.current.add(picturesOf); if (late.current.size > MAX_LATE) late.current.delete(late.current.values().next().value!); }
       readSoon.current();
     });

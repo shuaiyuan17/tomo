@@ -247,7 +247,10 @@ it("loads the Study as a lazy chunk under the CSP, cached immutable and compress
     const w = window as typeof window & { __csp: string[] }; w.__csp = [];
     document.addEventListener("securitypolicyviolation", (event) => w.__csp.push(event.violatedDirective));
   });
-  // Not on the chat's critical path: fetched once that is done.
+  // Wait for automatic preloading before signalling interest in the Study.
+  await browserExpect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((entry) => /\/assets\/tasks-panel-/.test(entry.name)))).toBe(true);
+  expect(chunks).toHaveLength(0);
+  await page.getByRole("button", { name: "The Study" }).focus();
   await browserExpect.poll(() => chunks.length).toBe(1);
   expect(await page.evaluate(() => {
     const study = performance.getEntriesByType("resource").find((entry) => /\/assets\/study-[\w-]+\.js$/.test(entry.name))!;
@@ -285,6 +288,7 @@ it("a Study chunk that fails to load shows Reload in its place; the rest of the 
 
 it("a view fetched ahead is there with the change that opens it, never after an empty placeholder", async () => {
   const urls = () => page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /\/(tasks-panel|scheduled-section|home-page|shelf-page|study)-[\w-]+\.js$/.test(name)));
+  for (const name of ["Home", "Shelf", "The Study"]) await page.getByRole("button", { name, exact: true }).first().hover();
   await browserExpect.poll(async () => (await urls()).length).toBe(5);
   // The page's own modules: each import settles once that one has arrived and run. (A string: Vitest rewrites `import()` in a function.)
   await page.evaluate(`Promise.all(${JSON.stringify(await urls())}.map((url) => import(url))).then(() => {})`);
@@ -314,8 +318,9 @@ it("a view fetched ahead is there with the change that opens it, never after an 
 });
 
 it("the Tasks and quick-jump chunks: fetched soon after load without being opened; one that comes late still gets focus, one that fails says so", async () => {
-  const loaded = () => page.evaluate(() => performance.getEntriesByType("resource").map((entry) => entry.name).filter((name) => /\/(tasks-panel|command-palette|home-page|shelf-page|study)-[\w-]+\.js$/.test(name)).length);
-  await browserExpect.poll(loaded).toBe(5);
+  const loaded = () => page.evaluate(() => performance.getEntriesByType("resource").flatMap((entry) =>
+    /\/(tasks-panel|command-palette|home-page|shelf-page|study)-[\w-]+\.js$/.exec(entry.name)?.[1] ?? []).sort());
+  await browserExpect.poll(loaded).toEqual(["command-palette", "tasks-panel"]);
 
   // Narrow, where the rail is a modal layer: its content comes after it opened, and focus moves in then.
   let release!: () => void;

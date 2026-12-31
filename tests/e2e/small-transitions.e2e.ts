@@ -32,6 +32,7 @@ import { framesUntil, holdClock, installHeldClock, trackChunks, FRAME, frame } f
 
 installAgentTestHooks();
 let agent: Agent;
+let channel: WebChannel;
 let browser: Browser;
 let url: string;
 let token: string;
@@ -54,7 +55,7 @@ beforeEach(async () => {
     todos.resolve(item.id, { action: "done", by: "self", evidence: "Done and checked." });
   }
   agent = new Agent();
-  const channel = new WebChannel(mockConfig.owner, undefined, {});
+  channel = new WebChannel(mockConfig.owner, undefined, {});
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath: mockConfig.dbPath,
     skills: async () => ({ truncated: false, skills: [{ name: "trip-planner", description: LONG, plugin: null }] }) });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
@@ -179,15 +180,20 @@ it("an icon swap cross-fades in place: pause → play, both icons there at once,
   expect(await page.locator("li[id^=cron-job-] [data-slot=icon-swap-item]").count()).toBe(2);
 });
 
-const task = (taskId: string) => ({ taskId, taskType: "local_agent", description: `Task ${taskId}`, ambient: false, background: true, startedAt: Date.now() - 10_000 });
+const task = (id: string) => ({ id, title: `Task ${id}`, status: "active", working: true, createdAt: 1, lastActivityAt: Date.now() - 10_000, activeMs: 0, revision: 1, writable: true });
 
 it("the top bar's Tasks count: the badge pops in, and a new count rolls (old figure up and out, new one in from below) while the label says the number", async () => {
+  let tasks: ReturnType<typeof task>[] = [];
   const page = await open();
+  const route = /\/api\/v1\/subsessions(\?|$)/;
+  await page.route(route, (request) => request.fulfill({ json: { available: true, tasks } }));
+  // The list is read in real time, not on the page's clock: the frames start once it has come.
+  const work = async (...now: typeof tasks) => { tasks = now; const read = page.waitForResponse(route); channel.publishSubsessionsChanged(); await read; };
   // Past the page's first moment (1.2 s on its clock), when what arrives is the page loading (it just shows).
   await frame(page, Math.ceil(1_300 / FRAME));
   const tasksButton = page.getByRole("button", { name: /^Tasks/ });
   const badgeScale = await framesUntil<number | null>(page, `() => { const el = document.querySelector("[data-testid=tasks-badge]"); return el ? new DOMMatrix(getComputedStyle(el).transform === "none" ? undefined : getComputedStyle(el).transform).a : null; }`,
-    async () => { watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("a")] }); },
+    () => work(task("s1")),
     (seen) => seen.at(-1) === 1 && seen.some((v) => v !== null && v < 0.99));
   expect(strictlyBetween(badgeScale.map((v) => v === null ? null : v * 100), 50, 100).length, badgeScale.join(",")).toBeGreaterThanOrEqual(2);
   await browserExpect(tasksButton).toHaveAccessibleName("Tasks, 1 running");
@@ -196,7 +202,7 @@ it("the top bar's Tasks count: the badge pops in, and a new count rolls (old fig
       const t = getComputedStyle(el).transform;
       return { text: el.textContent ?? "", y: t === "none" ? 0 : new DOMMatrix(t).f, opacity: Number(getComputedStyle(el).opacity) };
     })`,
-    async () => { watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("a"), task("b")] }); },
+    () => work(task("s1"), task("s2")),
     (seen) => seen.some((f) => f.length === 2) && seen.at(-1)!.length === 1);
   const fmt = frames.map((f) => f.map((d) => `${d.text}@${d.y.toFixed(1)}/${d.opacity.toFixed(2)}`).join("+")).join(" ");
   const both = frames.filter((f) => f.length === 2);

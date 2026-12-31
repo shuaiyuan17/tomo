@@ -109,3 +109,8 @@ export function shellLabel(description: string): string {
 export function isShellTask(taskType: string): boolean {
   return taskType === "local_bash";
 }
+
+/** Tasks that have an output rather than a transcript: shell commands and Monitors. */
+export function isOutputTask(taskType: string): boolean {
+  return isShellTask(taskType) || taskType === "monitor";
+}

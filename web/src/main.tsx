@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent,
 import { createRoot } from "react-dom/client";
 import type { WebSession } from "../../src/web/protocol.js";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { answerDecision, markSubsessionDone, messageSubsession, taskAction, type WebBootstrap } from "./api.js";
+import { answerDecision, markSubsessionDone, messageSubsession, type WebBootstrap } from "./api.js";
 import { activeSubsessions, askingSubsessions, useSubsessions } from "./subsessions.js";
-import { useWebSelector, useWebStore, type WebState, type WebStore } from "./use-web.js";
+import { useWebSelector, useWebStore, type WebStore } from "./use-web.js";
 import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
 import { trackInputModality } from "./input-modality.js";
@@ -13,7 +13,6 @@ import { ToolPictureViewer } from "./tool-pictures.js";
 import { useArrival, useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
 import { MotionProvider } from "./motion-provider.js";
-import { runningCount } from "./tasks.js";
 import type { ChooseOption } from "./question.js";
 import { studyLabel, useStudyRoute, type StudyPage } from "./study-data.js";
 import { applyConfiguredLocale, configuredLocaleUpdate, useTranslation } from "./i18n/index.js";
@@ -103,11 +102,10 @@ function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bo
   </ChunkBoundary>;
 }
 
-function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onShowAmbient, onScheduledNavigate, onReady }: {
+function ConnectedTasksRail({ store, sessions, onClose, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate, onReady }: {
   store: WebStore; sessions: WebSession[]; onClose: () => void;
-  control: { ownerId: string | undefined; act: (task: { sessionId: string; taskId: string }, action: "stop" | "background") => Promise<boolean> };
   subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
-  openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onShowAmbient: (shown: boolean) => void; onScheduledNavigate: () => void;
+  openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onScheduledNavigate: () => void;
   /** The rail's content is on screen (its chunk may arrive after the rail opened). */ onReady: () => void;
 }) {
   const { t } = useTranslation();
@@ -121,8 +119,8 @@ function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, op
   }, [store]);
   const shown = useMemo(() => ({ ...subsessions, decisions, choose }), [subsessions, decisions, choose]);
   return <ChunkBoundary what={t("header.tasks")} className="flex min-h-0 flex-1 flex-col">
-    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={shown}
-      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} onShowAmbient={onShowAmbient} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
+    <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} subsessions={shown}
+      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
   </ChunkBoundary>;
 }
 
@@ -134,8 +132,6 @@ export function App() {
   const revision = useWebSelector(store, (s) => s.revision);
   const catchUp = useWebSelector(store, (s) => s.catchUp);
   const subsessionRevision = useWebSelector(store, (s) => s.subsessionRevision);
-  const [watchersShown, setWatchersShown] = useState(false);
-  const runningTasks = useWebSelector(store, useCallback((s: WebState) => runningCount(s.tasks, watchersShown), [watchersShown]));
 
   const { t, i18n } = useTranslation();
   // Only an arrived bootstrap changes the configured locale; before that the one served on <html> stands.
@@ -250,7 +246,7 @@ export function App() {
       // Crowded on Home, the conversation the press came from goes away: focus lands on the Tasks button, not the document.
       if (crowdedNow.current && pageChatOpenNow.current) { setPageChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
     [sessions, selectedId, ownerConversation, setTasksOpen, setPageChatOpen]);
-  const running = runningTasks + activeSubsessions(subsessionList.tasks);
+  const running = activeSubsessions(subsessionList.tasks);
   const asking = askingSubsessions(subsessionList.tasks);
   // Same gate as a message.
   const railSubsessions = useMemo(() => ({ tasks: subsessionList.tasks, revision: subsessionRevision,
@@ -261,11 +257,6 @@ export function App() {
       if (!bootstrap) throw new Error("not ready");
       return (await markSubsessionDone(id, { report }, bootstrap, store.refreshBootstrap)).task;
     } } : {}) }), [subsessionList.tasks, subsessionRevision, bootstrap, store.refreshBootstrap]);
-  // Same gate as a message.
-  const taskControl = useMemo(() => ({ ownerId: ownerId ?? undefined, act: async (task: { sessionId: string; taskId: string }, action: "stop" | "background") => {
-    if (!bootstrap) return false;
-    return (await taskAction(task.sessionId, task.taskId, action, bootstrap, store.refreshBootstrap)).done;
-  } }), [ownerId, bootstrap, store.refreshBootstrap]);
 
   // On Home and the Shelf the conversation opens beside the page (wide) or over it (narrow), mounted through its closing.
   const chatPanel = beside && pageChatOpen;
@@ -429,8 +420,8 @@ export function App() {
         style={overlay ? undefined : { width: railWidth, "--rail-w": `${railWidth}px` } as CSSProperties}
         className="group/rail relative order-2 outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden min-overlay:pr-2 min-overlay:pb-2 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:pb-4 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-(--motion-move) max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div data-slot="tasks-panel" className="flex min-h-0 flex-1 flex-col min-overlay:rounded-2xl min-overlay:bg-sidebar-surface min-overlay:px-2.5 min-overlay:pt-3 min-overlay:pb-2"><div className="flex min-h-0 min-w-[246px] flex-1 flex-col">
-          <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
-            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onShowAmbient={setWatchersShown} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
+          <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} subsessions={railSubsessions}
+            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
         </div></div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { behind, elapsedSince, followStep, groupLabel, groupRows, groupStart, groupSummary, INITIAL_TRANSCRIPT, isOutputTask, MAX_KEPT_ITEMS,
+import { isOutputTask } from "../web/src/shell.js";
+import { behind, elapsedSince, followStep, groupLabel, groupRows, groupStart, groupSummary, INITIAL_TRANSCRIPT, MAX_KEPT_ITEMS,
   POLL_MS, preview, PREVIEW_CHARS, stripAnsi, transcriptReducer, viewRows, type ToolRow, type TranscriptAction, type TranscriptState } from "../web/src/subagent.js";
 import type { SubagentItem, SubagentPage } from "../src/web/protocol.js";
 

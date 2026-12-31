@@ -181,10 +181,6 @@ export function stripAnsi(text: string): string {
   return text.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g, "");
 }
 
-export function isOutputTask(taskType: string): boolean {
-  return taskType === "local_bash" || taskType === "monitor";
-}
-
 export const POLL_MS = 2_000;
 /**
  * Steps again at once while behind the file's end (also after the task ended), after POLL_MS while it

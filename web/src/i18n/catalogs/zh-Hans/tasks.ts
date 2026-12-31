@@ -3,8 +3,7 @@ import type { tasks as en } from "../en/tasks.js";
 
 export const tasks = {
   heading: "任务", close: "关闭任务", closeTitle: "关闭", view: "任务详情", list: "任务列表", groupCount_other: "{{n}} 项",
-  watchers: "显示监视任务", watchersCount_other: "显示监视任务（{{count}}）",
-  empty: "后台没有在运行的任务。",
+  empty: "现在没有任务。",
   shellTitle: "{{label}}\n\n{{command}}\n\n打开查看完整命令", untitled: "未命名任务",
   backgroundTitle: "Tomo 回复后仍会继续运行", backgroundTag: "后台", working: "运行中", childrenRunning: "它启动的任务还在跑", started: "它启动的任务",
   foldedShells_other: "{{count}} 条 shell 命令已完成",
@@ -45,7 +44,7 @@ export const tasks = {
       label: "{{request}}，{{state}}", labelWithCi: "{{request}}，{{state}}，{{ci}}", titled: "{{label}}：{{title}}", changed: "{{request}}，+{{additions}} −{{deletions}}",
       count_other: "{{count}} 个 PR", countWithCi_other: "{{count}} 个 PR，{{ci}}",
     },
-    work: { heading: "后台在跑", running_other: "后台 {{count}} 个在跑" },
+    work: { heading: "后台在跑", running_other: "后台 {{count}} 个在跑", short_other: "{{count}} 个在跑", back: "返回" },
     context: {
       reading: "上下文：{{reading}}",
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",

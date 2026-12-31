@@ -1,50 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { buildTaskView, subsessionWork, modelLabel, runningCount, elapsed, rowElapsed, formatElapsed, lastStep, railTaskRows, replaceSessionTasks, startedRows, taskKind } from "../web/src/tasks.js";
-import type { WebSession, WebTask } from "../src/web/protocol.js";
+import { conversationWork, subsessionWork, modelLabel, elapsed, rowElapsed, formatElapsed, lastStep, replaceSessionTasks, startedRows, taskKind } from "../web/src/tasks.js";
+import type { WebTask } from "../src/web/protocol.js";
 
-const session = (id: string, title: string, kind: "dm" | "group"): WebSession =>
-  ({ id, title, kind, writable: kind === "dm", lastActiveAt: null, lastReplyAt: null, stats: { contextUsed: 0, contextMax: 0 } });
-const sessions = [session("g2", "Zebra group", "group"), session("dm", "Owner conversation", "dm"), session("g1", "Alpha group", "group")];
 const task = (taskId: string, extra: Partial<WebTask> = {}): WebTask => ({
   sessionId: "dm", taskId, taskType: "local_agent", description: taskId, ambient: false, startedAt: 0, state: "running", ...extra });
-const rows = (view: ReturnType<typeof buildTaskView>, i = 0) => view.groups[i].rows.map((r) => r.task.taskId);
+const own = (list: WebTask[], sessionId = "dm") => conversationWork(list, sessionId).rows;
+const ids = (rows: ReturnType<typeof own>) => rows.flatMap((row) => (row.folded ?? [row.task]).map((t) => t.taskId));
 
-describe("task panel view", () => {
-  it("groups by session: the DM first, then groups by title", () => {
-    const view = buildTaskView([task("x", { sessionId: "g2" }), task("y", { sessionId: "g1" }), task("z")], sessions, false);
-    expect(view.groups.map((g) => g.title)).toEqual(["Owner conversation", "Alpha group", "Zebra group"]);
-    expect(buildTaskView([task("q", { sessionId: "unknown" })], sessions, false).groups[0].title).toBe("Conversation");
-  });
-
-  it("sorts every conversation's rows by state for the rail: one with anything it started still running under working, the oldest first; the others under done, the latest to end first; a conversation not the owner's is named", () => {
-    const view = buildTaskView([
-      task("late", { startedAt: 30 }), task("early", { sessionId: "g1", startedAt: 10 }),
-      // Ended itself, a command it started still runs: it stays at work, and the command has no row.
-      task("parent", { startedAt: 20, state: "completed", endedAt: 25 }), task("child", { parentTaskId: "parent", startedAt: 22 }),
-      task("old", { startedAt: 1, state: "completed", endedAt: 40 }), task("failed", { sessionId: "g2", startedAt: 2, state: "failed", endedAt: 50 }),
-      // Settled when the last of what it started ended; that one failed, and is not listed.
-      task("root", { startedAt: 3, state: "completed", endedAt: 5 }), task("leaf", { parentTaskId: "root", startedAt: 4, state: "failed", endedAt: 60 }),
-      // Two finished commands of a group, folded: the fold is the group's too.
-      task("c1", { sessionId: "g1", taskType: "local_bash", state: "completed", startedAt: 5, endedAt: 6 }), task("c2", { sessionId: "g1", taskType: "local_bash", state: "completed", startedAt: 6, endedAt: 7 }),
-    ], sessions, false);
-    const { working, done } = railTaskRows(view.groups);
-    const drawn = (list: typeof working) => list.map((row) => `${row.folded ? `fold:${row.folded.map((t) => t.taskId).join(",")}` : row.task.taskId}${row.place ? ` (${row.place})` : ""}`);
-    expect(drawn(working)).toEqual(["early (Alpha group)", "parent", "late"]);
-    expect(drawn(done)).toEqual(["root", "failed (Zebra group)", "old", "fold:c1,c2 (Alpha group)"]);
-    expect(working[1]!.childrenRunning).toBe(true);
-    // The same id in two conversations is two rows.
-    const twice = railTaskRows(buildTaskView([task("a"), task("a", { sessionId: "g1" })], sessions, false).groups);
-    expect(new Set(twice.working.map((row) => row.key)).size).toBe(2);
-    expect(railTaskRows([])).toEqual({ working: [], done: [] });
-  });
-
+describe("a list of tasks", () => {
   it("is one level: what a task started has no row of its own; a missing parent makes a top-level row; what a task started is listed for that task alone", () => {
     const list = [
       task("child", { parentTaskId: "root", startedAt: 2 }), task("root", { startedAt: 1 }),
       task("grand", { parentTaskId: "child", startedAt: 3 }), task("orphan", { parentTaskId: "gone", startedAt: 4 }),
       task("elsewhere", { sessionId: "g1", parentTaskId: "root" }),
     ];
-    expect(rows(buildTaskView(list, sessions, false))).toEqual(["root", "orphan"]);
+    expect(ids(own(list))).toEqual(["root", "orphan"]);
+    expect(ids(own(list, "g1"))).toEqual(["elsewhere"]);
     const started = (id: string) => startedRows(list, list.find((t) => t.taskId === id)!, false).map((r) => r.task.taskId);
     expect(started("root")).toEqual(["child"]);
     expect(started("child")).toEqual(["grand"]);
@@ -56,17 +27,7 @@ describe("task panel view", () => {
   });
 
   it("survives a parent cycle: its members are rows, not dropped", () => {
-    const cycle = buildTaskView([task("a", { parentTaskId: "b" }), task("b", { parentTaskId: "a" })], sessions, false);
-    expect(cycle.groups[0].rows).toHaveLength(2);
-  });
-
-  it("hides ambient tasks by default and counts them; the toggle shows them", () => {
-    const list = [task("w", { ambient: true }), task("c", { parentTaskId: "w" })];
-    const hidden = buildTaskView(list, sessions, false);
-    expect(rows(hidden)).toEqual(["c"]);
-    expect(hidden.hiddenAmbient).toBe(1);
-    expect(rows(buildTaskView(list, sessions, true))).toEqual(["w"]);
-    expect(buildTaskView([task("w", { ambient: true })], sessions, false).groups).toEqual([]);
+    expect(own([task("a", { parentTaskId: "b" }), task("b", { parentTaskId: "a" })])).toHaveLength(2);
   });
 
   it("ended tasks stop the clock", () => {
@@ -75,35 +36,35 @@ describe("task panel view", () => {
   });
 
   it("a task that ended while what it started still runs reads as working, its time running until the last of that ends", () => {
-    const view = buildTaskView([
+    const list = own([
       task("agent", { state: "completed", startedAt: 0, endedAt: 6_000 }),
       task("sleep", { taskType: "local_bash", parentTaskId: "agent", startedAt: 2_000 }),
       task("done", { state: "completed", startedAt: 0, endedAt: 1_000 }),
-    ], sessions, false);
-    const row = (id: string) => view.groups[0].rows.find((r) => r.task.taskId === id)!;
+    ]);
+    const row = (id: string) => list.find((r) => r.task.taskId === id)!;
     expect(row("agent").childrenRunning).toBe(true);
     expect(rowElapsed(row("agent"), 240_000)).toBe(240_000);
     expect(row("done").childrenRunning).toBeUndefined();
     expect(rowElapsed(row("done"), 240_000)).toBe(1_000);
     // A grandchild counts too; once all of it ended, the time stops at the last end.
-    const deep = buildTaskView([
+    const deep = own([
       task("agent", { state: "completed", startedAt: 0, endedAt: 6_000 }),
       task("sub", { state: "completed", parentTaskId: "agent", startedAt: 1_000, endedAt: 7_000 }),
       task("sleep", { taskType: "local_bash", parentTaskId: "sub", startedAt: 2_000 }),
-    ], sessions, false).groups[0].rows;
+    ]);
     expect(deep.find((r) => r.task.taskId === "agent")?.childrenRunning).toBe(true);
-    const ended = buildTaskView([
+    const ended = own([
       task("agent", { state: "completed", startedAt: 0, endedAt: 6_000 }),
       task("sleep", { taskType: "local_bash", state: "completed", parentTaskId: "agent", startedAt: 2_000, endedAt: 245_000 }),
-    ], sessions, false).groups[0].rows[0];
+    ])[0]!;
     expect(ended.childrenRunning).toBeUndefined();
     expect(ended.settledAt).toBe(245_000);
     expect(rowElapsed(ended, 300_000)).toBe(245_000);
-    // A watcher under it does not count, shown or not.
-    const watched = buildTaskView([task("agent", { state: "completed", endedAt: 6_000 }), task("w", { taskType: "monitor", ambient: true, parentTaskId: "agent" })], sessions, true);
-    expect(watched.groups[0].rows[0].childrenRunning).toBeUndefined();
+    // A watcher under it does not count.
+    const watched = own([task("agent", { state: "completed", endedAt: 6_000 }), task("w", { taskType: "monitor", ambient: true, parentTaskId: "agent" })]);
+    expect(watched[0]!.childrenRunning).toBeUndefined();
     // A parent cycle does not loop.
-    expect(() => buildTaskView([task("a", { state: "completed", endedAt: 1, parentTaskId: "b" }), task("b", { state: "completed", endedAt: 1, parentTaskId: "a" })], sessions, false)).not.toThrow();
+    expect(() => own([task("a", { state: "completed", endedAt: 1, parentTaskId: "b" }), task("b", { state: "completed", endedAt: 1, parentTaskId: "a" })])).not.toThrow();
   });
 
   it("formats elapsed time, kind and last step", () => {
@@ -122,24 +83,12 @@ describe("task panel view", () => {
     expect(replaceSessionTasks(old, "g1", []).map((t) => t.taskId)).toEqual(["a"]);
   });
 
-  it("the topbar counts the rows at work, as the list shows them: not watchers, not what a task started, and a task that ended with something it started still running", () => {
-    expect(runningCount([task("a"), task("b", { ambient: true }), task("c", { state: "completed", endedAt: 1 }), task("d", { sessionId: "g1" })], false)).toBe(2);
-    // One row, however many it started.
-    expect(runningCount([task("p"), task("c1", { parentTaskId: "p" }), task("c2", { parentTaskId: "p" }), task("g", { parentTaskId: "c1" })], false)).toBe(1);
-    expect(runningCount([task("p", { state: "completed", endedAt: 1 }), task("c1", { parentTaskId: "p" })], false)).toBe(1);
-    expect(runningCount([task("p", { state: "completed", endedAt: 1 }), task("c1", { parentTaskId: "p", state: "failed", endedAt: 2 })], false)).toBe(0);
-    // A watcher's own work is a row: its parent is not in the list.
-    expect(runningCount([task("w", { ambient: true }), task("c", { parentTaskId: "w" })], false)).toBe(1);
-  });
-
-  it("a sub-session's own tasks are no conversation's: out of the rail's groups and the topbar count, in that sub-session's view", () => {
+  it("a sub-session's own tasks are no conversation's: not in its line, in that sub-session's view", () => {
     const own = (id: string, extra: Partial<WebTask> = {}) => task(id, { sessionId: "sub-12", subsessionId: "s12", ...extra });
     const all = [task("a"), own("p"), own("sh", { taskType: "local_bash", parentTaskId: "p" }), own("done", { state: "completed", endedAt: 5 }),
       own("w", { ambient: true }), task("other", { sessionId: "sub-13", subsessionId: "s13" })];
-    const view = buildTaskView(all, sessions, true);
-    expect(view.groups.map((g) => g.sessionId)).toEqual(["dm"]);
-    expect(view.hiddenAmbient).toBe(0);
-    expect(runningCount(all, false)).toBe(1);
+    expect(ids(conversationWork(all, "dm").rows)).toEqual(["a"]);
+    expect(conversationWork(all, "sub-12")).toEqual({ rows: [], running: 0 });
     const work = subsessionWork(all, "s12");
     expect(work.rows.map((r) => r.task.taskId)).toEqual(["done", "p"]);
     expect(work.running).toBe(1);
@@ -162,23 +111,56 @@ describe("task panel view", () => {
     const list = [task("p"), sh("s1", { startedAt: 1 }), sh("s2", { startedAt: 2 }), sh("s3", { startedAt: 3, state: "running", endedAt: undefined }), sh("s4", { startedAt: 4 })];
     const drawn = (rows: ReturnType<typeof startedRows>) => rows.map((r) => r.folded ? `folded:${r.folded.map((t) => t.taskId).join(",")}` : r.task.taskId);
     // In the list they are behind the task that started them; in its view, folded.
-    expect(drawn(buildTaskView(list, sessions, false).groups[0].rows)).toEqual(["p"]);
+    expect(drawn(own(list))).toEqual(["p"]);
     expect(drawn(startedRows(list, list[0]!, false))).toEqual(["s3", "folded:s1,s2,s4"]);
     // A single finished command is not folded.
     expect(drawn(startedRows([task("p"), sh("s1")], task("p"), false))).toEqual(["s1"]);
-    // Top-level ones fold in the list.
-    expect(drawn(buildTaskView([sh("s1", { parentTaskId: undefined }), sh("s2", { parentTaskId: undefined }), task("x", { startedAt: 9 })], sessions, false).groups[0].rows)).toEqual(["x", "folded:s1,s2"]);
+    // A conversation's own fold in its line.
+    expect(drawn(conversationWork([sh("s1", { parentTaskId: undefined }), sh("s2", { parentTaskId: undefined }), sh("s3", { parentTaskId: undefined, state: "running", startedAt: 9 })], "dm").rows)).toEqual(["s3", "folded:s1,s2"]);
+  });
+
+  describe("what a conversation started", () => {
+    const sh = (id: string, extra: Partial<WebTask> = {}) => task(id, { taskType: "local_bash", background: true, ...extra });
+    const agent = (id: string, extra: Partial<WebTask> = {}) => task(id, { background: true, ...extra });
+
+    it("is its own conversation's alone: subagents, commands, Monitors and watchers; an empty one has none", () => {
+      const all = [sh("run", { startedAt: 1 }), task("w", { taskType: "monitor", background: true, ambient: true, startedAt: 2 }), agent("a"), sh("theirs", { sessionId: "g1" }), sh("sub", { sessionId: "sub-12", subsessionId: "s12" })];
+      expect(ids(own(all))).toEqual(["a", "run", "w"]);
+      expect(ids(own(all, "g1"))).toEqual(["theirs"]);
+      expect(conversationWork(all, "g2")).toEqual({ rows: [], running: 0 });
+    });
+
+    it("counts the rows at work: not what one of them started, one that ended with something under it still running, none that ended", () => {
+      const over = { state: "completed" as const, endedAt: 1 };
+      expect(conversationWork([agent("p"), sh("c1", { parentTaskId: "p" }), agent("c2", { parentTaskId: "p" }), sh("g", { parentTaskId: "c2" })], "dm").running).toBe(1);
+      expect(conversationWork([agent("p", over), sh("c1", { parentTaskId: "p" })], "dm")).toMatchObject({ running: 1, latest: { taskId: "p" } });
+      expect(conversationWork([agent("p", over), sh("c1", { parentTaskId: "p", state: "failed", endedAt: 2 })], "dm").running).toBe(0);
+      expect(conversationWork([sh("over", over)], "dm")).toMatchObject({ running: 0 });
+    });
+
+    it("is named by the newest of the rows at work, a subagent before a command; never by what a subagent started", () => {
+      expect(conversationWork([sh("s1", { startedAt: 1 }), sh("s2", { startedAt: 2 })], "dm").latest?.taskId).toBe("s2");
+      const all = [agent("a1", { startedAt: 1 }), agent("a2", { startedAt: 2 }), agent("inner", { parentTaskId: "a1", startedAt: 3 }), sh("s", { startedAt: 4 })];
+      expect(conversationWork(all, "dm").latest?.taskId).toBe("a2");
+    });
+
+    it("says when the turn waits on one of them, not when a subagent in the background waits on its own", () => {
+      const waited = { background: undefined };
+      expect(conversationWork([sh("bg"), sh("fg", waited)], "dm").foreground).toBe(true);
+      expect(conversationWork([sh("bg"), sh("fg", { ...waited, state: "completed", endedAt: 1 })], "dm").foreground).toBeUndefined();
+      expect(conversationWork([agent("a"), sh("c", { ...waited, parentTaskId: "a" })], "dm").foreground).toBeUndefined();
+    });
   });
 
   it("orphaned finished shells fold per original parent, with keys that survive updates", () => {
     const sh = (id: string, parent: string, startedAt: number) => task(id, { taskType: "local_bash", parentTaskId: parent, state: "completed", endedAt: 1, startedAt });
-    const first = buildTaskView([sh("a1", "gone-A", 1), sh("a2", "gone-A", 2), sh("b1", "gone-B", 3), sh("b2", "gone-B", 4)], sessions, false).groups[0].rows;
+    const first = conversationWork([sh("a1", "gone-A", 1), sh("a2", "gone-A", 2), sh("b1", "gone-B", 3), sh("b2", "gone-B", 4)], "dm").rows;
     expect(first.map((r) => [r.foldKey, r.folded?.map((t) => t.taskId)])).toEqual([["gone-A", ["a1", "a2"]], ["gone-B", ["b1", "b2"]]]);
-    const later = buildTaskView([sh("a1", "gone-A", 1), sh("a2", "gone-A", 2), sh("a3", "gone-A", 5), sh("b1", "gone-B", 3), sh("b2", "gone-B", 4)], sessions, false).groups[0].rows;
+    const later = conversationWork([sh("a1", "gone-A", 1), sh("a2", "gone-A", 2), sh("a3", "gone-A", 5), sh("b1", "gone-B", 3), sh("b2", "gone-B", 4)], "dm").rows;
     expect(later.map((r) => [r.foldKey, r.folded?.length])).toEqual([["gone-A", 3], ["gone-B", 2]]);
     // Parent listed → parent gone: the fold keeps the same key.
     const nested = startedRows([task("p"), sh("c1", "p", 1), sh("c2", "p", 2)], task("p"), false);
-    const orphaned = buildTaskView([sh("c1", "p", 1), sh("c2", "p", 2)], sessions, false).groups[0].rows;
+    const orphaned = conversationWork([sh("c1", "p", 1), sh("c2", "p", 2)], "dm").rows;
     expect([nested.at(-1)!.foldKey, orphaned.at(-1)!.foldKey]).toEqual(["p", "p"]);
   });
 });

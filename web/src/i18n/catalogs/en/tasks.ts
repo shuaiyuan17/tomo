@@ -1,8 +1,7 @@
 /** The Tasks rail: running tasks, the task view's states, and upcoming scheduled jobs. */
 export const tasks = {
   heading: "Tasks", close: "Close tasks", closeTitle: "Close", view: "The task view", list: "Task list", groupCount_one: "{{n}} item", groupCount_other: "{{n}} items",
-  watchers: "Show watchers", watchersCount_one: "Show watchers ({{count}})", watchersCount_other: "Show watchers ({{count}})",
-  empty: "Nothing running in the background.",
+  empty: "No tasks right now.",
   shellTitle: "{{label}}\n\n{{command}}\n\nOpen to see the full command", untitled: "Untitled task",
   backgroundTitle: "Keeps running after Tomo has replied", backgroundTag: "background", working: "Working", childrenRunning: "what it started is still running", started: "Started by this task",
   foldedShells_one: "{{count}} shell command done", foldedShells_other: "{{count}} shell commands done",
@@ -42,7 +41,7 @@ export const tasks = {
       label: "{{request}}, {{state}}", labelWithCi: "{{request}}, {{state}}, {{ci}}", titled: "{{label}}: {{title}}", changed: "{{request}}, +{{additions}} −{{deletions}}",
       count_one: "{{count}} pull request", count_other: "{{count}} pull requests", countWithCi_one: "{{count}} pull request, {{ci}}", countWithCi_other: "{{count}} pull requests, {{ci}}",
     },
-    work: { heading: "Running in the background", running_one: "{{count}} running in the background", running_other: "{{count}} running in the background" },
+    work: { heading: "Running in the background", running_one: "{{count}} running in the background", running_other: "{{count}} running in the background", short_one: "{{count}} running", short_other: "{{count}} running", back: "Back" },
     context: {
       reading: "Context: {{reading}}",
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",

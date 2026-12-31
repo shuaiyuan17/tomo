@@ -379,6 +379,21 @@ it("shows a notice about a space in that space's conversation as it comes and af
   await browserExpect(page.locator("main")).not.toContainText("compacted it itself");
 });
 
+it("the small switch sits its thumb the same 1px in from either end, on and off", async () => {
+  await open(1440, 900);
+  await page.getByRole("button", { name: "New space" }).click();
+  const toggle = page.getByRole("switch", { name: "Make it a project" });
+  const gaps = () => toggle.evaluate((track) => {
+    const o = track.getBoundingClientRect(), t = track.querySelector("[data-slot=switch-thumb]")!.getBoundingClientRect(), border = parseFloat(getComputedStyle(track).borderLeftWidth);
+    return [t.left - o.left - border, o.right - border - t.right].map((n) => Math.round(n * 2) / 2);
+  });
+  // (Polled: the thumb's travel is a transition.)
+  await browserExpect.poll(gaps).toEqual([1, 11]);
+  await toggle.click();
+  await browserExpect(toggle).toBeChecked();
+  await browserExpect.poll(gaps).toEqual([11, 1]);
+});
+
 it("a project's files: a Study page once there is a project, each file opened over it; no entry in a space's menu; deleting says the files stay", async () => {
   const folder = join(mockConfig.workspaceDir, "project-files", "c1");
   mkdirSync(join(folder, "out"), { recursive: true });

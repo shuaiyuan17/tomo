@@ -40,7 +40,7 @@ export interface WebCostPlace {
   id: string;
   /** other: conversations that are none of these. cleared: sub-sessions whose record is gone and whose starter is not known. */
   kind: "main" | "project" | "space" | "group" | "other" | "cleared";
-  /** The owner's own name for a project, space or group, as it is now; a client names the other kinds itself. */
+  /** The name of a project, space or group, as it is now; empty when it has none that is known. A client names those, and the other kinds, itself. */
   label: string;
   /** A project's or space's icon; absent: the default. */
   icon?: string;
@@ -87,7 +87,7 @@ export interface WebCostTasks {
   unattributedRelayCostUsd: number;
 }
 export interface WebCostCron {
-  /** null: scheduled turns with no job (LCM rollups, nudges, unpaired backfilled cron turns). */
+  /** null: an old job's rows, which have its name alone, or the scheduled turns with no job (`name` is then OTHER_SCHEDULED, src/usage/other-scheduled.ts). */
   jobId: string | null;
   name: string;
   costUsd: number;

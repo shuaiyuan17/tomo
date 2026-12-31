@@ -3,7 +3,8 @@ import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LedgerReader, toCostRow } from "../src/usage/ledger-reader.js";
-import { buildCostReport, OTHER_SCHEDULED, type CostReportOptions } from "../src/usage/cost-report.js";
+import { buildCostReport, type CostReportOptions } from "../src/usage/cost-report.js";
+import { OTHER_SCHEDULED } from "../src/usage/other-scheduled.js";
 import { localParts } from "../src/usage/local-time.js";
 import { USAGE_SOURCES, type UsageLedgerRow } from "../src/usage/ledger.js";
 

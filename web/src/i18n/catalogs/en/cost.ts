@@ -2,14 +2,14 @@
 export const cost = {
   range: { label: "Period", today: "Today", days_one: "{{count}} day", days_other: "{{count}} days" },
   total: {
-    turns_one: "{{turns}} turn", turns_other: "{{turns}} turns", nothing: "Nothing was spent in this time", notRecorded: "Nothing was recorded this day",
+    turns_one: "{{turns}} turn", turns_other: "{{turns}} turns", nothing: "Nothing was spent in this time", cloudOnly: "Only cloud tasks, billed apart", notRecorded: "Nothing was recorded this day",
     overcounted: "Includes over-counted days, from before Sep 23",
     up: "{{percent}} more than the {{days}} days before", down: "{{percent}} less than the {{days}} days before", same: "About the same as the {{days}} days before",
   },
   typical: { above: "{{ratio}}× a typical day", below: "{{percent}}% below a typical day", about: "About a typical day" },
   glance: { heading: "At a glance", before: "{{cost}} before", perDay: "{{cost}} a day", typical: "Typical day", median: "median", busiest: "Busiest" },
   calendar: "Ten weeks",
-  places: { heading: "Where it went", main: "Main conversation", other: "Other conversations", cleared: "Cleared sub-sessions", deleted: "Deleted", budget: "Today {{today}} of {{limit}}" },
+  places: { heading: "Where it went", main: "Main conversation", other: "Other conversations", cleared: "Cleared sub-sessions", deleted: "Deleted", project: "Project", space: "Space", group: "Group chat", budget: "Today {{today}} of {{limit}}" },
   tasks: "Sub-sessions", unnamed_one: "{{count}} with its record cleared", unnamed_other: "{{count}} with their records cleared", several: "For several at once",
   scheduled: "Scheduled jobs", runs_one: "{{count}} run", runs_other: "{{count}} runs",
   turns: "Costliest turns", more: "More", trend: "Over time", byHour: "Cost by hour", byDay: "Cost by day", models: "Models",

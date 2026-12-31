@@ -10,6 +10,8 @@ import { webSessionId } from "./owner.js";
 const OTHER: PlaceLabel = { id: "other", kind: "other", label: "Other conversations" };
 const CLEARED: PlaceLabel = { id: "cleared", kind: "cleared", label: "Cleared sub-sessions" };
 
+interface Owned { ts: number; key: string }
+
 export interface CostPlacesDeps {
   reader: LedgerReader;
   /** The first local date of the report: older month files are not read to place its rows. */
@@ -19,6 +21,7 @@ export interface CostPlacesDeps {
   ownerKey: string | undefined;
   /** Deleted ones too; null: the list cannot be read. */
   spaces: Space[] | null;
+  /** Empty: it has none. */
   groupTitle: (key: string) => string;
   /** Whom each task with a record reports to now. */
   taskParents: () => ReadonlyMap<string, string>;
@@ -27,14 +30,13 @@ export interface CostPlacesDeps {
 /**
  * Where each ledger row's cost counts: the conversation it ran in, and for a
  * sub-session's row the one it belonged to when it was written. Rows from
- * before that was recorded go by the task's record, and once that is deleted
- * by the turn that passed on its report, which ran in the owning conversation.
+ * before that was recorded are placed by what came after them (starterOf).
  */
 export class CostPlaces {
   private readonly byKey = new Map<string, PlaceLabel>();
   private readonly spaces: Map<string, Space>;
   private parents: ReadonlyMap<string, string> | undefined;
-  private relays: Map<string, { ts: number; key: string }[]> | undefined;
+  private owners: Map<string, Owned[]> | undefined;
 
   constructor(private readonly deps: CostPlacesDeps) {
     this.spaces = new Map((deps.spaces ?? []).map((space) => [space.id, space]));
@@ -52,36 +54,51 @@ export class CostPlaces {
   has(id: string): boolean {
     if (id === OTHER.id || id === CLEARED.id) return true;
     const { ownerKey, reader } = this.deps;
-    if (ownerKey !== undefined && id === this.describe(ownerKey).id) return true;
+    const keys = new Set(this.taskParents().values());
+    if (ownerKey !== undefined) keys.add(ownerKey);
     for (const rows of [...reader.rows(reader.files()), reader.backfillRows()]) {
-      for (const row of rows) if (this.placeOf(row).id === id) return true;
-    }
-    return false;
-  }
-
-  private starterOf(row: CostRow): string | undefined {
-    if (row.parentKey !== undefined || row.taskId === undefined) return row.parentKey;
-    this.parents ??= this.deps.taskParents();
-    const recorded = this.parents.get(row.taskId);
-    if (recorded !== undefined) return recorded;
-    const relays = (this.relays ??= this.readRelays()).get(row.taskId);
-    // The next one after the row is nearest to who had the task then; a move between the two is not known.
-    return (relays?.find((relay) => relay.ts >= row.ts) ?? relays?.at(-1))?.key;
-  }
-
-  private readRelays(): Map<string, { ts: number; key: string }[]> {
-    const { reader, from } = this.deps;
-    const first = addDays(from, -1).slice(0, 7);
-    const relays = new Map<string, { ts: number; key: string }[]>();
-    for (const rows of reader.rows(reader.files().filter((file) => file.slice(0, 7) >= first))) {
       for (const row of rows) {
-        if (row.source !== "task-relay" || row.taskId === undefined) continue;
-        const list = relays.get(row.taskId);
-        if (list) list.push({ ts: row.ts, key: row.sessionKey });
-        else relays.set(row.taskId, [{ ts: row.ts, key: row.sessionKey }]);
+        const key = row.source === "task" ? row.parentKey : row.sessionKey;
+        if (key !== undefined) keys.add(key);
       }
     }
-    return relays;
+    return [...keys].some((key) => this.describe(key).id === id);
+  }
+
+  /**
+   * An old row goes by the first thing written after it that says who had the
+   * task: a row that names its owner, or the turn that passed on its report.
+   * The record says who has it now, which a move since would make wrong.
+   */
+  private starterOf(row: CostRow): string | undefined {
+    if (row.parentKey !== undefined || row.taskId === undefined) return row.parentKey;
+    const known = (this.owners ??= this.readOwners()).get(row.taskId);
+    return known?.find((each) => each.ts >= row.ts)?.key ?? this.taskParents().get(row.taskId) ?? known?.at(-1)?.key;
+  }
+
+  private taskParents(): ReadonlyMap<string, string> {
+    return this.parents ??= this.deps.taskParents();
+  }
+
+  /** Who had each task, and until when at least: the last sign of each stretch with one owner, oldest first. */
+  private readOwners(): Map<string, Owned[]> {
+    const { reader, from } = this.deps;
+    const first = addDays(from, -1).slice(0, 7);
+    const owners = new Map<string, Owned[]>();
+    for (const rows of reader.rows(reader.files().filter((file) => file.slice(0, 7) >= first))) {
+      for (const row of rows) {
+        const key = row.source === "task-relay" ? row.sessionKey : row.parentKey;
+        if (key === undefined || row.taskId === undefined) continue;
+        const list = owners.get(row.taskId);
+        if (list) list.push({ ts: row.ts, key });
+        else owners.set(row.taskId, [{ ts: row.ts, key }]);
+      }
+    }
+    for (const [taskId, list] of owners) {
+      list.sort((a, b) => a.ts - b.ts);
+      owners.set(taskId, list.filter((each, i) => each.key !== list[i + 1]?.key));
+    }
+    return owners;
   }
 
   private describe(key: string): PlaceLabel {
@@ -94,7 +111,7 @@ export class CostPlaces {
     if (spaceId === undefined) return OTHER;
     const space = this.spaces.get(spaceId);
     return {
-      id: webSessionId(key), kind: space?.coordinator === true ? "project" : "space", label: space?.title ?? "Space",
+      id: webSessionId(key), kind: space?.coordinator === true ? "project" : "space", label: space?.title ?? "",
       ...(isSpaceIcon(space?.icon) ? { icon: space.icon } : {}), ...(space?.archivedAt !== undefined ? { deleted: true as const } : {}),
     };
   }

@@ -42,7 +42,7 @@ export function MadeOf({ split }: { split: WebCostSplit }) {
   const parts = CATEGORIES.filter((c) => split[c.key] > 0);
   const whole = parts.reduce((sum, c) => sum + split[c.key], 0);
   return <div>
-    <div aria-hidden="true" className="flex h-1.5 gap-[2px] overflow-hidden rounded-full">{parts.map((c) => <span key={c.key} className="min-w-[3px]" style={{ flexGrow: split[c.key], flexBasis: 0, background: c.color }} />)}</div>
+    <div aria-hidden="true" className="flex h-1.5 gap-[2px] overflow-hidden rounded-full">{parts.map((c) => <span key={c.key} className="min-w-[3px]" style={{ flexGrow: (split[c.key] / whole) * 100, flexBasis: 0, background: c.color }} />)}</div>
     <ul aria-label={t("byWho")} className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-meta">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-1.5">
       <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: c.color }} /><span className="text-muted-foreground">{c.label}</span>{" "}<span className="tabular-nums">{partOf(split[c.key], whole)}</span></li>)}</ul>
   </div>;

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -13,6 +13,8 @@ import { webPort } from "../helpers/e2e-web.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { seedCostLedger, seedCostSpaces, type CostFixtureOptions } from "../helpers/cost-fixture.js";
 import { SubsessionStore } from "../../src/agent/subsessions/store.js";
+import { ledgerFileName } from "../../src/usage/ledger.js";
+import { usageDataDir } from "../../src/usage/dir.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -203,6 +205,42 @@ it("lists every place the money went, adding up to the total; one opens by keybo
     await browserExpect(page).toHaveURL(/#study\/cost\/7$/);
     await page.close();
   }
+});
+
+it("closes a list at once when the open place is among those it folds away", async () => {
+  await boot({ days: 3, overcountedDays: 0, tasks: false });
+  const groups = Array.from({ length: 10 }, (_, i) => ({ v: 1, ts: Date.now() - 1000, sessionKey: `telegram:-20${i}`, source: "group", costUsd: 0.1 - i / 1000, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } }));
+  appendFileSync(resolve(usageDataDir(mockConfig.tomoHome), ledgerFileName(Date.now())), groups.map((row) => JSON.stringify(row) + "\n").join(""));
+  const page = await open({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" }, "study/cost/7");
+  const rows = page.getByRole("region", { name: "Where it went" }).locator("[data-place]");
+  await browserExpect(rows).toHaveCount(8);
+  await page.getByRole("button", { name: /^Show \d+ more/ }).click();
+  await rows.last().click();
+  await browserExpect(rows.last()).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Show fewer" }).last().click();
+  await browserExpect(rows).toHaveCount(8);
+  // One that stays listed stays open.
+  await page.getByRole("button", { name: /^Show \d+ more/ }).click();
+  await rows.first().click();
+  await page.getByRole("button", { name: "Show fewer" }).last().click();
+  await browserExpect(rows).toHaveCount(8);
+  await browserExpect(rows.first()).toHaveAttribute("aria-expanded", "true");
+});
+
+it("shows cloud tasks where nothing else was spent, as money billed and not an estimate", async () => {
+  await boot({ days: 1, overcountedDays: 0, tasks: false });
+  const at = new Date(); at.setDate(at.getDate() - 1); at.setHours(12, 0, 0, 0);
+  appendFileSync(resolve(usageDataDir(mockConfig.tomoHome), ledgerFileName(at.getTime())), JSON.stringify({ v: 1, ts: at.getTime(), sessionKey: "task:s1", source: "task", taskId: "s1",
+    costUsd: 12.4, cloud: true, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } }) + "\n");
+  const page = await open({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" }, `study/cost/${day(1)}`);
+  await browserExpect(page.getByTestId("cost-said")).toContainText("Only cloud tasks, billed apart");
+  await browserExpect(page.getByText("Nothing was spent in this time")).toHaveCount(0);
+  const more = page.getByRole("region", { name: "More" });
+  await browserExpect(more.getByRole("button")).toHaveCount(1);
+  await more.getByRole("button", { name: /^Cloud tasks \$12 billed, not in the total$/ }).click();
+  await browserExpect(more.getByRole("listitem")).toContainText("$12");
+  await browserExpect(page.getByRole("region", { name: "Where it went" })).toHaveCount(0);
+  await browserExpect(page.getByText("Estimated at API list prices, not a bill.")).toHaveCount(0);
 });
 
 it("More opens to the trend, the models (adding up, each to who started it, turns and tokens) and the jobs, by keyboard", async () => {

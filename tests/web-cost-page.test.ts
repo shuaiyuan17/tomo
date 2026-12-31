@@ -135,11 +135,12 @@ describe("Cost page helpers", () => {
     const place = (kind: WebCostPlace["kind"], label = "Server's word") => placeName({ kind, label });
     expect([place("main"), place("other"), place("cleared"), place("project", "House move"), place("group", "Book club")])
       .toEqual(["Main conversation", "Other conversations", "Cleared sub-sessions", "House move", "Book club"]);
+    expect([place("project", ""), place("space", ""), place("group", "")]).toEqual(["Project", "Space", "Group chat"]);
     const task = (id: string, costUsd: number, title?: string): WebCostTask => ({ id, label: `${id} · x`, ...(title ? { title } : {}), costUsd, selfCostUsd: costUsd, relayCostUsd: 0, turns: 1 });
     const lines = taskLines({ tasks: { list: [task("s4", 5), task("s2", 3, "Compare the movers"), task("s9", 1)], selfCostUsd: 9, relayCostUsd: 0, unattributedRelayCostUsd: 0.5 } });
     expect(lines.map(({ name, value }) => [name, value])).toEqual([["Compare the movers", 3], ["2 with their records cleared", 6], ["For several at once", 0.5]]);
-    expect(cronLines({ crons: [{ jobId: "j1", name: "Morning brief", costUsd: 2, runs: 3 }, { jobId: null, name: "Other scheduled", costUsd: 1, runs: 1 }] }).map(({ name, detail }) => [name, detail]))
-      .toEqual([["Morning brief", "3 runs"], ["Scheduled turn", "1 run"]]);
+    expect(cronLines({ crons: [{ jobId: "j1", name: "Morning brief", costUsd: 2, runs: 3 }, { jobId: null, name: "Old reminder", costUsd: 1, runs: 1 }, { jobId: null, name: "Other scheduled", costUsd: 1, runs: 1 }] }).map(({ name, detail }) => [name, detail]))
+      .toEqual([["Morning brief", "3 runs"], ["Old reminder", "1 run"], ["Scheduled turn", "1 run"]]);
   });
 });
 
@@ -154,6 +155,12 @@ describe("Cost charts", () => {
   it("says what a total is made of, leaving out what cost nothing", () => {
     const html = renderToStaticMarkup(createElement(MadeOf, { split: { you: 12.25, background: 0, scheduled: 1.5, tasks: 4 } }));
     expect([...html.matchAll(/<li.*?<\/li>/g)].map(([li]) => li.replace(/<[^>]*>/g, "").trim())).toEqual(["Conversation $12.25", "Scheduled $1.50", "Sub-sessions $4.00"]);
+  });
+
+  it("fills the bar with shares of the total, however little that is", () => {
+    const html = renderToStaticMarkup(createElement(MadeOf, { split: { you: 0.3, background: 0, scheduled: 0, tasks: 0.2 } }));
+    const grows = [...html.matchAll(/flex-grow:([\d.]+)/g)].map(([, grow]) => Number(grow));
+    expect(grows).toEqual([expect.closeTo(60, 6), expect.closeTo(40, 6)]);
   });
 
   it("draws over-counted days dashed, unrecorded days as blanks that cannot be picked, and marks the picked day", () => {

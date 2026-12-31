@@ -8,7 +8,7 @@ import { SelectionPill, selectionContent, thumb } from "@/components/ui/selectio
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { addDays, calendarStart, comparison, costHash, costView, cronLines, isDay, localDate, modelLine, partOf, pickedDay, placeName, RANGES, shareText, shortDay, spanOf, taskLines, turnLines, usd,
+import { addDays, calendarStart, cloudOnly, comparison, costHash, costView, cronLines, isDay, localDate, modelLine, partOf, pickedDay, placeName, RANGES, shareText, shortDay, spanOf, taskLines, turnLines, usd,
   type CostPeriod, type CostView } from "./cost.js";
 import { Est, Heatmap, moreButton } from "./cost-charts.js";
 import { ModelList, useOpenModels, type OpenModels } from "./cost-models.js";
@@ -93,11 +93,11 @@ function Recorded({ calendar, view, reload }: { calendar: WebCost; view: CostVie
     </div>
     {cost.state === "error" ? <Failed code={cost.code} className="mx-3 mt-8 w-auto" />
       : cost.state === "loading" ? <div aria-hidden="true" className={cn(gutter, "motion-wait mt-9 min-h-60 space-y-4 overflow-hidden")} style={{ height: held || undefined }}>{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-5 w-full" />)}</div>
-      : cost.value.totals.turns > 0 && <div ref={body} className="motion-fade mt-9">
-        <Places cost={cost.value} period={period} open={place} onOpen={(id) => go({ place: id })} all={all} onAll={setAll} today={today} reload={reload} />
+      : (cost.value.totals.turns > 0 || cost.value.cloud.costUsd > 0) && <div ref={body} className="motion-fade mt-9">
+        {cost.value.totals.turns > 0 && <Places cost={cost.value} period={period} open={place} onOpen={(id) => go({ place: id })} all={all} onAll={setAll} today={today} reload={reload} />}
         <More cost={cost.value} models={models} open={folds} onOpen={(key, open) => setFolds((now) => { const next = new Set(now); if (open) next.add(key); else next.delete(key); return next; })} />
       </div>}
-    <p className={cn(meta, gutter, "m-0 mt-8")}>{t("footnote")}</p>
+    {!(cost.state === "ready" && cloudOnly(cost.value)) && <p className={cn(meta, gutter, "m-0 mt-8")}>{t("footnote")}</p>}
   </>;
 }
 
@@ -137,7 +137,7 @@ function RangePicker({ period, onPeriod }: { period: CostPeriod; onPeriod: (peri
 function Total({ cost, period, calendar }: { cost: WebCost; period: CostPeriod; calendar: WebCost }) {
   const { t } = useTranslation("cost");
   const day = cost.days.length === 1 ? cost.days[0] : undefined;
-  const said = day && !day.recorded ? [t("total.notRecorded")] : cost.totals.turns === 0 ? [t("total.nothing")]
+  const said = cloudOnly(cost) ? [t("total.cloudOnly")] : day && !day.recorded ? [t("total.notRecorded")] : cost.totals.turns === 0 ? [t("total.nothing")]
     : [cost.totals.overcountedCostUsd > 0 ? t("total.overcounted") : comparison(period, cost, calendar), t("total.turns", { count: cost.totals.turns, turns: formatNumber(cost.totals.turns) })];
   const parts = [isDay(period) ? pickedDay(period) : undefined, ...said].filter((part) => part !== undefined);
   return <div>
@@ -196,7 +196,7 @@ function Places({ cost, period, open, onOpen, all, onAll, today, reload }: { cos
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-3 pr-3 pb-7 pl-10 @max-[519px]/study:pl-3"><PlaceInside place={place} period={period} today={today} reload={reload} /></CollapsibleContent>
       </Collapsible></li>)}</ul>
-    {rest.length > 0 && <button type="button" aria-expanded={every} className={moreButton} onClick={() => { if (every && !all) onOpen(null); onAll(!every); }}>
+    {rest.length > 0 && <button type="button" aria-expanded={every} className={moreButton} onClick={() => { if (every && rest.some((place) => place.id === open)) onOpen(null); onAll(!every); }}>
       {every ? t("showFewer") : t("showMore", { count: rest.length, cost: usd(rest.reduce((sum, place) => sum + place.costUsd, 0)) })}</button>}
   </section>;
 }
@@ -226,10 +226,10 @@ function More({ cost, models, open, onOpen }: { cost: WebCost; models: OpenModel
   const { t } = useTranslation("cost");
   const crons = cronLines(cost), turns = turnLines(cost);
   const fold = (key: string) => ({ open: open.has(key), onOpen: (next: boolean) => onOpen(key, next) });
-  return <section aria-label={t("more")} className="mt-9">
+  return <section aria-label={t("more")} className="mt-9 first:mt-0">
     <h2 className={sectionHeading}>{t("more")}</h2>
-    <Fold title={t("trend")} {...fold("trend")}><div className={cn(gutter, "pt-2")}><Trend cost={cost} /><div className="mt-4"><MadeOf split={cost.totals.byCategory} /></div></div></Fold>
-    <Fold title={t("models")} summary={modelLine(cost, 1)} {...fold("models")}><ModelList cost={cost} open={models} /></Fold>
+    {cost.totals.turns > 0 && <><Fold title={t("trend")} {...fold("trend")}><div className={cn(gutter, "pt-2")}><Trend cost={cost} /><div className="mt-4"><MadeOf split={cost.totals.byCategory} /></div></div></Fold>
+    <Fold title={t("models")} summary={modelLine(cost, 1)} {...fold("models")}><ModelList cost={cost} open={models} /></Fold></>}
     {crons.length > 0 && <Fold title={t("scheduled")} summary={usd(crons.reduce((sum, cron) => sum + cron.value, 0))} {...fold("scheduled")}><Lines heading={t("scheduled")} bare rows={crons} /></Fold>}
     {turns.length > 0 && <Fold title={t("turns")} summary={usd(turns[0]?.value ?? 0)} {...fold("turns")}><Lines heading={t("turns")} bare rows={turns} /></Fold>}
     {cost.cloud.costUsd > 0 && <Fold title={t("cloud")} summary={t("cloudBilled", { cost: usd(cost.cloud.costUsd) })} {...fold("cloud")}>

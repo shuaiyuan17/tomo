@@ -1,4 +1,5 @@
 import type { WebCost, WebCostCategory, WebCostDay, WebCostModel, WebCostPlace, WebCostTurn } from "../../src/web/protocol.js";
+import { OTHER_SCHEDULED } from "../../src/usage/other-scheduled.js";
 import { i18n, registerNamespace } from "./i18n/index.js";
 import { cost as enCost } from "./i18n/catalogs/en/cost.js";
 import { cost as zhCost } from "./i18n/catalogs/zh-Hans/cost.js";
@@ -138,12 +139,17 @@ export function comparison(period: CostPeriod, cost: Pick<WebCost, "from" | "tot
   return change > 0 ? i18n.t("cost:total.up", { days, percent }) : i18n.t("cost:total.down", { days, percent });
 }
 
+/** Nothing but cloud tasks: money really billed, though the total, an estimate, is zero. */
+export const cloudOnly = ({ totals, cloud }: Pick<WebCost, "totals" | "cloud">) => totals.turns === 0 && cloud.costUsd > 0;
+
 export function placeName(place: Pick<WebCostPlace, "kind" | "label">): string {
   switch (place.kind) {
     case "main": return i18n.t("cost:places.main");
     case "other": return i18n.t("cost:places.other");
     case "cleared": return i18n.t("cost:places.cleared");
-    default: return place.label;
+    case "group": return place.label || i18n.t("cost:places.group");
+    case "project": return place.label || i18n.t("cost:places.project");
+    case "space": return place.label || i18n.t("cost:places.space");
   }
 }
 
@@ -156,7 +162,7 @@ export function taskLines({ tasks }: Pick<WebCost, "tasks">): CostLine[] {
     ...(tasks.unattributedRelayCostUsd > 0 ? [{ key: "several", name: i18n.t("cost:several"), value: tasks.unattributedRelayCostUsd }] : [])];
 }
 export const cronLines = ({ crons }: Pick<WebCost, "crons">): CostLine[] => crons.map((cron) => ({ key: cron.jobId ?? `name:${cron.name}`,
-  name: cron.jobId === null ? i18n.t("cost:turn.scheduled") : cron.name, detail: i18n.t("cost:runs", { count: cron.runs }), value: cron.costUsd }));
+  name: cron.jobId === null && cron.name === OTHER_SCHEDULED ? i18n.t("cost:turn.scheduled") : cron.name, detail: i18n.t("cost:runs", { count: cron.runs }), value: cron.costUsd }));
 /** The costliest turns: when each was (its time in a day's report, its date in a longer one) and what it cost. */
 export const turnLines = ({ topTurns, days, timeZone }: Pick<WebCost, "topTurns" | "days" | "timeZone">): CostLine[] => topTurns.map((turn, index) => ({
   key: `${turn.ts}:${index}`, name: turnTitle(turn), detail: days.length > 1 ? shortDay(turn.date) : clock(turn.ts, timeZone), value: turn.costUsd }));

@@ -389,7 +389,7 @@ export class WebData {
       reader: this.ledger, from: from < glanceFrom ? from : glanceFrom, owner,
       ownerKey: catalog.ownerId === null ? undefined : catalog.keys.get(catalog.ownerId),
       spaces: this.spacesEver(),
-      groupTitle: (key) => describeSession(key).label,
+      groupTitle: (key) => entries.get(key)?.chatTitle ?? "",
       taskParents: () => readSubsessionParents(this.options.cronDbPath ?? join(this.options.tomoHome!, "data", "tomo.db")),
     });
     const { placeOf } = places;

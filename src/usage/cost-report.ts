@@ -2,6 +2,7 @@ import type {
   WebCost, WebCostCategory, WebCostCron, WebCostDay, WebCostGlance, WebCostGroup, WebCostHour, WebCostLimits, WebCostModel, WebCostPeriod, WebCostPlace,
   WebCostSession, WebCostSplit, WebCostTask, WebCostTasks, WebCostTurn,
 } from "../web/protocol.js";
+import { OTHER_SCHEDULED } from "./other-scheduled.js";
 import type { CostRow, LedgerReader } from "./ledger-reader.js";
 import { addDays, daysBetween, localParts } from "./local-time.js";
 import { normalizeModelId } from "../models.js";
@@ -13,8 +14,6 @@ export const MAX_RANGE_DAYS = 400;
 export const DEFAULT_RANGE_DAYS = 30;
 const DEFAULT_TOP_TURNS = 10;
 const MAX_TOP_TURNS = 50;
-/** Label of the scheduled turns that have no cron job. */
-export const OTHER_SCHEDULED = "Other scheduled";
 /** A row's cost minus its models' is this close to 0 when they agree: a sum of floats, not money. */
 const FLOAT_NOISE_USD = 1e-6;
 

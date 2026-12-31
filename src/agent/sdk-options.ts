@@ -382,8 +382,10 @@ export function sdkOptions(
     agentProgressSummaries: true,
     // A predicted next owner message after each turn (`prompt_suggestion`,
     // riding the turn's prompt cache). Only the web composer offers it, so
-    // only the owner's DM session asks for it, and only with the web UI on.
-    ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { promptSuggestions: true } : {}),
+    // only what the owner writes to there asks for it (his DM and his spaces),
+    // and only with the web UI on. The CLI reads this once, at the start: in a
+    // space, one after a turn no message asked for is dropped (LiveSession).
+    ...(sessionContext && (isDmSessionKey(sessionContext.sessionKey) || isSpaceSessionKey(sessionContext.sessionKey)) && config.web?.enabled ? { promptSuggestions: true } : {}),
     // The web task view can stop one task, so the owner's Stop (interrupt) ends only the turn and
     // spares background agents. Without this declaration the CLI kills them on every interrupt.
     // A project's coordinator runs background agents too, and its page has the same Stop.

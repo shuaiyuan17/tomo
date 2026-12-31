@@ -99,6 +99,9 @@ it("shows what the SDK reports about a running turn, stops it, and offers the ne
 
   sdk.pushEvent({ type: "prompt_suggestion", suggestion: "[web · Wed 09/02 20:50 PDT] Try it again, smaller." });
   const chip = page.getByRole("button", { name: "Try it again, smaller." });
+  // The words alone: no mark beside them.
+  await browserExpect(chip).toBeVisible();
+  await browserExpect(chip.locator("svg")).toHaveCount(0);
   await chip.click();
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("Try it again, smaller.");
   await browserExpect(chip).toHaveCount(0);

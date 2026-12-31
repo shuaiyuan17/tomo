@@ -82,7 +82,7 @@ export class ActivityLog {
     // (a command, a path, a query).
     if (event.type === "sdk" && event.signal.kind === "suggestion" && !this.includeMessageText) {
       const { text, ...signal } = event.signal;
-      return { ...event, signal: { ...signal, textChars: text.length } };
+      return { ...event, signal: { ...signal, textChars: text?.length ?? 0 } };
     }
     if (event.type === "fabricated-marker" && !this.includeMessageText) {
       const { marker, ...rest } = event;

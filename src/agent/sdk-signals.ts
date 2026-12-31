@@ -35,8 +35,8 @@ export type SdkSignal =
   | { kind: "tool_progress"; toolUseId: string; tool: string; elapsedSeconds: number }
   /** An assistant message ended on a typed API error; `planLimit`: the CLI marked it the plan's usage limit (`api_error: "usage_limit_reached"`). */
   | { kind: "error"; error: SdkErrorKind; planLimit?: true }
-  /** The SDK's predicted next owner message (promptSuggestions). */
-  | { kind: "suggestion"; text: string }
+  /** The SDK's predicted next owner message (promptSuggestions). Null: the standing one no longer fits. */
+  | { kind: "suggestion"; text: string | null }
   /** The owner stopped the running turn. */
   | { kind: "stopped" }
   /** The SDK started (true) or finished (false) compacting the session's context (`system`/`status`). */

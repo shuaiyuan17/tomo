@@ -104,14 +104,58 @@ describe("a project", () => {
     expect((project.settings as Record<string, unknown>).disableClaudeAiConnectors).toEqual((owner.settings as Record<string, unknown>).disableClaudeAiConnectors);
     expect(Object.keys(project.mcpServers as object).sort()).toEqual(["tomo-internal", "weather"]);
     expect(project.perTaskStopAffordance).toBe(true);
-    // Only the owner's DM page offers a predicted next message.
-    expect(project.promptSuggestions).toBeUndefined();
+    for (const options of [owner, project, sandbox]) expect(options.promptSuggestions).toBe(true);
 
     // The space beside it is what it was.
     expect(sandbox).toMatchObject({ tools: [], strictMcpConfig: true, settingSources: [], skills: [], plugins: [], permissionMode: "dontAsk" });
     expect(sandbox.allowedTools).toEqual(SPACE_MEMORY_TOOL_NAMES.map((name) => `mcp__tomo-internal__${name}`));
     expect(Object.keys(sandbox.mcpServers as object)).toEqual(["tomo-internal"]);
     expect(sandbox.perTaskStopAffordance).toBeUndefined();
+  });
+
+  it("is offered the owner's next message after an answer to him, never after a turn something else started, and only on its own page", async () => {
+    mockSdk.responseFn = () => ["ok"];
+    await say(undefined, "hello");
+    const dm = mockSdk.queryControllers.at(-1)!;
+    await say(sandboxId, "hello");
+    const plain = mockSdk.queryControllers.at(-1)!;
+    await say(projectId, "hello");
+    const project = mockSdk.queryControllers.at(-1)!;
+    const standing = () => web.snapshot().suggestions ?? {};
+    const predict = (from: typeof project, suggestion: string) => from.pushEvent({ type: "prompt_suggestion", suggestion });
+
+    predict(dm, "for the DM");
+    predict(plain, "for the space");
+    predict(project, "for the project");
+    await vi.waitFor(() => expect(standing()).toEqual({ [web.ownerId!]: "for the DM", [sandboxId]: "for the space", [projectId]: "for the project" }));
+
+    // A schedule wakes the project: the standing one goes, and the CLI's next is not shown.
+    await agent.handleCronMessage("Check the launch.", PROJECT, { jobName: "check" });
+    expect(standing()).toEqual({ [web.ownerId!]: "for the DM", [sandboxId]: "for the space" });
+    predict(project, "after the schedule");
+    // The main conversation is as it was: one after any turn.
+    await agent.handleCronMessage("Check the mail.", "dm:owner", { jobName: "mail" });
+    predict(dm, "after the mail");
+    await vi.waitFor(() => expect(standing()).toEqual({ [web.ownerId!]: "after the mail", [sandboxId]: "for the space" }));
+
+    // The owner writes again: offered again.
+    await say(projectId, "and now?");
+    predict(project, "after his word");
+    await vi.waitFor(() => expect(standing()[projectId]).toBe("after his word"));
+
+    // A turn the CLI starts by itself (a background agent's report) has no turn.start: the standing one goes all the same.
+    project.pushEvent({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "The agent is done." }] }, parent_tool_use_id: null });
+    await vi.waitFor(() => expect(standing()).not.toHaveProperty(projectId));
+    project.pushEvent({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: "The agent is done.", session_id: "s" });
+    predict(project, "after the report");
+    predict(plain, "still for the space");
+    await vi.waitFor(() => expect(standing()[sandboxId]).toBe("still for the space"));
+    expect(standing()).not.toHaveProperty(projectId);
+    expect(JSON.stringify(events)).not.toMatch(/after the (schedule|report)/);
+
+    // Deleting a space takes its suggestion along.
+    web.deleteSpace(sandboxId);
+    expect(standing()).toEqual({ [web.ownerId!]: "after the mail" });
   });
 
   it("is a sandbox when its mark is not exactly what the store writes", async () => {

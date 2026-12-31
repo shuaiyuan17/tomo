@@ -462,10 +462,20 @@ it("Load earlier does not move the first shown message when the earlier page end
   const t = Date.now() - 600_000;
   // The first page shows messages 30..129; "Load earlier" brings 0..29.
   for (let i = 0; i < 130; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", content: `Message ${i}\n\nwith a second paragraph`, timestamp: t + i * 1_000 - (i < 30 ? olderDay : 0) });
+  // A single flick must reach the actual page boundary as soon as pagination is offered.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (![...document.querySelectorAll("button")].some((button) => button.textContent === "Load earlier messages")) return;
+      observer.disconnect();
+      document.documentElement.dataset.rowsAtPagination = String(document.querySelectorAll("article.message").length);
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
   await page.reload();
   const history = page.getByLabel("Conversation history");
   const earlier = page.getByRole("button", { name: "Load earlier messages" });
   await browserExpect(earlier).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.rowsAtPagination)).toBe("100");
   await history.hover();
   await toTheTop(history);
   const article = history.locator("article.message").filter({ hasText: /^.*Message 30\b/ }).first();

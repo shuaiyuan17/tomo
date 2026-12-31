@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "./api.js";
 import type { HistoryMessage, HistoryPage } from "../../src/web/protocol.js";
+import { projectLeft } from "./left-by.js";
 
 export type HistoryStatus = "loading" | "loading-older" | "ready" | "error";
 const EMPTY: HistoryPage = { messages: [], nextCursor: null };
@@ -45,7 +46,7 @@ function sameDecision(a?: HistoryMessage["decision"], b?: HistoryMessage["decisi
 /** Avoids per-message JSON.stringify on every history poll. */
 function sameMessage(a: HistoryMessage, b: HistoryMessage): boolean {
   return SCALARS.every((key) => a[key] === b[key]) && sameStringList(a.toolsUsed, b.toolsUsed) && sameGroup(a.group, b.group) && sameSizes(a.pictureSizes, b.pictureSizes) && sameSaid(a.said, b.said)
-    && sameDecision(a.decision, b.decision) && a.picked?.id === b.picked?.id;
+    && sameDecision(a.decision, b.decision) && a.picked?.id === b.picked?.id && projectLeft(a)?.title === projectLeft(b)?.title && projectLeft(a)?.sessionId === projectLeft(b)?.sessionId;
 }
 
 /** So rows that read an unchanged message skip re-rendering. */

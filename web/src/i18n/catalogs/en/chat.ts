@@ -36,9 +36,10 @@ export const chat = {
   },
   message: {
     participant: "Participant", system: "System", actions: "Message actions", inProgress: "Reply in progress",
-    proactive: "Sent proactively", fromMain: "From the main conversation", sentFrom: "Sent from {{from}}",
+    proactive: "Sent proactively", sentFrom: "Sent from {{from}}",
     inGroup: "In {{title}}", inAGroup: "In a group",
   },
+  letter: { main: "Main conversation", to: "to" },
   image: { alt: "Image", gone: "Attachment (no longer available)", open: "Open image", openSticker: "Open sticker", sticker: "Sticker", close: "Close image", previous: "Previous image", next: "Next image", position: "Image {{index}} of {{count}}" },
   file: {
     label: "File {{name}}", labelSize: "File {{name}}, {{size}}",

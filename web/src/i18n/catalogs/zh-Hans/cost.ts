@@ -14,7 +14,7 @@ export const cost = {
   turn: {
     heartbeat: "心跳", background: "后台工作完成", restart: "重启之后", delegate: "代发的消息",
     cron: "定时任务", scheduled: "定时对话", other: "对话",
-    task: "子会话的对话", relay: "为子会话", relayFor: "为 {{id}}",
+    task: "子会话的对话", relay: "为子会话", relayFor: "为「{{title}}」",
     tools_other: "{{count}} 个工具", backfilled: "来自活动日志",
   },
   est: { label: "估", title: "由 Claude SDK 按 API 标价估算。如果你用的是订阅，这不是你实际付的钱。" },

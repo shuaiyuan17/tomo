@@ -101,7 +101,7 @@ describe("the Tasks rail", () => {
     expect(rowsIn("subsessions-working")).toEqual(["s1", "s2", "s3", "s5"]);
     expect([...host.querySelectorAll("[data-rail-group]")].map((el) => el.textContent)).toEqual(["Needs you", "Working"]);
     // Nothing folds by whose it is.
-    expect(host.querySelectorAll("[aria-expanded]")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-rail-fold]")).toHaveLength(0);
     expect(place("s1")).toBeUndefined();
     expect(place("s2")).toBe("Launch");
     expect(place("s3")).toBe("Garden");

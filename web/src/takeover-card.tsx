@@ -36,7 +36,7 @@ export function TakeoverCard({ takeover, bootstrap, refresh }: { takeover: WebTa
   const titleId = `takeover-title-${takeover.id}`;
   const active = takeover.state === "active";
   const requester = takeover.requester.kind === "task"
-    ? (takeover.requester.title ? t("takeover.byTaskTitle", { id: takeover.requester.taskId, title: takeover.requester.title }) : t("takeover.byTask", { id: takeover.requester.taskId }))
+    ? (takeover.requester.title ? t("takeover.byTaskTitle", { title: takeover.requester.title }) : t("takeover.byTask"))
     : t("takeover.byOwner", { agent });
 
   const run = async (work: () => Promise<void>) => {

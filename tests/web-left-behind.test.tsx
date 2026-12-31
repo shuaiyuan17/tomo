@@ -107,7 +107,14 @@ describe("LeftBehind: a row a thing", () => {
       "Started a task: Task a", "To telegram:-m Words m", "Added a to-do: Todo b next: ask · waiting on you", "Closed a to-do: Todo c Closed · sent it"]);
     expect(read(show([memory("a"), call("b", { kind: "memory_str_replace", path: "x/home.md", old: "chicken", new: "salmon" }),
       call("c", { kind: "task_message", id: "s13", text: "use the cheap one" }), call("d", { kind: "schedule_create", name: "Water", schedule: "0 9 * * *", message: "m" }, { outcome: { lifecycle: "once" } })])))
-      .toEqual(["Added to memory: a.md +1 line", "Edited memory: home.md chicken → salmon", "Note to s13 use the cheap one", "Scheduled a task · once: Water 0 9 * * * · once"]);
+      .toEqual(["Added to memory: a.md +1 line", "Edited memory: home.md chicken → salmon", "Note to a task use the cheap one", "Scheduled a task · once: Water 0 9 * * * · once"]);
+  });
+  it("a call about a task names it by its title once the list has it, never by its id; cancelled, the row has nothing more to open to", () => {
+    const cancel = call("b", { kind: "task_cancel", id: "s13", reason: "moot" });
+    expect(read(show([cancel]))).toEqual(["Cancel a task moot"]);
+    publishSubsessions([task("s13", { title: "Compare two desks" })]);
+    expect(read(show([call("a", { kind: "task_message", id: "s13", text: "go on" }), cancel]))).toEqual(["Note to Compare two desks go on", "Cancel Compare two desks moot"]);
+    expect(show([cancel])).not.toContain("aria-expanded");
   });
   it("in Chinese, with its own words", async () => {
     await i18n.changeLanguage("zh-Hans");
@@ -173,9 +180,9 @@ describe("opened: what the row does not say, and nothing it does", () => {
   const LONG = "Use the cheap one.\n\n- one\n- two, see [the list](https://example.com/list)";
   const note = call("n", { kind: "task_message", id: "s13", text: LONG });
   it("the row is the heading: no second one, the sentence gone from it, the whole text once, rendered, on the row's own colour", () => {
-    expect(read(show([note]))).toEqual(["Note to s13 Use the cheap one. one two, see the list"]);
+    expect(read(show([note]))).toEqual(["Note to a task Use the cheap one. one two, see the list"]);
     const { html, line, body } = opened(note);
-    expect(line).toBe("Note to s13");
+    expect(line).toBe("Note to a task");
     expect(body).toBe("Use the cheap one. one two, see the list");
     expect(html).toContain('href="https://example.com/list"');
     expect(html).not.toMatch(/Passed a note|\]\(https/);

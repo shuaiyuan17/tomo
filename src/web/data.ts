@@ -368,8 +368,7 @@ export class WebData {
       const group = isGroupSessionKey(key);
       const taskId = taskIdFromSessionKey(key);
       if (taskId) {
-        const title = taskTitle(taskId);
-        label = { label: title ? `${taskId} · ${title}` : taskId, kind: "task" };
+        label = { label: taskTitle(taskId) ?? "Task", kind: "task" };
       } else if (id && id === catalog.ownerId) label = { id, label: owner ? `${ownerDisplayName(owner)} (DM)` : "Owner conversation", kind: "dm" };
       else if (group) label = { ...(id ? { id } : {}), label: entries.get(key)?.chatTitle || "Group conversation", kind: "group" };
       else label = { label: entries.get(key)?.chatTitle || "Other conversation", kind: "other" };

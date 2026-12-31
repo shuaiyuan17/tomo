@@ -1395,7 +1395,7 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
   await s("scheduled", "list", async (snap) => {
     await reset(page);
     await openTasks(page);
-    await page.locator("#scheduled-heading").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.locator("#rail-group-scheduled").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
     await page.waitForTimeout(300);
     await snap();
   });

@@ -24,11 +24,11 @@ const spawn: ToolActivity = { kind: "task_spawn", title: "Activity cards", brief
 describe("an internal tool's row is a sentence", () => {
   it("success: the sentence with what came of it, never the raw call", () => {
     const shown = html(row(call(spawn, { outcome: { id: "s12", status: "active" } })));
-    expect(shown).toContain("Started s12 · Activity cards");
+    expect(shown).toContain("Started a task · Activity cards");
     expect(shown).not.toContain("mcp__tomo-internal__");
     expect(shown).toContain('data-activity="task_spawn"');
     expect(html(row(call({ kind: "todo_list", filter: "all" }, { outcome: { count: 12 } })))).toContain("12 open");
-    expect(html(row(call({ kind: "task_status", id: "s3" }, { outcome: { status: "working" } })))).toMatch(/Checked on s3.*working/);
+    expect(html(row(call({ kind: "task_status", id: "s3" }, { outcome: { status: "working" } })))).toMatch(/Checked on a task.*working/);
   });
   it("running: the sentence shimmers next to the running mark", () => {
     const shown = html(row(call(spawn)), true);
@@ -45,7 +45,7 @@ describe("an internal tool's row is a sentence", () => {
   it("returned normally but nothing happened: said in the warn colour", () => {
     const line = activityLine(row(call({ kind: "schedule_remove", id: "ab12" }, { outcome: { noop: "Job ab12 not found." } })));
     expect(line).toMatchObject({ held: true, detail: "Job ab12 not found." });
-    expect(html(row(call({ kind: "task_message", id: "s3", text: "go" }, { outcome: { delivery: "held", noop: "s3 still waits" } })))).toMatch(/Held a note for s3.*text-warn/);
+    expect(html(row(call({ kind: "task_message", id: "s3", text: "go" }, { outcome: { delivery: "held", noop: "s3 still waits" } })))).toMatch(/Held a note for a task.*text-warn/);
   });
   it("without an activity, or with one this page does not know, it keeps the plain line", () => {
     expect(html(row(call(undefined, {})))).toContain("mcp__tomo-internal__task_spawn: {&quot;raw&quot;:true}");
@@ -62,7 +62,7 @@ describe("an internal tool's row is a sentence", () => {
   it("speaks the reader's language", async () => {
     await i18n.changeLanguage("zh-Hans");
     try {
-      expect(html(row(call(spawn, { outcome: { id: "s12" } })))).toContain("开了 s12 · Activity cards");
+      expect(html(row(call(spawn, { outcome: { id: "s12" } })))).toContain("开了一个任务 · Activity cards");
       expect(groupSummary([row(call({ kind: "pet_feed" }, { outcome: {} })), row(call({ kind: "pet_play" }, { outcome: {} }))])).toBe("照顾了 2 次宠物");
     } finally { await i18n.changeLanguage("en"); }
   });

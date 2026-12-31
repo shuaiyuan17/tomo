@@ -71,7 +71,7 @@ describe("GET /api/v1/cost", () => {
       windows: [{ window: "seven_day", label: "Weekly", group: "weekly", percent: 61, resetsAt: "2026-11-17T00:00:00.000Z", status: "normal" }] });
   });
 
-  it("names a sub-session's turns by its id and title, and by id alone when the task table is unreadable", async () => {
+  it("names a sub-session's turns by its title, and by the word when the task table is unreadable", async () => {
     writeFileSync(join(usage, "2026-11.ndjson"), [
       row("2026-11-14T10:00:00+09:00", 4, { sessionKey: "task:s3", source: "system" }),
       row("2026-11-14T11:00:00+09:00", 1, { sessionKey: "task:s9", source: "system" }),
@@ -79,11 +79,11 @@ describe("GET /api/v1/cost", () => {
     mkdirSync(join(root, "data"), { recursive: true });
     writeFileSync(join(root, "data", "subsessions.json"), "{ not json");
     const labels = async () => (JSON.parse((await call("/api/v1/cost?from=2026-11-14&to=2026-11-15")).text) as WebCost).sessions.map((s) => [s.label, s.kind]);
-    expect(await labels()).toEqual([["s3", "task"], ["s9", "task"]]);
+    expect(await labels()).toEqual([["Task", "task"], ["Task", "task"]]);
     rmSync(join(root, "data", "subsessions.json"));
     const tasks = new SubsessionStore(join(root, "data", "subsessions.json"));
     for (const title of ["One", "Two", "Fix CI"]) tasks.create({ parentKey: "dm:owner", title, brief: "b", model: "opus" });
-    expect(await labels()).toEqual([["s3 · Fix CI", "task"], ["s9", "task"]]);
+    expect(await labels()).toEqual([["Fix CI", "task"], ["Task", "task"]]);
   });
 
   it("defaults to the last 30 days and refuses a bad range", async () => {

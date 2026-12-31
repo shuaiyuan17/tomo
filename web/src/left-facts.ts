@@ -136,14 +136,14 @@ const sendAdds = (activity: SendActivity) => !!activity.replyTo || !!activity.ef
  * Whether opening the row adds anything. A row whose line the column cut also opens, to the whole of it: that is
  * measured (left-behind.tsx). `task`: the one the call names, when it is listed.
  */
-export function addsMore(row: ToolRow, state: CallState, task: WebSubsession | null | undefined, t: T): boolean {
+export function addsMore(row: ToolRow, state: CallState, t: T): boolean {
   const activity = knownActivity(row), outcome = row.result?.outcome;
   if (outcome?.noop || outcome?.note) return true;
   switch (activity?.kind) {
     // Failed too: what did not go through is not in its reason.
     case "task_spawn": case "schedule_create": return true;
     case "task_message": return state === "error" || noteAdds(activity.text, outcome);
-    case "task_cancel": return state !== "error" && (!!task?.title || fuller(activity.reason));
+    case "task_cancel": return state !== "error" && fuller(activity.reason);
     case "send_message": return (state === "error" && !!activity.text) || sendAdds(activity);
     case "todo_add": case "todo_resolve": return state !== "error" && (todoAlso(activity, outcome, state, t).length > 0 || todoSays(activity, outcome, state, t).some(fuller));
     default: return !!memoryLines(activity, state);

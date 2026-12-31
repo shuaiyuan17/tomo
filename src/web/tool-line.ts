@@ -36,15 +36,19 @@ function plainLine(text: string): string {
 
 const REACTIONS: Record<string, string> = { love: "❤️", like: "👍", dislike: "👎", laugh: "😂", emphasize: "‼️", question: "❓" };
 
-/** The sentence for one of Tomo's own tools. The owner's own conversation is "you"; another one is named by its key. */
-export function activityTitle(activity: ToolActivity, outcome: ToolOutcome | undefined, t: ActivityT): string {
+/**
+ * The sentence for one of Tomo's own tools. The owner's own conversation is "you"; another one is named by its key.
+ * A task is named by its title (`taskTitle`), or is "a task" where that is not known: its id is not for people.
+ */
+export function activityTitle(activity: ToolActivity, outcome: ToolOutcome | undefined, t: ActivityT, taskTitle?: string): string {
+  const task = () => ({ task: taskTitle ? t("activity:line.taskNamed", { title: taskTitle }) : t("activity:line.aTask") });
   switch (activity.kind) {
-    case "task_spawn": return outcome?.id ? t("activity:line.taskSpawnId", { id: outcome.id, title: activity.title }) : t("activity:line.taskSpawn", { title: activity.title });
-    case "task_message": return outcome?.delivery === "held" ? t("activity:line.taskMessageHeld", { id: activity.id }) : t("activity:line.taskMessage", { id: activity.id });
-    case "task_cancel": return t("activity:line.taskCancel", { id: activity.id });
-    case "task_done": return t("activity:line.taskDone", { id: activity.id });
-    case "task_needs_owner": return t("activity:line.taskNeedsOwner", { id: activity.id });
-    case "task_status": return activity.id ? t("activity:line.taskStatusOne", { id: activity.id }) : t("activity:line.taskStatusAll");
+    case "task_spawn": return t("activity:line.taskSpawn", { title: activity.title });
+    case "task_message": return outcome?.delivery === "held" ? t("activity:line.taskMessageHeld", task()) : t("activity:line.taskMessage", task());
+    case "task_cancel": return t("activity:line.taskCancel", task());
+    case "task_done": return t("activity:line.taskDone", task());
+    case "task_needs_owner": return t("activity:line.taskNeedsOwner", task());
+    case "task_status": return activity.id ? t("activity:line.taskStatusOne", task()) : t("activity:line.taskStatusAll");
     case "main_notify": return t("activity:line.toMain");
     // No claim that it went: the call shows as this while it runs and when it failed.
     case "project_message": {

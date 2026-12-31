@@ -142,6 +142,8 @@ it("a project's reply links files of its folder: each opens over the page by mou
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const rail = page.getByRole("complementary", { name: "Tasks" });
   await rail.getByRole("button", { name: /Compare three venues/ }).first().click();
+  // What it said is in its conversation, a button away.
+  await rail.getByRole("button", { name: "Conversation", exact: true }).click();
   const chip = rail.getByRole("button", { name: "Open the notes" });
   await browserExpect(chip).toHaveAttribute("data-shelf-link", "found");
   await shot("task-chip");

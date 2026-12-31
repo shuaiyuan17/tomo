@@ -1,26 +1,27 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, ChevronDown, ChevronRight, FileText, ListChecks, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowUp, ChevronRight, FileText, ListChecks, MessageCircle, RotateCcw } from "lucide-react";
 import type { WebDecision, WebSubsession, WebSubsessionDetail } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tip } from "@/components/ui/tooltip";
 import { Reveal } from "@/components/ui/collapsible";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { StoryScroll } from "./story-scroll.js";
-import { asksOwner, isWorkingState, subsessionState } from "./subsessions.js";
+import { asksOwner, subsessionState, subsessionStateLabel } from "./subsessions.js";
 import { Ask, Entry, Foot, PlanCard, ReportCard, Updates, When, numbered, type FootPanel } from "./task-story-view.js";
-import { nowOf, planOf, reportKey, reportsOf, storyEnded, talkLines, type Marker, type Now, type Plan, type StoryReport } from "./task-story.js";
+import { needOf, planOf, reportKey, reportsOf, storyEnded, talkLines, type Marker, type Need, type Plan, type StoryReport } from "./task-story.js";
 import { Question, type ChooseOption } from "./question.js";
 import { useTranslation } from "./i18n/index.js";
 
 /**
  * An opened task's page under its header, in two parts (task-story.ts): what the task is now, and what
- * was said. In a rail they are two tabs; from SPLIT_WIDE on, two columns side by side with no tabs.
+ * was said. In a rail it opens on the first, and a button in the title bar shows the second and goes back;
+ * from SPLIT_WIDE on, they are two columns side by side with no button.
  * Each part scrolls by itself and keeps its place while the other is shown.
  */
 
-type Tab = "status" | "talk";
+type Part = "status" | "talk";
 const PARTS = ["status", "talk"] as const;
 /** Where a part is asked to stand: at its top, at its end, or on one of its reports (by key). */
 type Where = "top" | "end" | { report: string };
@@ -92,45 +93,21 @@ function StatusBody({ id, detail, plan, asks, running, button, report, decision,
   </div></>;
 }
 
-const NOW_LINE = "flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-meta transition-colors focus-visible:outline-offset-[-2px]";
-
 /**
- * The task in one line, over the page's parts: the question it waits on its owner for (over either part,
- * since a question not seen keeps the task waiting); over the conversation, else what its report asks, else
- * the step it is on, else its report's first line. The step's line opens the whole plan under it, over the
- * conversation (nothing is pushed down), and closes on a second press, a press elsewhere or Escape. It
- * never opens by itself. The others lead to where the thing is: the question at the conversation's end,
- * the ask and the report in the first part.
+ * What the task needs of its owner, in one line over the page's parts: the question it waits on (over either
+ * part, since a question not seen keeps the task waiting); over the conversation, else what its report asks.
+ * It leads to where the thing is: the question at the conversation's end, the rest in the first part.
  */
-function NowLine({ task, now, plan, running, onGo }: { task: WebSubsession; now: Now; plan: Plan | undefined; running: boolean; onGo: (now: Now) => void }) {
-  const { t } = useTranslation("tasks");
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+function NeedLine({ task, need, onGo }: { task: WebSubsession; need: Need; onGo: () => void }) {
   const state = subsessionState(task);
-  const opens = now.kind === "step" && !!plan;
-  const shown = open && opens;
-  const asks = now.kind === "ask" || now.kind === "question" || (now.kind === "choice" && asksOwner(state));
-  useEffect(() => {
-    if (!shown) return;
-    const away = (event: Event) => { if (event.target instanceof Node && !box.current?.contains(event.target)) setOpen(false); };
-    const key = (event: KeyboardEvent) => { if (event.key !== "Escape") return; setOpen(false); box.current?.querySelector("button")?.focus(); };
-    document.addEventListener("pointerdown", away, true);
-    document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
-  }, [shown]);
-  return <div ref={box} className="relative mb-2 px-2.5" data-testid="subsession-now" data-now={now.kind}>
-    <button type="button" data-press="row" {...(opens ? { "aria-expanded": shown } : {})} onClick={() => { if (opens) setOpen((v) => !v); else onGo(now); }}
-      className={cn(NOW_LINE, asks ? "bg-warn/[0.1] hover:bg-warn/[0.14]" : "bg-card/70 hover:bg-hover")}>
-      <StatusMark status={subsessionMark(state)} {...(task.progress && isWorkingState(state) ? { progress: task.progress } : {})} />
-      <span className="min-w-0 flex-1 truncate">
-        {now.kind === "step" ? <span className="mr-1.5 tabular-nums text-muted-foreground">{t("subsession.split.stepOf", { at: now.at, total: now.total })}</span>
-          : now.kind === "report" ? <span className="mr-1.5 text-muted-foreground">{numbered(now.report)}</span> : null}
-        <span className="text-foreground/90">{now.text}</span></span>
-      {opens ? <ChevronDown aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--motion-move)", !shown && "-rotate-90")} />
-        : <ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />}
+  const asks = need.kind !== "choice" || asksOwner(state);
+  return <div className="mb-2 px-2.5" data-testid="subsession-need" data-need={need.kind}>
+    <button type="button" data-press="row" onClick={onGo}
+      className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-meta transition-colors focus-visible:outline-offset-[-2px]", asks ? "bg-warn/[0.1] hover:bg-warn/[0.14]" : "bg-card/70 hover:bg-hover")}>
+      <StatusMark status={subsessionMark(state)} />
+      <span className="min-w-0 flex-1 truncate text-foreground/90">{need.text || subsessionStateLabel(task)}</span>
+      <ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" />
     </button>
-    {shown && plan ? <div data-testid="subsession-now-plan" className={cn("motion-fade absolute inset-x-2.5 top-full z-10 mt-1 max-h-[min(22rem,50vh)] overflow-y-auto rounded-xl bg-popover p-1 shadow-(--shadow-float)", RAIL_SCROLL)}>
-      <PlanCard plan={plan} running={running} /></div> : null}
   </div>;
 }
 
@@ -179,7 +156,7 @@ function useWide(): [React.RefObject<HTMLDivElement | null>, boolean] {
  * latest. A report is never taken from under its reader (`seen`: the first part is in sight): the one on top
  * stays there (`pinned`) as a newer one comes, which is offered over it (`fresh`), as it is over an earlier one
  * read at the foot; and a plan that comes as the task goes back to work waits under it (`held`) until it is
- * taken or the part is left. What comes while the part is out of sight is shown there, and said on its tab (`unseen`).
+ * taken or the part is left. What comes while the part is out of sight is shown there, and said on the button that leads to it (`unseen`).
  */
 interface Reports { detail: WebSubsessionDetail | undefined; latest: string | undefined; live: boolean; pinned: string | undefined; fresh: string | undefined; unseen: boolean; held: boolean;
   /** At the foot: what is open, the report open there, and how often one was led to from elsewhere. */ panel: FootPanel | undefined; opened: string | undefined; led: number }
@@ -197,7 +174,8 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
   const live = !!plan?.live;
   const [state, setState] = useState(NO_REPORTS);
   const latest = reports[0] ? reportKey(reports[0]) : undefined;
-  const now = detail && state.detail !== detail ? reread(state, detail, latest, live, seen) : state.held && !seen ? released(state) : state;
+  const read = detail && state.detail !== detail ? reread(state, detail, latest, live, seen) : state.held && !seen ? released(state) : state;
+  const now = read.unseen && seen ? { ...read, unseen: false } : read;
   if (now !== state) setState(now);
   const { pinned, fresh, panel, opened, held, unseen, led } = now;
   const top = !live || held;
@@ -218,7 +196,7 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
     },
     /** Its reader is at the top, where the one offered over an earlier report is. */
     atTop: () => { if (fresh !== undefined && pinned === undefined) taken(); },
-    seen: () => setState((old) => old.unseen ? { ...old, unseen: false } : old), release: () => setState(released) };
+    release: () => setState(released) };
 }
 
 /**
@@ -226,19 +204,17 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
  * stands where it is asked to (`go`: its top, its end, one of its reports), else where it was last seen
  * (on the same line, when its width changed meanwhile), unless what leads it (`lead`: the report shown
  * whole, or the plan) is another by then: that is read from its top;
- * the conversation, seen for the first time, at its end. A part in sight moves only when asked to. Opened
- * on what its reader wants first: a task never talked to, one that has ended or asks something, on what it
- * is now; one being talked to, on the conversation.
+ * the conversation, seen for the first time, at its end. A part in sight moves only when asked to.
  */
-function useParts(first: Tab | undefined, [tab, setChosen]: readonly [Tab, (tab: Tab) => void], wide: boolean, status: React.RefObject<HTMLElement | null>, talk: React.RefObject<HTMLElement | null>, /** What leads the first part. */ lead: string) {
-  const state = useRef<{ at: { status?: number; talk?: number }; left: { status?: Line | "end" | undefined; talk?: Line | "end" | undefined }; asked: { status?: Where; talk?: Where }; focus?: Tab; /** What led the first part when it was last in sight. */ led?: string; inSight: { status: boolean; talk: boolean } }>({ at: {}, left: {}, asked: {}, inSight: { status: false, talk: false } });
+function useParts(loaded: boolean, [shown, setShown]: readonly [Part, (part: Part) => void], wide: boolean, status: React.RefObject<HTMLElement | null>, talk: React.RefObject<HTMLElement | null>, /** What leads the first part. */ lead: string) {
+  const state = useRef<{ at: { status?: number; talk?: number }; left: { status?: Line | "end" | undefined; talk?: Line | "end" | undefined }; asked: { status?: Where; talk?: Where }; focus?: Part; /** What led the first part when it was last in sight. */ led?: string; inSight: { status: boolean; talk: boolean } }>({ at: {}, left: {}, asked: {}, inSight: { status: false, talk: false } });
   const [asked, setAsked] = useState(0);
   /** Shows `part`; with `where`, standing there, and with `focus` a keyboard goes with it (what was pressed is out of sight by then). */
-  const go = (part: Tab, where?: Where, focus = false) => {
-    if (part !== tab) {
-      const leaves = (tab === "status" ? status : talk).current;
-      if (leaves) state.current.left[tab] = leftAt(leaves);
-      setChosen(part);
+  const go = (part: Part, where?: Where, focus = false) => {
+    if (part !== shown) {
+      const leaves = (shown === "status" ? status : talk).current;
+      if (leaves) state.current.left[shown] = leftAt(leaves);
+      setShown(part);
     }
     if (!where) return;
     state.current.asked[part] = where;
@@ -255,14 +231,13 @@ function useParts(first: Tab | undefined, [tab, setChosen]: readonly [Tab, (tab:
     });
     return () => off.forEach((each) => each?.());
   }, [status, talk]);
-  const loaded = first !== undefined;
   useLayoutEffect(() => {
     if (!loaded) return;
     const { at, left, asked: wanted, inSight } = state.current;
     for (const part of PARTS) {
       const el = (part === "status" ? status : talk).current;
       const was = inSight[part];
-      inSight[part] = !!el && (wide || tab === part) && el.clientHeight > 0;
+      inSight[part] = !!el && (wide || shown === part) && el.clientHeight > 0;
       if (!el || !inSight[part]) continue;
       // Left at another width: the pixels it was at are other lines now.
       const found = left[part], moved = found === "end" || (!!found && found.line.isConnected && found.width !== el.clientWidth);
@@ -275,51 +250,41 @@ function useParts(first: Tab | undefined, [tab, setChosen]: readonly [Tab, (tab:
       at[part] = el.scrollTop;
       if (state.current.focus === part) { delete state.current.focus; (target ?? el).focus({ preventScroll: true }); }
     }
-  }, [tab, wide, loaded, asked, lead, status, talk]);
-  // Tabs or columns, and which tab: a part that comes back into sight is measured again before anything is held in it.
-  return { go, frame: wide ? "wide" : tab };
+  }, [shown, wide, loaded, asked, lead, status, talk]);
+  // One part or two columns, and which part: a part that comes back into sight is measured again before anything is held in it.
+  return { go, frame: wide ? "wide" : shown };
 }
 
-/** Where a press leads: a marker of the conversation, the line over it, and what is offered over a report being read (shown from the top when taken). */
-function leads(report: ReturnType<typeof useReports>, go: (part: Tab, where?: Where, focus?: boolean) => void, says: { report: string; plan: string }) {
+/** Where a press leads: a marker of the conversation, the line over the parts, and what is offered over a report being read (shown from the top when taken). */
+function leads(report: ReturnType<typeof useReports>, go: (part: Part, where?: Where, focus?: boolean) => void, says: { report: string; plan: string }) {
   const toReport = (shown: StoryReport) => { report.open(shown); go("status", { report: reportKey(shown) }, true); };
   return {
     openMarker: (marker: Marker) => { if (marker.kind === "report") toReport(marker.report); else go("status", "top", true); },
-    onNow: (line: Now) => { if (line.kind === "question") go("talk", "end", true); else if (line.kind === "report") toReport(line.report); else go("status", "top", true); },
+    onNeed: (need: Need) => { if (need.kind === "question") go("talk", "end", true); else go("status", "top", true); },
     offer: report.offered ? { label: says.report, take: () => { report.taken(); go("status", "top", true); } }
       : report.held ? { label: says.plan, take: () => { report.release(); go("status", "top", true); } } : undefined,
   };
 }
 
-/** The tab shown: the first one until another is chosen. */
-function useTab(first: Tab | undefined): readonly [Tab, (tab: Tab) => void] {
-  const [chosen, setChosen] = useState<Tab>();
-  if (first && !chosen) setChosen(first);
-  return [chosen ?? "status", setChosen];
-}
 /** What the first part begins with, by name: the question it waits on, else what the reports say. */
 const leadOf = (decision: WebDecision | undefined, first: string) => decision ? `question ${decision.id}` : first;
-const firstPart = (detail: WebSubsessionDetail, asks: string | undefined, choice: boolean, sending: readonly string[]): Tab => storyEnded(detail) || asks !== undefined || choice || (detail.conversation.length === 0 && sending.length === 0) ? "status" : "talk";
 
-/** The two parts as tabs. On each, what waits there unseen: a report that came, a question the task asks. */
-function PartTabs({ uid, tab, onTab, said, unseen, asked }: { uid: string; tab: Tab; onTab: (tab: Tab) => void; /** How much was said. */ said: number; unseen: boolean; asked: boolean }) {
+const saying = (...each: Array<[so: boolean, words: string]>) => each.flatMap(([so, words]) => so ? [words] : []);
+/** Shows the conversation in place of what the task is now, and goes back. Its dot: something waits unseen in the part it leads to. */
+function TalkToggle({ on, waiting, onToggle }: { on: boolean; waiting: readonly string[]; onToggle: () => void }) {
   const { t } = useTranslation("tasks");
-  return <Tabs value={tab} onValueChange={(value) => onTab(value as Tab)} className="mb-2 gap-0 px-2.5">
-    <TabsList variant="line" className="-ml-2.5">
-      <TabsTrigger {...tabProps(uid, "status")}>{t("subsession.split.status")}{unseen ? <Dot testId="subsession-unseen" says={t("subsession.newReport")} /> : null}</TabsTrigger>
-      <TabsTrigger {...tabProps(uid, "talk")}>{t("subsession.split.talk")}
-        {said > 0 ? <span data-testid="subsession-said" className="font-normal tabular-nums text-muted-foreground">{said}</span> : null}
-        {asked ? <Dot testId="subsession-asked" says={t("subsession.split.asksYou")} /> : null}</TabsTrigger>
-    </TabsList>
-  </Tabs>;
+  return <Tip label={t("subsession.split.talk")} side="bottom"><Button variant="ghost" size="icon-sm" aria-pressed={on} data-testid="subsession-talk-toggle" onClick={onToggle}
+    className="relative max-phone:size-10 active:bg-pressed aria-pressed:bg-pressed">
+    {/* Beside the X: a circle fills more of its box, so its box is smaller and its line as thick as the X's (1.75 at 20px). */}
+    <MessageCircle className="size-4" strokeWidth={2.1875} aria-hidden="true" /><span className="sr-only">{t("subsession.split.talk")}{waiting.map((each) => `, ${each}`)}</span>
+    {waiting.length > 0 ? <span aria-hidden="true" data-testid="subsession-waiting" className="absolute top-1.25 right-1.25 size-2 rounded-full bg-warn ring-2 ring-(--surface) max-phone:top-2.25 max-phone:right-2.25" /> : null}</Button></Tip>;
 }
 
-export function SplitPage({ id, task, detail, decision, onChoose, note, asks, running, button, tail, sending, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; /** The question with options it waits on. */ decision: WebDecision | undefined; onChoose: ChooseOption;
+export function SplitPage({ id, task, detail, decision, onChoose, note, asks, running, button, tail, sending, unsent, pending, children }: { id: string; task: WebSubsession; detail: WebSubsessionDetail | undefined; /** The question with options it waits on. */ decision: WebDecision | undefined; onChoose: ChooseOption;
   /** Said while there is nothing to show: it stands where what the task is now will. */ note: ReactNode; asks: string | undefined; running: boolean; /** The Done of what it asks. */ button: ReactNode;
-  /** What ends the conversation: the messages on their way, and that the task is looking at one. */ tail: ReactNode; /** Those messages, by request id, and what they are drawn from. */ sending: readonly string[]; pending: unknown;
-  /** The page's header, which stays. */ children: ReactNode }) {
+  /** What ends the conversation: the messages on their way, and that the task is looking at one. */ tail: ReactNode; /** Those messages, by request id, and what they are drawn from. */ sending: readonly string[]; /** One of them failed: it stands in the conversation until it is sent or discarded. */ unsent: boolean; pending: unknown;
+  /** The page's header, which stays, with the button that shows the conversation. */ children: (toggle: ReactNode) => ReactNode }) {
   const { t } = useTranslation("tasks");
-  const uid = useId();
   const [root, wide] = useWide();
   const status = useRef<HTMLDivElement | null>(null);
   const talk = useRef<HTMLDivElement | null>(null);
@@ -329,29 +294,28 @@ export function SplitPage({ id, task, detail, decision, onChoose, note, asks, ru
   const lines = useMemo(() => detail ? talkLines(detail) : [], [detail]);
   const reports = useMemo(() => detail ? reportsOf(detail) : [], [detail]);
   const plan = useMemo(() => detail ? planOf(detail) : undefined, [detail]);
-  const first = detail && firstPart(detail, asks, decision?.state === "open", sending);
-  const shown = useTab(first);
-  const [tab] = shown;
-  const report = useReports(detail, reports, plan, wide || tab === "status");
-  const parts = useParts(first, shown, wide, status, talk, leadOf(decision, report.first));
-  const go = (part: Tab, where?: Where, focus = false) => { parts.go(part, where, focus); if (part === "status") report.seen(); };
+  const choice = useState<Part>("status");
+  const [shown] = choice;
+  const report = useReports(detail, reports, plan, wide || shown === "status");
+  const parts = useParts(!!detail, choice, wide, status, talk, leadOf(decision, report.first));
+  const { go } = parts;
   // A message sent from here is shown where it goes: at the end of the conversation.
   const [sent, setSent] = useState(sending);
   if (sent !== sending) {
     if (sending.some((each) => !sent.includes(each))) go("talk", "end");
     setSent(sending);
   }
-  const now = detail ? nowOf(detail, asks, decision) : undefined;
-  const question = now?.kind === "question";
-  const { openMarker, onNow, offer } = leads(report, go, { report: t("subsession.newReport"), plan: t("subsession.split.newPlan") });
+  const need = detail ? needOf(detail, asks, decision) : undefined;
+  const question = need?.kind === "question", talking = shown === "talk";
+  const waiting = talking ? saying([report.unseen, t("subsession.newReport")]) : saying([question, t("subsession.split.asksYou")], [unsent, t("subsession.split.unsent")]);
+  const { openMarker, onNeed, offer } = leads(report, go, { report: t("subsession.newReport"), plan: t("subsession.split.newPlan") });
   return <StoryScroll scroller={status} drawn={[task, detail, report.lead, asks, decision]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
     <StoryScroll scroller={talk} drawn={[task, detail, lines, pending]} story={{ items: lines }} sending={sending} opensAtEnd frame={parts.frame}>
       <div ref={root} className="flex min-h-0 flex-1 flex-col" data-testid="subsession-split" data-wide={wide || undefined}>
-        {children}
-        {detail && !wide && <PartTabs uid={uid} tab={tab} onTab={go} said={detail.conversation.length} unseen={report.unseen} asked={question && tab !== "talk"} />}
-        {now && (question || (!wide && tab === "talk")) ? <NowLine task={task} now={now} plan={plan} running={running} onGo={onNow} /> : null}
+        {children(detail && !wide ? <TalkToggle on={talking} waiting={waiting} onToggle={() => go(talking ? "status" : "talk")} /> : null)}
+        {need && (question || (!wide && talking)) ? <NeedLine task={task} need={need} onGo={() => onNeed(need)} /> : null}
         <div className="flex min-h-0 min-w-0 flex-1 gap-2">
-          <div {...panelProps(uid, "status", wide, t("subsession.split.status"))} data-testid="subsession-status" className={cn("relative min-h-0 min-w-0 flex-col", wide ? "flex w-[46%] max-w-[26rem] shrink-0" : tab === "status" ? "flex flex-1" : "hidden")}>
+          <div role="group" aria-label={t("subsession.split.status")} data-testid="subsession-status" className={cn("relative min-h-0 min-w-0 flex-col", wide ? "flex w-[46%] max-w-[26rem] shrink-0" : !talking ? "flex flex-1" : "hidden")}>
             <div ref={statusRef} className={SCROLL} data-testid="subsession-status-scroll" onScroll={(event) => { if (event.currentTarget.clientHeight > 0 && event.currentTarget.scrollTop <= 0) report.atTop(); }} tabIndex={0} aria-label={t("subsession.split.status")}>
               {/* One element from the first render on: the scroll keeper watches its size, and would be left watching a note that is gone. */}
               <div>{detail ? <StatusBody id={id} detail={detail} plan={plan} asks={asks} running={running} button={button} report={report} decision={decision} onChoose={onChoose} />
@@ -359,11 +323,11 @@ export function SplitPage({ id, task, detail, decision, onChoose, note, asks, ru
             </div>
             <Offer label={offer?.label} onTake={() => offer?.take()} />
           </div>
-          <div {...panelProps(uid, "talk", wide, t("subsession.split.talk"))} data-testid="subsession-talk" className={cn("min-h-0 min-w-0 flex-1 flex-col", wide || tab === "talk" ? "flex" : "hidden")}>
-            <div ref={talkRef} className={SCROLL} data-testid="subsession-scroll" tabIndex={0} aria-label={t("subsession.conversation", { id })}>
+          <div role="group" aria-label={t("subsession.split.talk")} data-testid="subsession-talk" className={cn("min-h-0 min-w-0 flex-1 flex-col", wide || talking ? "flex" : "hidden")}>
+            <div ref={talkRef} className={SCROLL} data-testid="subsession-scroll" tabIndex={0} aria-label={t("subsession.conversation", { title: task.title })}>
               <ol className="m-0 flex list-none flex-col gap-3 p-0">
                 {detail && lines.length === 0 && sending.length === 0 ? <li className="py-6 text-center text-meta text-muted-foreground">{t("subsession.split.empty")}</li> : null}
-                {lines.map((line) => <li key={line.key} data-story-item={line.key} className="flex min-w-0 flex-col">{line.kind === "entry" ? <Entry id={id} entry={line.entry} /> : <MarkerLine marker={line.marker} onOpen={openMarker} />}</li>)}
+                {lines.map((line) => <li key={line.key} data-story-item={line.key} className="flex min-w-0 flex-col">{line.kind === "entry" ? <Entry entry={line.entry} /> : <MarkerLine marker={line.marker} onOpen={openMarker} />}</li>)}
                 {tail}
               </ol>
             </div>
@@ -374,10 +338,5 @@ export function SplitPage({ id, task, detail, decision, onChoose, note, asks, ru
   </StoryScroll>;
 }
 
-/** Something there asks to be seen. */
-const Dot = ({ testId, says }: { testId: string; says: string }) => <><span aria-hidden="true" data-testid={testId} className="size-1.5 rounded-full bg-warn" /><span className="sr-only">{says}</span></>;
 const NONE: readonly string[] = [];
 const SCROLL = cn("min-h-0 flex-1 overflow-y-auto px-2.5 pb-3 [overflow-anchor:none]", RAIL_SCROLL);
-/** In a rail the two parts are tab panels; side by side, two groups with a name each. */
-const panelProps = (uid: string, name: Tab, wide: boolean, label: string) => wide ? { role: "group", "aria-label": label } : { role: "tabpanel", id: `${uid}-${name}`, "aria-labelledby": `${uid}-tab-${name}` };
-const tabProps = (uid: string, name: Tab) => ({ value: name, id: `${uid}-tab-${name}`, "aria-controls": `${uid}-${name}`, "data-testid": `subsession-tab-${name}`, className: "gap-1.5 data-[state=active]:font-semibold" });

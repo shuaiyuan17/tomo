@@ -103,10 +103,10 @@ export function Bar({ value, top, color, delay }: { value: number; top: number; 
  * Ranked rows, largest first: a name, the figure at the far end, a thin bar under them.
  * `note` is a word or two after the name (a share); `detail` is a line of its own, never cut with a long name.
  */
-export function Ranked({ rows, color = "var(--series-1)", format = usd, label }: { rows: { name: string; value: number; note?: string; detail?: string; swatch?: string; hint?: string }[]; color?: string; format?: (v: number) => string; label?: string }) {
+export function Ranked({ rows, color = "var(--series-1)", format = usd, label }: { rows: { /** Where two can have one name. */ id?: string; name: string; value: number; note?: string; detail?: string; swatch?: string; hint?: string }[]; color?: string; format?: (v: number) => string; label?: string }) {
   const top = Math.max(...rows.map((r) => r.value), 1e-9);
   // Name, note and detail come before the figure in the document, as they read; the grid puts the figure at the end of the first line.
-  return <ul aria-label={label} className="m-0 list-none p-0">{rows.map((row, index) => <li key={row.name} title={row.hint ?? `${row.name}: ${format(row.value)}`}
+  return <ul aria-label={label} className="m-0 list-none p-0">{rows.map((row, index) => <li key={row.id ?? row.name} title={row.hint ?? `${row.name}: ${format(row.value)}`}
     className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 px-3 py-[7px]">
     <span className="col-start-1 row-start-1 flex min-w-0 items-baseline gap-2 text-ui"><span className="truncate">{row.name}</span>{row.note && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{row.note}</span>}</span>
     {row.detail && <span className={cn(meta, "col-start-1 row-start-2 tabular-nums")}>{row.detail}</span>}

@@ -247,7 +247,7 @@ function Processes({ value }: { value: WebMachine }) {
 function ProcessName({ process: { name, kind, session } }: { process: WebMachineProcess }) {
   const { t } = useTranslation("machine");
   const whose = !session ? null : session.kind === "owner" ? t("processes.owner")
-    : session.kind === "task" ? session.title ? t("processes.task", { id: session.taskId ?? "", title: session.title }) : session.taskId
+    : session.kind === "task" ? session.title ? t("processes.taskTitled", { title: session.title }) : t("processes.task")
     : session.title ?? (session.kind === "group" ? t("processes.group") : t("processes.otherSession"));
   return <div role="cell" className="min-w-0">
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0 truncate font-mono text-meta leading-5">{name}</span>

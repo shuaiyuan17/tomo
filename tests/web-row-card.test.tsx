@@ -31,21 +31,21 @@ const card = async (over: Partial<WebSubsession> = {}) => {
 };
 const long = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass.\nThen say which of the three cards to close.";
 
-it("says what a task asks whole, however long, under its whole title and its state, id, model and group", async () => {
+it("says what a task asks whole, however long, under its whole title and its state, model and group", async () => {
   const title = "Reconcile the statements of all three cards into one table, in English, with every fee explained";
   const { one } = await card({ id: "s41", title, status: "finished", working: false, ownerAction: long, reportSeq: 1, group: { sessionId: "g1", title: "Book club" } });
   expect(one("[data-card-title]")!.textContent).toBe(title);
   expect(one("[data-card-ask]")!.textContent).toBe(`Yours to do${long}`);
   expect(one("[data-card-ask]")!.innerHTML).not.toMatch(/truncate|line-clamp|fade-end/);
   // One line: the time as short as the row has it, the moment itself on hover; the group's name is what gives way.
-  expect(one("[data-card-facts]")!.textContent).toBe("Needs you · s41 · Opus 5.5 · In Book club · 5d ago");
+  expect(one("[data-card-facts]")!.textContent).toBe("Needs you · Opus 5.5 · In Book club · 5d ago");
   expect(one("[data-card-facts]")!.className).toContain("whitespace-pre");
   expect(one("[data-card-facts] time")!.title).toMatch(/^[A-Z][a-z]{2} \d+, \d{4}, /);
   expect((await card({ backend: "acp", agent: "Codex", model: "gpt-6-luna", status: "finished", working: false })).text()).toContain(" · Codex gpt-6-luna · ");
   // A task that is over has no plan to read.
   expect(asked).toEqual([]);
   expect(one("[data-card-plan]")).toBeNull();
-  expect((await card({ working: true })).one("[data-card-facts]")!.textContent).toBe("Working · s7 · Opus 5.5 · Active now");
+  expect((await card({ working: true })).one("[data-card-facts]")!.textContent).toBe("Working · Opus 5.5 · Active now");
 });
 
 it("shows the step the list has at once, then the plan read for it: how many are done, the one it is on, the next three, and how many more", async () => {

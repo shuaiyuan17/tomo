@@ -237,12 +237,12 @@ function DayBody({ value, open }: { value: WebCost; open: OpenModels }) {
         <SubHeading>{t("dayPanel.whereHeading")}</SubHeading>
         <ol className="m-0 mx-3 list-none p-0" aria-label={t("dayPanel.costliest")}>{top.map((turn) => {
           const category = categoryOf(turn.category);
-          const title = turnTitle(turn);
+          const title = turnTitle(turn, value.tasks.list);
           return <li key={`${turn.ts}:${turn.session.label}`} className="flex items-baseline gap-3 border-b py-2 last:border-b-0">
             <span className="w-[58px] shrink-0 text-meta tabular-nums text-muted-foreground">{clock(turn.ts, value.timeZone)}</span>
             <span className="mt-1.5 size-2 shrink-0 self-start rounded-[2px]" style={{ background: category.color }} title={category.label} />
             <span className="min-w-0 flex-1"><span className="line-clamp-2 text-ui [overflow-wrap:anywhere]" title={title}>{title}</span>
-              <span className={cn(meta, "block")}>{turnMeta(turn)}</span></span>
+              <span className={cn(meta, "block")}>{turnMeta(turn, value.tasks.list)}</span></span>
             <span className="shrink-0 text-ui tabular-nums">{usd(turn.costUsd, true)}</span></li>;
         })}</ol>
         <p className={cn(note, "pt-2")}>{top.length === turns ? t("dayPanel.all", { count: turns }) : t("dayPanel.largest", { count: turns, top: top.length, share: share(top.reduce((s, t) => s + t.costUsd, 0), value.totals.costUsd) })}{t("dayPanel.subagents")}</p>
@@ -297,7 +297,7 @@ export function CloudCard({ cloud, range }: { cloud: WebCost["cloud"]; range: Ra
   const { t } = useTranslation("cost");
   return <Section title={t("period.cloud")} aside={t("period.last", { count: Number(range) })}>
     <p className={cn(note, "pb-1")} data-testid="cost-cloud-total">{t("period.cloudTotal", { total: usd(cloud.costUsd, true) })}</p>
-    <Ranked label={t("period.cloudLabel")} color="var(--series-4)" format={(value) => usd(value, true)} rows={cloud.list.slice(0, TASKS_SHOWN).map((task) => ({ name: task.label, value: task.costUsd }))} />
+    <Ranked label={t("period.cloudLabel")} color="var(--series-4)" format={(value) => usd(value, true)} rows={cloud.list.slice(0, TASKS_SHOWN).map((task) => ({ id: task.id, name: task.label, value: task.costUsd }))} />
   </Section>;
 }
 
@@ -333,7 +333,7 @@ function TasksCard({ tasks, range }: { tasks: WebCost["tasks"]; range: Range }) 
   const hidden = tasks.list.length - list.length;
   return <Section title={t("period.tasks")} aside={t("period.last", { count: Number(range) })}>
     <p className={cn(note, "pb-1")} data-testid="cost-tasks-total">{t("period.tasksTotal", { total: usd(tasks.selfCostUsd + relay), self: usd(tasks.selfCostUsd), relay: usd(relay) })}</p>
-    {list.length > 0 && <Ranked label={t("period.tasksLabel")} color="var(--series-4)" rows={list.map((task) => ({ name: task.label, value: task.costUsd,
+    {list.length > 0 && <Ranked label={t("period.tasksLabel")} color="var(--series-4)" rows={list.map((task) => ({ id: task.id, name: task.label, value: task.costUsd,
       detail: task.relayCostUsd > 0 ? t("period.taskRelay", { turns: t("period.turns", { count: task.turns }), relay: usd(task.relayCostUsd, true) }) : t("period.turns", { count: task.turns }) }))} />}
     {(hidden > 0 || all) && tasks.list.length > TASKS_SHOWN && <button type="button" aria-expanded={all} className={moreButton} onClick={() => setAll(!all)}>
       {all ? t("period.tasksLess") : t("period.tasksMore", { count: hidden })}</button>}

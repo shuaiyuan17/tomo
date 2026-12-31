@@ -186,7 +186,7 @@ it("a task's question on its page and in the conversation at once: a pick on the
   await onTask.getByRole("button", { name: "The hall" }).click();
   await browserExpect(optionsOn(phone)).toHaveAttribute("data-state", "picked");
   await browserExpect(page.getByTestId("subsession-status").getByRole("group", { name: "Which place should I book?" })).toHaveCount(0);
-  await page.getByTestId("subsession-tab-talk").click();
+  await page.getByTestId("subsession-talk-toggle").click();
   await browserExpect(page.getByTestId("subsession-talk").locator('[data-from="owner"]')).toContainText("The hall");
   const readBy = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text).join("\n");
   await browserExpect.poll(() => readBy("task:s1")).toContain("[The owner picked option 2");

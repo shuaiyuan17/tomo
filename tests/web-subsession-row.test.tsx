@@ -256,7 +256,7 @@ describe("the rail's groups", () => {
     expect(host.querySelector('[data-testid="task-children-running"]')).not.toBeNull();
     // Nothing of a tree is left: no line, no indent, every row a direct item of its list.
     expect(host.querySelector("[data-tree-lines], [data-tree-line]")).toBeNull();
-    for (const row of host.querySelectorAll<HTMLElement>("li")) { expect(row.style.marginLeft).toBe(""); expect(row.parentElement!.parentElement!.getAttribute("role")).toBe("group"); }
+    for (const row of host.querySelectorAll<HTMLElement>("li")) { expect(row.style.marginLeft).toBe(""); expect(row.parentElement!.parentElement!.closest("ul, [role=group]")!.getAttribute("role")).toBe("group"); }
     act(() => root.render(<TasksPanel tasks={[parent, child("failed")]} sessions={sessions as never} />));
     expect(drawn()).toEqual(["done:a1"]);
     expect(host.querySelector('[data-task-row="a1"] [data-row-state]')!.textContent).toBe("Done");
@@ -285,7 +285,7 @@ describe("the rail's groups", () => {
     const sh = (taskId: string, at: number): WebTask => ({ sessionId: "g1", taskId, taskType: "local_bash", description: `echo ${taskId}`, ambient: false, background: true, startedAt: at, state: "completed", endedAt: at + 1 });
     const all = [...sessions, { id: "g1", kind: "group" as const, title: "Book club", channel: "telegram", readOnly: true, live: true }];
     act(() => root.render(<TasksPanel tasks={[sh("x1", 1), sh("x2", 2), { ...sh("y1", 3), sessionId: "web-1" }, { ...sh("y2", 4), sessionId: "web-1" }]} sessions={all as never} />));
-    const folds = [...host.querySelectorAll<HTMLElement>('[data-testid="subsessions-done"] button[aria-expanded]')];
+    const folds = [...host.querySelectorAll<HTMLElement>('[data-testid="subsessions-done"] button[data-rail-fold]')];
     // The owner's own fold names nobody; the group's ends with the group's name, in the button's own text.
     expect(folds.map((fold) => fold.querySelector("[data-row-group]")?.textContent ?? null).sort()).toEqual(["Book club", null]);
     const theirs = folds.find((fold) => fold.querySelector("[data-row-group]"))!;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
 import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
@@ -24,7 +25,7 @@ import { useResource } from "./study-data.js";
 import { modelLabel } from "./tasks.js";
 import { SpaceIcon } from "./space-icon.js";
 import { PHONE_QUERY, useMediaQuery } from "./layers.js";
-import type { WebStore } from "./use-web.js";
+import type { WebState, WebStore } from "./use-web.js";
 import { useWebSelector } from "./use-web.js";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +38,14 @@ const SpaceModel = lazyView(loadSpaceModel, (m) => m.SpaceModel);
 const SPACE_ERRORS = ["space_title_invalid", "space_icon_invalid", "space_limit", "space_changed", "space_instructions_too_large"] as const;
 
 type SpaceErrorKey = (typeof SPACE_ERRORS)[number] | "other";
+
+/** Whether a question on this conversation's page waits for the owner. */
+export const asksOwner = (id: string) => (s: WebState): boolean => Object.values(s.decisions).some((d) => d.sessionId === id && d.state === "open");
+
+/** A project says it is one, and that it waits, to a screen reader; any other row is its name. */
+export function spaceLabel(t: TFunction<"common">, space: WebSession, asks: boolean): string | undefined {
+  return space.project ? asks ? t("spaces.projectAsks", { title: space.title }) : t("spaces.projectNamed", { title: space.title }) : undefined;
+}
 
 /** Kept in state as a key, worded at render (a language switch rewords it). */
 function errorKey(err: unknown): SpaceErrorKey {
@@ -81,8 +90,7 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
   // Read when a menu opens, so the menu names the model and its list opens filled.
   const [menuOpen, setMenuOpen] = useState(false);
   const revision = useWebSelector(store, (s) => s.revision);
-  /** A question on its page waits for the owner. */
-  const asks = useWebSelector(store, (s) => Object.values(s.decisions).some((d) => d.sessionId === space.id && d.state === "open"));
+  const asks = useWebSelector(store, asksOwner(space.id));
   const [model, refetchModel] = useResource<WebModelView>(menuOpen || editing === "model" ? `/models?session=${encodeURIComponent(space.id)}` : null, revision);
   const onMenu = (open: boolean) => { setMenuOpen(open); if (open) loadSpaceModel.once().catch(() => {}); };
   const items: MenuItem[] = [
@@ -101,7 +109,7 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
         <PopoverAnchor asChild>
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
-              <Button variant="ghost" data-press="row" className={cn(row, asks && current ? "pr-14 max-phone:pr-9" : "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? asks ? t("spaces.projectAsks", { title: space.title }) : t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
+              <Button variant="ghost" data-press="row" className={cn(row, asks && current ? "pr-14 max-phone:pr-9" : "pr-9")} aria-current={current ? "page" : undefined} aria-label={spaceLabel(t, space, asks)} onClick={() => onOpen(space.id)}>
                 {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-selected" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
               </Button>

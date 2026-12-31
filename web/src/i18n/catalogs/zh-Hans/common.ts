@@ -24,7 +24,7 @@ export const common = {
     label: "对话详情", workspace: "工作区", conversations: "你的对话", session: "session",
     readOnly: "只读", groupNote: "共享的聊天记录。消息需要从群所在的聊天应用里发送。",
     groupTitle: "{{title}} · 只读", noSession: "没有可用的 session", choose: "选择对话", mainSession: "主 session",
-    picker: "对话", mainTag: "主", readOnlyTag: "只读", spaceTag: "空间",
+    switchFrom: "{{title}}，切换对话", picker: "对话", mainTag: "主", readOnlyTag: "只读", spaceTag: "空间",
   },
   spaces: {
     heading: "空间", new: "新建空间", empty: "给常做的一类事建一个空间。",

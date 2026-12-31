@@ -7,7 +7,7 @@ import { scrubSecretValues } from "../redact.js";
 import { appendLineSerial } from "./append.js";
 import type { ModelTurnUsage } from "../agent/sdk-result.js";
 import type { ForceSummaryUsage } from "../lcm/force-summarizer.js";
-import { taskIdFromSessionKey } from "../sessions/keys.js";
+import { isTaskSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import type { UsageBaseline } from "../sessions/types.js";
 import { parseTomoEvent } from "../tomo-event.js";
 import { errorMessage } from "../error-text.js";
@@ -70,6 +70,8 @@ export interface UsageLedgerRow {
   jobName?: string;
   /** `task` / `task-relay`: the sub-session the turn was for (see UsageSource). */
   taskId?: string;
+  /** A task's own rows: the conversation it reported to when the row was written. Absent on rows from before it was recorded. */
+  parentKey?: string;
   /** Web request id, when the turn answers one. */
   requestId?: string;
   trigger?: string;
@@ -169,8 +171,8 @@ export class UsageLedger {
   /** Appends not yet settled (see idle). */
   private readonly pending = new Set<Promise<void>>();
 
-  /** `dir`: the usage data directory (`usageDataDir`). */
-  constructor(private readonly dir: string) {}
+  /** `dir`: the usage data directory (`usageDataDir`). `parentOf`: whom a task reports to now, written on each of its rows, since the task can move and its record is deleted later. */
+  constructor(private readonly dir: string, private readonly parentOf?: (taskSessionKey: string) => string | undefined) {}
 
   /** Each session's rows, written one after another. */
   private readonly sessionChains = new Map<string, Promise<void>>();
@@ -213,6 +215,8 @@ export class UsageLedger {
     try {
       row = build();
       if (!row) return;
+      const parentKey = isTaskSessionKey(row.sessionKey) ? this.parentOf?.(row.sessionKey) : undefined;
+      if (parentKey !== undefined) row = { ...row, parentKey };
       line = JSON.stringify(row);
     } catch (err) {
       this.warn(err, row?.sessionKey);

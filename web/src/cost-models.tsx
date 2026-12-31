@@ -1,4 +1,4 @@
-/* "By model" on the Study's Cost page: one list, for the picked day and for the last 7 or 30 days. */
+/* The models on the Study's Cost page. */
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { WebCost } from "../../src/web/protocol.js";
@@ -42,7 +42,7 @@ export function ModelList({ cost, open }: { cost: WebCost; open: OpenModels }) {
       return <li key={key}><Model row={row} total={cost.totals.costUsd} top={top} open={open.has(key)} onOpen={(next) => open.set(key, next)} /></li>;
     })}</ul>
     {foldable && <button type="button" aria-expanded={all} className={moreButton} onClick={() => setAll(!all)}>
-      {all ? t("period.tasksLess") : t("byModel.more", { count: hidden.length, cost: usd(hidden.reduce((sum, m) => sum + m.costUsd, 0)) })}</button>}
+      {all ? t("showFewer") : t("showMore", { count: hidden.length, cost: usd(hidden.reduce((sum, m) => sum + m.costUsd, 0)) })}</button>}
   </>;
 }
 
@@ -63,7 +63,7 @@ function Model({ row, total, top, open, onOpen }: { row: ModelRow; total: number
       <Bar value={row.costUsd} top={top} color={row.model === null ? "var(--muted-foreground)" : "var(--seq-4)"} />
     </CollapsibleTrigger>
     <CollapsibleContent className="@container px-3 pt-1.5 pb-3">
-      {parts.length > 0 && <ul aria-label={t("period.whoLabel")} className="m-0 mb-3 list-none space-y-1 p-0">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-2 text-meta">
+      {parts.length > 0 && <ul aria-label={t("byWho")} className="m-0 mb-3 list-none space-y-1 p-0">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-2 text-meta">
         <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ background: c.color }} /><span className="min-w-0 flex-1">{c.label}</span>{" "}
         <span className="tabular-nums text-muted-foreground">{shareText(row.byCategory[c.key], row.costUsd)}</span>{" "}
         <span className="min-w-14 text-right tabular-nums">{usd(row.byCategory[c.key])}</span></li>)}</ul>}

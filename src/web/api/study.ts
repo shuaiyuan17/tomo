@@ -88,7 +88,8 @@ export async function changeCronJob({ deps, req, res, params }: RequestContext):
 }
 
 export async function cost({ deps, res, url }: RequestContext): Promise<void> {
-  json(res, 200, await deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top") }, deps.now?.() ?? Date.now()));
+  json(res, 200, await deps.data.cost({ from: url.searchParams.get("from"), to: url.searchParams.get("to"), top: url.searchParams.get("top"),
+    topTasks: url.searchParams.get("topTasks"), place: url.searchParams.get("place") }, deps.now?.() ?? Date.now()));
 }
 
 export async function machine({ deps, res }: RequestContext): Promise<void> {

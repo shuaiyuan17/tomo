@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ContextView } from "../web/src/context-page.js";
-import { QuotaBar } from "../web/src/cost-page.js";
-import type { WebContext, WebCostLimits } from "../src/web/protocol.js";
+import { Lines } from "../web/src/cost-parts.js";
+import type { WebContext } from "../src/web/protocol.js";
 
 // A component that calls a hook only after an early return renders fine the first time it mounts.
 // Once the same mounted instance re-renders with a different number of hooks (its data went from
@@ -23,7 +23,6 @@ const render = (element: Parameters<Root["render"]>[0]) => act(() => root.render
 
 const context = (over: Partial<WebContext> = {}): WebContext => ({ used: 1_000, max: 200_000, estimated: false, recordedAt: null, breakdown: [],
   analysisStatus: "unavailable", analysis: null, summaries: [], summariesTruncated: false, ...over });
-const limits = (windows: WebCostLimits["windows"]): WebCostLimits => ({ sampledAt: "2026-11-15T12:00:00Z", source: "test", windows });
 
 describe("components that render nothing for empty data keep their hook order", () => {
   it("the context page's compactions go from none to some and back", () => {
@@ -37,12 +36,13 @@ describe("components that render nothing for empty data keep their hook order", 
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("the cost page's quota bar goes from no window to one and back", () => {
-    render(createElement(QuotaBar, { limits: limits([]) }));
+  it("the cost page's lines go from none to some and back", () => {
+    const lines = (count: number) => createElement(Lines, { heading: "Sub-sessions", rows: Array.from({ length: count }, (_, i) => ({ key: String(i), name: `Line ${i}`, value: 1 })) });
+    render(lines(0));
     expect(host.textContent).toBe("");
-    render(createElement(QuotaBar, { limits: limits([{ window: "five_hour", percent: 34 }]) }));
-    expect(host.textContent).toMatch(/5-hour/);
-    render(createElement(QuotaBar, { limits: limits([]) }));
+    render(lines(8));
+    expect(host.textContent).toMatch(/Line 4.*Show 3 more \(\$3\.00\)/);
+    render(lines(0));
     expect(host.textContent).toBe("");
     expect(errors).not.toHaveBeenCalled();
   });

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -11,7 +11,10 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
-import { seedCostLedger, type CostFixtureOptions } from "../helpers/cost-fixture.js";
+import { seedCostLedger, seedCostSpaces, type CostFixtureOptions } from "../helpers/cost-fixture.js";
+import { SubsessionStore } from "../../src/agent/subsessions/store.js";
+import { ledgerFileName } from "../../src/usage/ledger.js";
+import { usageDataDir } from "../../src/usage/dir.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -32,12 +35,18 @@ beforeEach(() => {
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent?.stop(); });
 
-/** Seeds the ledger (or not), then boots the web stack: the web process reads the ledger itself. */
-async function boot(ledger: CostFixtureOptions | null): Promise<void> {
+/** Seeds the ledger (or not; `spaces`: with a few spaces and records of their sub-sessions), then boots the web stack: the web process reads the ledger itself. */
+async function boot(ledger: CostFixtureOptions | null, { spaces = false } = {}): Promise<void> {
   if (ledger) seedCostLedger(mockConfig.tomoHome, ledger);
+  if (spaces) {
+    const tasks = new SubsessionStore(resolve(mockConfig.tomoHome, "data", "subsessions.json"), { dbPath: mockConfig.dbPath });
+    // The main ledger's nine come first, so that ids match its rows.
+    for (let n = 1; n <= 9; n++) tasks.create({ parentKey: "dm:owner", title: `Errand number ${n}`, brief: "x" });
+    seedCostSpaces(mockConfig.tomoHome, { tasks });
+  }
   agent = new Agent();
   const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
-  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
+  supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath: mockConfig.dbPath });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
   url = `http://127.0.0.1:${(await webPort(supervisor))}`;
@@ -53,9 +62,12 @@ function day(back: number): string {
   const d = new Date(); d.setDate(d.getDate() - back);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-const longDay = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const api = (page: Page, query: string) => page.evaluate(async (path) => (await fetch(path, { headers: { "x-tomo-request": "1" } })).json(), `/api/v1/cost?${query}`) as Promise<WebCost>;
+const total = (page: Page) => page.getByTestId("cost-total");
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+const shownDay = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
-it("sits with what is running, between Cron and Machine, opens on today, and a picked day survives a reload", async () => {
+it("sits with what is running, between Cron and Machine, and opens on today; the time picked survives a reload, and Back undoes it", async () => {
   await boot({});
   const page = await open({ viewport: { width: 1280, height: 900 } }, "study/todos");
   const tabs = await page.getByRole("tab").allTextContents();
@@ -63,167 +75,203 @@ it("sits with what is running, between Cron and Machine, opens on today, and a p
   await page.getByRole("tab", { name: "Cost" }).click();
   await browserExpect(page).toHaveURL(/#study\/cost$/);
   await browserExpect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeVisible();
-  const panel = page.getByRole("region", { name: longDay(day(0)) });
-  await browserExpect(panel.getByText("Today so far")).toBeVisible();
-  await browserExpect(panel.getByTestId("day-cost")).toHaveText(/^\$[\d,.]+est\.$/i);
-  // The day's total is the page's headline: set in the reading serif, large.
-  expect(await panel.getByTestId("day-cost").evaluate((el) => [getComputedStyle(el).fontFamily.startsWith('"Source Serif 4"'), getComputedStyle(el).fontSize])).toEqual([true, "52px"]);
-  await browserExpect(panel.getByRole("list", { name: "Costliest turns" }).getByRole("listitem").first()).toBeVisible();
-  // Plan usage shows once on the screen: the sidebar's (live), not again in the page.
-  await browserExpect(page.locator("#sidebar").getByText("Plan usage", { exact: false }).first()).toBeVisible();
-  await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toBeHidden();
-  // On a phone the sidebar is a drawer: there the page's quota bar shows, from the newest sample, plan-wide windows only.
-  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
-  const quota = phone.locator("#study").getByRole("region", { name: "Plan usage" });
-  await browserExpect(quota.getByText("61%")).toBeVisible();
-  await browserExpect(quota.getByText("72%")).toHaveCount(0);
-  await phone.close();
-  // Over-counted days are drawn and labelled, and never the busiest.
-  await browserExpect(page.getByText("over-counted (before Sep 23)")).toBeVisible();
+  await browserExpect(total(page)).toHaveText(/^\$[\d,.]+est\.$/i);
+  await browserExpect(page.getByRole("radio", { name: "Today" })).toBeChecked();
+  // The page's one headline: set in the reading serif, large.
+  expect(await total(page).evaluate((el) => [getComputedStyle(el).fontFamily.startsWith('"Source Serif 4"'), getComputedStyle(el).fontSize])).toEqual([true, "52px"]);
+  const today = await total(page).textContent();
 
-  const target = day(9);
-  await page.locator(`[data-day="${target}"]`).click();
+  const target = day(9), cell = page.locator(`[data-day="${target}"]`), said = page.getByTestId("cost-said");
+  await cell.click();
   await browserExpect(page).toHaveURL(new RegExp(`#study/cost/${target}$`));
-  const picked = page.getByRole("region", { name: longDay(target) });
-  await browserExpect(picked.getByText("That day")).toBeVisible();
-  await browserExpect(page.locator(`[data-day="${target}"]`)).toHaveAttribute("aria-pressed", "true");
-  const cost = await picked.getByTestId("day-cost").textContent();
-
+  await browserExpect(cell).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(said).toContainText(shownDay(target));
+  const picked = await total(page).textContent();
   await page.reload();
-  await browserExpect(page.getByRole("region", { name: longDay(target) }).getByTestId("day-cost")).toHaveText(cost!);
-  await browserExpect(page.locator(`[data-day="${target}"]`)).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(said).toContainText(shownDay(target));
+  await browserExpect(total(page)).toHaveText(picked!);
+  await browserExpect(cell).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await browserExpect(page).toHaveURL(/#study\/cost$/);
+  await browserExpect(total(page)).toHaveText(today!);
+  await browserExpect(cell).toHaveAttribute("aria-pressed", "false");
 
-  // The period cards follow the 7 / 30 day toggle.
-  const who = page.getByRole("region", { name: "Who started it" });
-  const week = await who.getByText(/turns\./).textContent();
-  await who.getByRole("radio", { name: "30 days" }).click();
-  await browserExpect(who.getByText(/turns\./)).not.toHaveText(week!);
-  await browserExpect(page.getByRole("region", { name: "Scheduled jobs" }).getByText("Morning brief")).toBeVisible();
+  // A range rings its days; a day picked over it, then again, gives the range back. By keyboard.
+  await page.getByRole("radio", { name: "7 days" }).click();
+  await browserExpect(page).toHaveURL(/#study\/cost\/7$/);
+  await browserExpect(total(page)).not.toHaveText(today!);
+  const week = await total(page).textContent();
+  await cell.focus(); await page.keyboard.press("Enter");
+  await browserExpect(total(page)).toHaveText(picked!);
+  await browserExpect(page.getByRole("group", { name: "Period" }).getByRole("radio", { checked: true })).toHaveCount(0);
+  await browserExpect(cell).toBeFocused();
+  await page.keyboard.press("Enter");
+  await browserExpect(page).toHaveURL(/#study\/cost\/7$/);
+  await browserExpect(total(page)).toHaveText(week!);
+  await browserExpect(page.getByRole("radio", { name: "7 days" })).toBeChecked();
 
-  // Busiest links to its day.
-  await page.getByRole("region", { name: "At a glance" }).getByRole("button").click();
+  // The busiest day links to itself.
+  await page.locator('dl[aria-label="At a glance"]').getByRole("button").click();
   await browserExpect(page).toHaveURL(/#study\/cost\/\d{4}-\d{2}-\d{2}$/);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await fits(page)).toBe(true);
 });
 
-it("an empty ledger says nothing is recorded yet, with no quota bar", async () => {
+it("an empty ledger says nothing is recorded yet", async () => {
   await boot(null);
   const page = await open({ viewport: { width: 1280, height: 900 } });
   await browserExpect(page.getByText("Nothing recorded yet")).toBeVisible();
-  await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toHaveCount(0);
 });
 
-it("the picked day leads, with the calendar beside its total where there is room and under it on a phone; picking another day moves what is under it once", async () => {
-  await boot({});
+it("the calendar is beside the total where there is room and under it on a phone; while another day loads, what is under them keeps its room", async () => {
+  await boot({}, { spaces: true });
   const boxes = (target: Page) => target.evaluate(() => {
-    const box = (el: Element | null) => { const r = el!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
-    return { total: box(document.querySelector('[data-testid="day-cost"]')), calendar: box(document.querySelector('#study section[aria-label="Ten weeks"]')),
-      said: box(document.querySelector('[data-testid="day-cost"] + p')), glance: box(document.querySelector('#study section[aria-label="At a glance"]')),
-      chart: box(document.querySelector('#study [role="group"][aria-label="Cost by hour"]')) };
+    const box = (selector: string) => { const r = document.querySelector(selector)!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+    return { total: box('[data-testid="cost-total"]'), glance: box('#study dl[aria-label="At a glance"]'), calendar: box('#study section[aria-label="Ten weeks"]'), places: box('#study section[aria-label="Where it went"]') };
   });
-  const page = await open({ viewport: { width: 1280, height: 900 } });
-  await browserExpect(page.getByRole("region", { name: longDay(day(0)) }).getByTestId("day-cost")).toBeVisible();
+  const page = await open({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+  const places = page.getByRole("region", { name: "Where it went" });
+  await browserExpect(places).toBeVisible();
   const wide = await boxes(page);
-  expect(wide.calendar.left).toBeGreaterThan(wide.total.right);
+  expect(wide.calendar.left).toBeGreaterThan(wide.glance.right);
   expect(wide.calendar.top).toBeLessThan(wide.total.bottom);
-  // The day's chart runs under both, across the column.
-  expect(wide.chart.top).toBeGreaterThan(Math.max(wide.total.bottom, wide.calendar.bottom));
-  expect(wide.chart.right).toBeGreaterThan(wide.calendar.left);
-  // Wider still, the figures are one row and the calendar is taller than the column beside it: what is left over is shared over and under the figures, not one hole between them and the day's total.
-  const roomy = await open({ viewport: { width: 1700, height: 900 } });
-  await browserExpect(roomy.getByRole("region", { name: longDay(day(0)) }).getByTestId("day-cost")).toBeVisible();
-  const most = await boxes(roomy);
-  const spare = most.calendar.bottom - most.said.bottom - (most.glance.bottom - most.glance.top) - 22;
-  expect(spare).toBeGreaterThan(8);
-  expect(most.glance.top - most.said.bottom - 22, `${spare} spare`).toBeCloseTo(spare / 2, 0);
-  await roomy.close();
+  expect(wide.places.top).toBeGreaterThan(Math.max(wide.glance.bottom, wide.calendar.bottom));
+  expect(wide.places.top).toBeLessThan(600);
 
-  // While the next day loads, the chart and lists keep their room: the sections under them go to their new place, never up and back.
-  const who = "#study section[aria-label='Who started it']";
-  await page.evaluate((selector) => {
-    const state = { tops: [] as number[], stop: false };
-    (window as typeof window & { tops$: typeof state }).tops$ = state;
-    const tick = () => { state.tops.push(Math.round(document.querySelector(selector)!.getBoundingClientRect().top)); if (!state.stop) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  }, who);
+  const under = async () => (await page.getByText("Estimated at API list prices, not a bill.").boundingBox())!.y;
+  const before = await under();
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route((url) => url.pathname === "/api/v1/cost" && url.searchParams.get("from") === day(1), async (route) => { await held; await route.continue(); });
   await page.locator(`[data-day="${day(1)}"]`).click();
-  await browserExpect(page.getByRole("region", { name: longDay(day(1)) }).getByTestId("day-cost")).toBeVisible();
-  await page.waitForTimeout(300); // wait-ok: the sampling window of the day switch
-  const tops = await page.evaluate(() => { const state = (window as typeof window & { tops$: { tops: number[]; stop: boolean } }).tops$; state.stop = true; return state.tops; });
-  expect(new Set(tops).size).toBeLessThanOrEqual(2);
-  expect(tops.filter((top, i) => i > 0 && top !== tops[i - 1])).toHaveLength(tops[0] === tops.at(-1) ? 0 : 1);
+  await browserExpect(places).toHaveCount(0);
+  expect(Math.abs(await under() - before)).toBeLessThanOrEqual(1);
+  expect((await page.locator("#study section[aria-label='Ten weeks']").boundingBox())!.y).toBeCloseTo(wide.calendar.top, 0);
+  answer();
+  await browserExpect(places).toBeVisible();
 
-  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
-  await browserExpect(phone.getByTestId("day-cost")).toBeVisible();
+  const phone = await open({ ...IPHONE_14, reducedMotion: "reduce" });
+  await browserExpect(phone.getByRole("region", { name: "Where it went" })).toBeVisible();
   const narrow = await boxes(phone);
-  expect(narrow.calendar.top).toBeGreaterThan(narrow.total.bottom);
-  expect(narrow.chart.top).toBeGreaterThan(narrow.calendar.bottom);
-  expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(narrow.glance.top).toBeGreaterThan(narrow.total.bottom);
+  expect(narrow.calendar.top).toBeGreaterThan(narrow.glance.bottom);
+  expect(narrow.places.top).toBeGreaterThan(narrow.calendar.bottom);
+  expect(await fits(phone)).toBe(true);
+  // A day picked by touch leaves the calendar under the finger where it was.
+  await phone.locator(`[data-day="${day(9)}"]`).tap();
+  await browserExpect(phone.getByTestId("cost-said")).toContainText(shownDay(day(9)));
+  expect((await boxes(phone)).calendar.top).toBeCloseTo(narrow.calendar.top, 0);
 });
 
 it("a ledger a few days old shows those days and leaves the rest of the calendar blank; on a phone too", async () => {
   await boot({ days: 3, overcountedDays: 0, limits: false });
   const page = await open(IPHONE_14);
   await browserExpect(page.getByRole("region", { name: "Ten weeks" }).getByRole("button")).toHaveCount(3);
-  await browserExpect(page.getByText(/^since /)).toBeVisible();
-  await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toHaveCount(0);
   await browserExpect(page.getByText("over-counted (before Sep 23)")).toHaveCount(0);
-  await browserExpect(page.getByRole("region", { name: "At a glance" }).getByText("No fair comparison yet")).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await fits(page)).toBe(true);
 });
 
-it("Tasks is its own category, and Sub-sessions shows every task's own turns plus the main conversation's for it", async () => {
-  await boot({});
-  // On a desktop and a phone: the phone pass is also the overflow check on the full ledger.
-  for (const options of [{ viewport: { width: 1280, height: 900 } }, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }]) {
-    const page = await open({ ...options, reducedMotion: "reduce" });
-    const who = page.getByRole("region", { name: "Who started it" });
-    await who.getByRole("radio", { name: "30 days" }).click();
-    await browserExpect(who.getByRole("list", { name: "Cost by who started it" }).getByRole("listitem")).toHaveText([/^You/, /^Background/, /^Scheduled/, /^Tasks/]);
-    const tasks = page.getByRole("region", { name: "Sub-sessions" });
-    await browserExpect(tasks.getByTestId("cost-tasks-total")).toHaveText(/^\$[\d,.]+ in all: \$[\d,.]+ their own turns, \$[\d,.]+ the main conversation's for them$/);
-    const rows = tasks.getByRole("list", { name: "Cost by sub-session" }).getByRole("listitem");
-    await browserExpect(rows).toHaveCount(6);
-    // A task with a report turn on the main conversation says how much of its total that was.
-    await browserExpect(rows.filter({ hasText: "from the main conversation" }).first()).toBeVisible();
-    // The old-style task (written as background) is read into Tasks too.
-    await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
-    await browserExpect(rows).toHaveCount(9);
-    // (Its relay row was "background" too, so it has no "from the main conversation" part: that is in the unattributed line.)
-    await browserExpect(rows.filter({ hasText: /^Task\d+ turns?\$/ })).toHaveCount(1);
-    await browserExpect(tasks.getByText(/were for several at once/)).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+it("lists every place the money went, adding up to the total; one opens by keyboard to its sub-sessions and turns, by name, and is in the address", async () => {
+  await boot({}, { spaces: true });
+  for (const options of [{ viewport: { width: 1280, height: 900 } }, IPHONE_14]) {
+    const page = await open({ ...options, reducedMotion: "reduce" }, "study/cost/7");
+    const places = page.getByRole("region", { name: "Where it went" });
+    const cost = await api(page, `from=${day(6)}&to=${day(0)}`);
+    const rows = places.locator("[data-place]");
+    await browserExpect(rows).toHaveCount(cost.places!.length);
+    expect(cost.places!.map((place) => place.label).sort()).toEqual(expect.arrayContaining(["French practice", "House move", "Main conversation", "Old podcast edits", "Reading notes site"]));
+    expect(cost.places!.reduce((sum, place) => sum + place.costUsd, 0)).toBeCloseTo(cost.totals.costUsd, 6);
+    await browserExpect(places.getByRole("button", { name: /^Old podcast edits Deleted / })).toBeVisible();
+
+    const move = places.getByRole("button", { name: /^House move / });
+    await move.focus();
+    await page.keyboard.press("Enter");
+    await browserExpect(move).toHaveAttribute("aria-expanded", "true");
+    await browserExpect(page).toHaveURL(/#study\/cost\/7\.[\w-]{43}$/);
+    const tasks = places.getByRole("list", { name: "Sub-sessions", exact: true });
+    await browserExpect(tasks.getByRole("listitem")).toHaveText([/^Floor plan with the furniture to scale/, /^Compare the moving companies/]);
+    await browserExpect(places.getByRole("list", { name: "Costliest turns" }).getByRole("listitem").first()).toContainText(/quotes in a table|packed this week/);
+    // What a place is made of comes to its row's figure.
+    const own = await api(page, `from=${day(6)}&to=${day(0)}&place=${cost.places!.find((place) => place.label === "House move")!.id}`);
+    expect(own.totals.costUsd).toBeCloseTo(cost.places!.find((place) => place.label === "House move")!.costUsd, 6);
+    // Nothing on the page is called by an internal id.
+    expect(await page.locator("#study").innerText()).not.toMatch(/\bs\d+\b|\bc\d+\b|space:|task:/);
+    expect(await fits(page)).toBe(true);
+
+    await page.reload();
+    await browserExpect(move).toHaveAttribute("aria-expanded", "true");
+    await browserExpect(tasks).toBeVisible();
+    await page.goBack();
+    await browserExpect(move).toHaveAttribute("aria-expanded", "false");
+    await browserExpect(page).toHaveURL(/#study\/cost\/7$/);
     await page.close();
   }
 });
 
-it("By model adds up for the period and the picked day, and a row opens by keyboard to who started it, turns and tokens", async () => {
+it("closes a list at once when the open place is among those it folds away", async () => {
+  await boot({ days: 3, overcountedDays: 0, tasks: false });
+  const groups = Array.from({ length: 10 }, (_, i) => ({ v: 1, ts: Date.now() - 1000, sessionKey: `telegram:-20${i}`, source: "group", costUsd: 0.1 - i / 1000, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } }));
+  appendFileSync(resolve(usageDataDir(mockConfig.tomoHome), ledgerFileName(Date.now())), groups.map((row) => JSON.stringify(row) + "\n").join(""));
+  const page = await open({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" }, "study/cost/7");
+  const rows = page.getByRole("region", { name: "Where it went" }).locator("[data-place]");
+  await browserExpect(rows).toHaveCount(8);
+  await page.getByRole("button", { name: /^Show \d+ more/ }).click();
+  await rows.last().click();
+  await browserExpect(rows.last()).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Show fewer" }).last().click();
+  await browserExpect(rows).toHaveCount(8);
+  // One that stays listed stays open.
+  await page.getByRole("button", { name: /^Show \d+ more/ }).click();
+  await rows.first().click();
+  await page.getByRole("button", { name: "Show fewer" }).last().click();
+  await browserExpect(rows).toHaveCount(8);
+  await browserExpect(rows.first()).toHaveAttribute("aria-expanded", "true");
+});
+
+it("shows cloud tasks where nothing else was spent, as money billed and not an estimate", async () => {
+  await boot({ days: 1, overcountedDays: 0, tasks: false });
+  const at = new Date(); at.setDate(at.getDate() - 1); at.setHours(12, 0, 0, 0);
+  appendFileSync(resolve(usageDataDir(mockConfig.tomoHome), ledgerFileName(at.getTime())), JSON.stringify({ v: 1, ts: at.getTime(), sessionKey: "task:s1", source: "task", taskId: "s1",
+    costUsd: 12.4, cloud: true, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 } }) + "\n");
+  const page = await open({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" }, `study/cost/${day(1)}`);
+  await browserExpect(page.getByTestId("cost-said")).toContainText("Only cloud tasks, billed apart");
+  await browserExpect(page.getByText("Nothing was spent in this time")).toHaveCount(0);
+  const more = page.getByRole("region", { name: "More" });
+  await browserExpect(more.getByRole("button")).toHaveCount(1);
+  await more.getByRole("button", { name: /^Cloud tasks \$12 billed, not in the total$/ }).click();
+  await browserExpect(more.getByRole("listitem")).toContainText("$12");
+  await browserExpect(page.getByRole("region", { name: "Where it went" })).toHaveCount(0);
+  await browserExpect(page.getByText("Estimated at API list prices, not a bill.")).toHaveCount(0);
+});
+
+it("More opens to the trend, the models (adding up, each to who started it, turns and tokens) and the jobs, by keyboard", async () => {
   await boot({});
-  for (const options of [{ viewport: { width: 1280, height: 900 } }, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]) {
-    const page = await open({ ...options, reducedMotion: "reduce" }, `study/cost/${day(1)}`);
-    const api = (from: string, to: string) => page.evaluate(async (path) => (await fetch(path, { headers: { "x-tomo-request": "1" } })).json(), `/api/v1/cost?from=${from}&to=${to}&top=0`) as Promise<WebCost>;
-    for (const [region, from, to] of [[page.getByRole("region", { name: longDay(day(1)) }), day(1), day(1)], [page.getByRole("region", { name: "By model" }), day(6), day(0)]] as const) {
-      const list = region.getByRole("list", { name: "Cost by model" });
-      const cost = await api(from, to);
-      await browserExpect(list.locator("> li")).toHaveCount(cost.models.length + (cost.unsplitCostUsd > 0 ? 1 : 0));
-      const first = list.getByRole("button").first();
-      await browserExpect(first).toHaveAccessibleName(/^Opus 5\.5 \d+% \$[\d,.]+$/);
-      await browserExpect(first).toHaveAttribute("aria-expanded", "false");
-      await first.focus();
-      await page.keyboard.press("Enter");
-      await browserExpect(first).toHaveAttribute("aria-expanded", "true");
-      const shown = CATEGORY_KEYS.filter((c) => cost.models[0].byCategory[c] > 0);
-      await browserExpect(list.getByRole("list", { name: "Cost by who started it" }).getByRole("listitem")).toHaveCount(shown.length);
-      await browserExpect(list.locator("dt")).toHaveText(["Turns", "Input", "Output", "Cache read", "Cache write"]);
-      await browserExpect(list.locator("dd").first()).toHaveText(cost.models[0].turns.toLocaleString("en-US"));
-    }
-    // The period list follows the 7 / 30 day toggle, and the open row stays open.
-    const period = page.getByRole("region", { name: "By model" });
-    await page.getByRole("radio", { name: "30 days" }).click();
-    await browserExpect(period.getByText("last 30 days")).toBeVisible();
-    const month = await api(day(29), day(0));
-    await browserExpect(period.locator("dd").first()).toHaveText(month.models[0].turns.toLocaleString("en-US"));
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const options of [{ viewport: { width: 1280, height: 900 } }, IPHONE_14]) {
+    const page = await open({ ...options, reducedMotion: "reduce" }, "study/cost/30");
+    const more = page.getByRole("region", { name: "More" });
+    const unfold = async (name: RegExp) => { const line = more.getByRole("button", { name }); await line.focus(); await page.keyboard.press("Enter"); await browserExpect(line).toHaveAttribute("aria-expanded", "true"); };
+    await unfold(/^Over time/);
+    await browserExpect(more.getByRole("group", { name: "Cost by day" }).getByRole("img")).toHaveCount(30);
+    await browserExpect(more.getByRole("list", { name: "Cost by who started it" }).getByRole("listitem")).toHaveText([/^Conversation/, /^Background/, /^Scheduled/, /^Sub-sessions/]);
+    await unfold(/^Scheduled jobs/);
+    await browserExpect(more.getByRole("list", { name: "Scheduled jobs" }).getByText("Morning brief")).toBeVisible();
+    await unfold(/^Costliest turns/);
+    await browserExpect(more.getByRole("list", { name: "Costliest turns" }).getByRole("listitem")).toHaveCount(6);
+    await unfold(/^Models Opus 5\.5 \d+%/);
+    const list = more.getByRole("list", { name: "Cost by model" });
+    const cost = await api(page, `from=${day(29)}&to=${day(0)}&top=0`);
+    const hidden = list.locator("xpath=following-sibling::button");
+    if (await hidden.count()) await hidden.click();
+    await browserExpect(list.locator("> li")).toHaveCount(cost.models.length + (cost.unsplitCostUsd > 0 ? 1 : 0));
+    const first = list.getByRole("button").first();
+    await browserExpect(first).toHaveAccessibleName(/^Opus 5\.5 \d+% \$[\d,.]+$/);
+    await first.focus(); await page.keyboard.press("Enter");
+    await browserExpect(list.getByRole("list", { name: "Cost by who started it" }).getByRole("listitem")).toHaveCount(CATEGORY_KEYS.filter((c) => cost.models[0].byCategory[c] > 0).length);
+    await browserExpect(list.locator("dt")).toHaveText(["Turns", "Input", "Output", "Cache read", "Cache write"]);
+    await browserExpect(list.locator("dd").first()).toHaveText(cost.models[0].turns.toLocaleString("en-US"));
+    // What is unfolded stays so in another range, and so does the open model.
+    await page.getByRole("radio", { name: "7 days" }).click();
+    await browserExpect(list.locator("dd").first()).toHaveText((await api(page, `from=${day(6)}&to=${day(0)}&top=0`)).models[0].turns.toLocaleString("en-US"));
+    expect(await fits(page)).toBe(true);
     await page.close();
   }
 });
@@ -302,7 +350,7 @@ it("the index's highlight comes to rest on the picked page's row, and on a phone
   await phone.getByRole("menuitemradio", { name: "Cost" }).click();
   await browserExpect(phone).toHaveURL(/#study\/cost$/);
   await browserExpect(menu).toHaveText("Cost");
-  await browserExpect(phone.locator('[data-testid="day-cost"]')).toBeVisible();
+  await browserExpect(total(phone)).toBeVisible();
   // The page itself did not move.
   expect(await phone.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 });

@@ -1,7 +1,8 @@
 import type {
-  WebCost, WebCostCategory, WebCostCron, WebCostDay, WebCostGlance, WebCostGroup, WebCostHour, WebCostLimits, WebCostModel, WebCostPeriod,
+  WebCost, WebCostCategory, WebCostCron, WebCostDay, WebCostGlance, WebCostGroup, WebCostHour, WebCostLimits, WebCostModel, WebCostPeriod, WebCostPlace,
   WebCostSession, WebCostSplit, WebCostTask, WebCostTasks, WebCostTurn,
 } from "../web/protocol.js";
+import { OTHER_SCHEDULED } from "./other-scheduled.js";
 import type { CostRow, LedgerReader } from "./ledger-reader.js";
 import { addDays, daysBetween, localParts } from "./local-time.js";
 import { normalizeModelId } from "../models.js";
@@ -13,12 +14,12 @@ export const MAX_RANGE_DAYS = 400;
 export const DEFAULT_RANGE_DAYS = 30;
 const DEFAULT_TOP_TURNS = 10;
 const MAX_TOP_TURNS = 50;
-/** Label of the scheduled turns that have no cron job. */
-export const OTHER_SCHEDULED = "Other scheduled";
 /** A row's cost minus its models' is this close to 0 when they agree: a sum of floats, not money. */
 const FLOAT_NOISE_USD = 1e-6;
 
 export interface SessionLabel { id?: string; label: string; kind: WebCostSession["kind"] }
+
+export type PlaceLabel = Pick<WebCostPlace, "id" | "kind" | "label" | "icon" | "deleted"> & { /** The group itself, whose daily cap `dailyBudgets` holds. */ groupKey?: string };
 
 export interface CostReportOptions {
   from: string;
@@ -29,11 +30,19 @@ export interface CostReportOptions {
   /** Display name, web id and kind of a ledger session key. */
   describeSession: (sessionKey: string) => SessionLabel;
   limits?: WebCostLimits | null;
+  /** A sub-session's title; undefined once its record is gone. */
+  taskTitle?: (taskId: string) => string | undefined;
+  /** Where a row's cost counts. Absent: no places list. */
+  placeOf?: (row: CostRow) => PlaceLabel;
+  /** Only this place's rows, in every figure but `recordedSince`. */
+  place?: string;
+  /** Sub-sessions' turns, and the turns run for them, in topTurns (default yes). */
+  topTasks?: boolean;
   /**
-   * The group a ledger session key's spend is the group's: its own session
-   * and the sub-sessions it owns. Absent: no Groups list.
+   * The group whose spend a row is: its own session's and that of the
+   * sub-sessions it owns. Absent: no Groups list.
    */
-  groupOf?: (sessionKey: string) => string | undefined;
+  groupOf?: (row: CostRow) => string | undefined;
   /** A group's daily cap from its policy (`budget.dailyUsd`), if any. Groups with one are listed even before they spend. */
   dailyBudgets?: ReadonlyMap<string, number>;
 }
@@ -109,6 +118,7 @@ class CostTally {
   private readonly tasks = new Map<string, WebCostTask>();
   private readonly cloud = new Map<string, WebCost["cloud"]["list"][number]>();
   private readonly groups = new Map<string, WebCostGroup>();
+  private readonly places = new Map<string, { label: PlaceLabel; costUsd: number }>();
   private unattributedRelayCostUsd = 0;
   private readonly totals = { costUsd: 0, turns: 0, byCategory: split(), overcountedCostUsd: 0 };
   private unsplitCostUsd = 0;
@@ -120,7 +130,7 @@ class CostTally {
 
   constructor(private readonly options: CostReportOptions, private readonly window: { from: string; to: string; glanceFrom: string; today: string }) {
     this.top = Math.min(Math.max(options.top ?? DEFAULT_TOP_TURNS, 0), MAX_TOP_TURNS);
-    if (options.groupOf) for (const key of options.dailyBudgets?.keys() ?? []) this.group(key);
+    if (options.groupOf && options.place === undefined) for (const key of options.dailyBudgets?.keys() ?? []) this.group(key);
   }
 
   add(row: CostRow, date: string, hour: number): void {
@@ -128,11 +138,13 @@ class CostTally {
     const inGlance = date >= glanceFrom && date <= today;
     const inRange = date >= from && date <= to;
     if (!inGlance && !inRange) return;
+    const place = this.options.placeOf?.(row);
+    if (this.options.place !== undefined && place?.id !== this.options.place) return;
     if (row.cloud) {
       if (inRange) this.addCloud(row);
       return;
     }
-    const groupKey = this.options.groupOf?.(row.sessionKey);
+    const groupKey = this.options.groupOf?.(row);
     if (groupKey !== undefined) {
       // Today as a budget counts it: the owner's day, cloud tasks aside (above).
       const group = this.group(groupKey);
@@ -151,18 +163,38 @@ class CostTally {
       h.turns++;
       h.byCategory[row.category] += row.costUsd;
     }
+    if (place) this.addToPlace(row, place);
     this.addToSession(row);
     this.addToTask(row);
     if (row.category === "scheduled") this.addToCron(row);
     this.addToModels(row);
-    this.keepIfTop(row, date);
+    if (this.options.topTasks !== false || row.category !== "tasks") this.keepIfTop(row, date);
+  }
+
+  private addToPlace(row: CostRow, label: PlaceLabel): void {
+    let place = this.places.get(label.id);
+    if (!place) this.places.set(label.id, place = { label, costUsd: 0 });
+    place.costUsd += row.costUsd;
+  }
+
+  private placeList(): WebCostPlace[] {
+    const last = ({ label }: { label: PlaceLabel }) => (label.kind === "cleared" ? 2 : label.kind === "other" ? 1 : 0);
+    return [...this.places.values()].sort((a, b) => last(a) - last(b) || b.costUsd - a.costUsd).map(({ label: { groupKey, ...label }, costUsd }) => {
+      const group = groupKey === undefined ? undefined : this.groups.get(groupKey);
+      return { ...label, costUsd, ...(group?.dailyUsd !== undefined ? { budget: { todayUsd: group.todayUsd, dailyUsd: group.dailyUsd } } : {}) };
+    });
   }
 
   private addCloud(row: CostRow): void {
     const id = row.taskId ?? row.sessionKey;
     let task = this.cloud.get(id);
-    if (!task) this.cloud.set(id, task = { id, label: this.options.describeSession(row.sessionKey).label, costUsd: 0 });
+    if (!task) this.cloud.set(id, task = { id, label: this.options.describeSession(row.sessionKey).label, ...this.title(id), costUsd: 0 });
     task.costUsd += row.costUsd;
+  }
+
+  private title(taskId: string): { title?: string } {
+    const title = this.options.taskTitle?.(taskId);
+    return title === undefined ? {} : { title };
   }
 
   private group(key: string): WebCostGroup {
@@ -216,7 +248,7 @@ class CostTally {
 
   private task(id: string): WebCostTask {
     let task = this.tasks.get(id);
-    if (!task) this.tasks.set(id, task = { id, label: this.options.describeSession(taskSessionKey(id)).label, costUsd: 0, selfCostUsd: 0, relayCostUsd: 0, turns: 0 });
+    if (!task) this.tasks.set(id, task = { id, label: this.options.describeSession(taskSessionKey(id)).label, ...this.title(id), costUsd: 0, selfCostUsd: 0, relayCostUsd: 0, turns: 0 });
     return task;
   }
 
@@ -284,6 +316,7 @@ class CostTally {
       tasks: taskTotals([...this.tasks.values()].sort(byCost), this.unattributedRelayCostUsd),
       crons: [...this.crons.values()].sort(byCost),
       groups: [...this.groups.values()].sort(byCost),
+      ...(this.options.placeOf ? { places: this.placeList() } : {}),
       models: [...this.models.values()].sort(byCost),
       unsplitCostUsd: this.unsplitCostUsd,
       unsplitTurns: this.unsplitTurns,

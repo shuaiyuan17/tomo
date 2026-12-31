@@ -8,6 +8,9 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ledgerFileName, type UsageLedgerRow } from "../../src/usage/ledger.js";
+import type { SubsessionStore } from "../../src/agent/subsessions/store.js";
+import { spaceSessionKey, taskSessionKey } from "../../src/sessions/keys.js";
+import { SpaceStore } from "../../src/spaces/store.js";
 import { usageDataDir } from "../../src/usage/dir.js";
 
 const DAY = 86_400_000;
@@ -129,6 +132,53 @@ export function seedCostLedger(tomoHome: string, options: CostFixtureOptions = {
     ] }) + "\n");
   }
   return rows;
+}
+
+/** What `seedCostSpaces` puts beside the main ledger: whose it is, by name, and what each spent in the last week. */
+const SPACES = [
+  { title: "House move", icon: "🏠", project: true, talk: ["Put the three movers' quotes in a table", "What can be packed this week already?"], usd: 1.6, turns: 4,
+    tasks: [["Compare the moving companies", 22], ["Floor plan with the furniture to scale", 36]] },
+  { title: "Reading notes site", icon: "code", project: true, talk: ["The search results are in the wrong order", "Group the tag page by year"], usd: 2.1, turns: 5,
+    tasks: [["Rewrite the full-text search", 84], ["Fix the table of contents on a phone", 17]] },
+  { title: "French practice", icon: "graduation", talk: ["Practise the past tense today"], usd: 0.3, turns: 2, tasks: [] },
+  { title: "Old podcast edits", icon: "music", project: true, deleted: true, talk: ["The opening of the third episode is too long"], usd: 1.1, turns: 2, tasks: [["Cut the pauses", 12]] },
+] as const;
+
+/**
+ * A few spaces with what was spent in them over the last week, added to a
+ * ledger `seedCostLedger` wrote: two projects with sub-sessions, a space, and
+ * a project deleted since. Each sub-session's rows name their owner. Returns
+ * the session keys of the spaces still there.
+ */
+export function seedCostSpaces(tomoHome: string, options: { now?: number; tasks?: SubsessionStore } = {}): string[] {
+  const now = options.now ?? Date.now();
+  const random = rng(23);
+  const between = (lo: number, hi: number) => lo + random() * (hi - lo);
+  const store = new SpaceStore(tomoHome), rows: UsageLedgerRow[] = [];
+  const push = (ts: number, costUsd: number, row: Pick<UsageLedgerRow, "sessionKey" | "source"> & Partial<UsageLedgerRow>) =>
+    rows.push({ v: 1, ts: Math.round(ts), costUsd: Math.round(costUsd * 10_000) / 10_000, tokens: { input: 900, output: 4_000, cacheRead: 220_000, cacheCreated: 9_000 }, durationMs: 20_000, numTurns: 3, tools: 2, ...row });
+  const live: string[] = [];
+  let next = 100;
+  for (const space of SPACES) {
+    const { id } = store.create(space.title, space.icon, "", "project" in space);
+    const sessionKey = spaceSessionKey(id);
+    for (let back = 0; back < 7; back++) {
+      for (let i = 0; i < space.turns; i++) push(now - back * DAY - between(60_000, 0.4 * DAY), space.usd * between(0.5, 1.5), { sessionKey, source: "owner", trigger: space.talk[i % space.talk.length]! });
+    }
+    for (const [title, usd] of space.tasks) {
+      const taskId = options.tasks?.create({ parentKey: sessionKey, title, brief: "x" }).id ?? `s${next++}`;
+      const start = now - between(0.5, 5) * DAY;
+      for (let i = 0; i < 10; i++) push(start + (i / 10) * 0.4 * DAY, (usd / 10) * between(0.5, 1.5), { sessionKey: taskSessionKey(taskId), source: "task", taskId, parentKey: sessionKey });
+      push(start + 0.41 * DAY, 0.4, { sessionKey, source: "task-relay", taskId });
+    }
+    if ("deleted" in space) store.remove(id);
+    else live.push(sessionKey);
+  }
+  splitByModel(rows, 23);
+  const dir = usageDataDir(tomoHome);
+  mkdirSync(dir, { recursive: true });
+  for (const row of rows.sort((a, b) => a.ts - b.ts)) appendFileSync(join(dir, ledgerFileName(row.ts)), JSON.stringify(row) + "\n");
+  return live;
 }
 
 /** Input, output, cache read and cache write tokens a dollar of each model buys in the fixture: made up, only their proportions are lifelike. */

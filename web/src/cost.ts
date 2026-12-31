@@ -1,8 +1,9 @@
-import type { WebCost, WebCostCategory, WebCostDay, WebCostHour, WebCostLimitWindow, WebCostModel, WebCostTask, WebCostTurn } from "../../src/web/protocol.js";
+import type { WebCost, WebCostCategory, WebCostDay, WebCostModel, WebCostPlace, WebCostTurn } from "../../src/web/protocol.js";
+import { OTHER_SCHEDULED } from "../../src/usage/other-scheduled.js";
 import { i18n, registerNamespace } from "./i18n/index.js";
 import { cost as enCost } from "./i18n/catalogs/en/cost.js";
 import { cost as zhCost } from "./i18n/catalogs/zh-Hans/cost.js";
-import { formatDate, formatNumber, formatUnit, formatUnitPair } from "./i18n/format.js";
+import { formatDate, formatNumber } from "./i18n/format.js";
 import { modelLabel } from "./tasks.js";
 
 registerNamespace("cost", enCost, zhCost);
@@ -28,8 +29,27 @@ export const BINS = [0.01, 25, 50, 100, 200];
 export const bin = (value: number) => Math.min(5, BINS.filter((edge) => value >= edge).length);
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-export const isDate = (value: string | null | undefined): value is string => !!value && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+const isDate = (value: string): value is Day => DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
   && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+
+type Day = `${number}-${number}-${number}`;
+/** The time the page shows: a range up to today, or one day of the calendar. */
+export type CostPeriod = "today" | "7" | "30" | Day;
+export const RANGES = ["today", "7", "30"] as const satisfies readonly CostPeriod[];
+export const isDay = (period: string): period is Day => isDate(period);
+/** What the page's address says: the time picked and the place open. */
+export interface CostView { period: CostPeriod; place: string | null }
+
+/** `#study/cost/<today | 7 | 30 | YYYY-MM-DD>[.<place>]`; what is not a range or a real past day is today. */
+export function costView(focus: string | null, today: string): CostView {
+  const [when = "", place] = (focus ?? "").split(".", 2);
+  const range = RANGES.find((each) => each === when);
+  return { period: range ?? (isDate(when) && when < today ? when : "today"), place: place || null };
+}
+export const costHash = ({ period, place }: CostView): string => (place ? `#study/cost/${period}.${place}` : period === "today" ? "#study/cost" : `#study/cost/${period}`);
+
+/** The first and last day of a period. */
+export const spanOf = (period: CostPeriod, today: string): [string, string] => (isDay(period) ? [period, period] : [period === "today" ? today : addDays(today, period === "7" ? -6 : -29), today]);
 
 /** `date` moved by `days`, calendar arithmetic only (no time zone). */
 export function addDays(date: string, days: number): string {
@@ -61,12 +81,11 @@ export function calendarWeeks(days: readonly WebCostDay[], today: string): (WebC
   }));
 }
 
-/** The day the URL asks for, if it is a real date not after today. */
-export function pickDay(requested: string | null | undefined, today: string): string {
-  return isDate(requested) && requested <= today ? requested : today;
+/** The month over each week's column where one starts, and over the first; not over the first where the next column's would run into it. */
+export function monthLabels(weeks: readonly (readonly (WebCostDay | null)[])[]): (string | null)[] {
+  const starts = weeks.map((week, index) => { const first = week.find((day) => day !== null); return first && (Number(first.date.slice(8)) <= 7 || index === 0) ? first.date : null; });
+  return starts.map((date, index) => (date === null || (index === 0 && starts[1]) ? null : monthOf(date)));
 }
-/** The Cost tab showing `date` (today's link carries no date). */
-export const costDayHash = (date: string | null) => (date ? `#study/cost/${date}` : "#study/cost");
 
 /** Dollars in the active locale's digits ("$1,234", "$3.46"); always US dollars, the SDK's unit. */
 const dollars = (value: number, digits: number) => formatNumber(value, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol",
@@ -77,28 +96,18 @@ export function usd(value: number, precise = false): string {
   if (precise || value < 10) return dollars(value, 2);
   return dollars(Math.round(value), 0);
 }
-export function duration(ms: number | undefined): string | undefined {
-  if (ms == null) return undefined;
-  const s = Math.round(ms / 1000);
-  return s < 60 ? formatUnit(s, "second") : s < 3600 ? formatUnitPair(formatUnit(Math.floor(s / 60), "minute"), formatUnit(s % 60, "second"))
-    : formatUnitPair(formatUnit(Math.floor(s / 3600), "hour"), formatUnit(Math.floor((s % 3600) / 60), "minute"));
-}
-
 const atNoon = (date: string) => new Date(`${date}T12:00:00Z`);
 export const shortDay = (date: string) => formatDate(atNoon(date), { month: "short", day: "numeric", timeZone: "UTC" });
 export const longDay = (date: string) => formatDate(atNoon(date), { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-export const monthOf = (date: string) => formatDate(atNoon(date), { month: "short", timeZone: "UTC" });
+/** The day picked, in a line with more after it that must not wrap on a phone. */
+export const pickedDay = (date: string) => formatDate(atNoon(date), { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const monthOf = (date: string) => formatDate(atNoon(date), { month: "short", timeZone: "UTC" });
 /** A short weekday name, Monday = 0 (2024-01-01 was a Monday). */
 export const weekdayName = (day: number) => formatDate(atNoon(addDays("2024-01-01", day)), { weekday: "short", timeZone: "UTC" });
 /** A turn's clock time on the owner's clock (the zone the days are split in). */
-export function clock(ts: number, timeZone: string): string {
+function clock(ts: number, timeZone: string): string {
   try { return formatDate(ts, { hour: "numeric", minute: "2-digit", timeZone }); }
   catch { return formatDate(ts, { hour: "numeric", minute: "2-digit" }); }
-}
-
-/** What a day is to today, said before its date: "Today so far", "Yesterday" or "That day". */
-export function dayEyebrow(date: string, today: string): string {
-  return date === today ? i18n.t("cost:day.today") : date === addDays(today, -1) ? i18n.t("cost:day.yesterday") : i18n.t("cost:day.other");
 }
 
 /** "1.7× a typical day", "40% below a typical day", "About a typical day". */
@@ -111,27 +120,56 @@ export function versusTypical(cost: number, typical: number | undefined): string
   return i18n.t("cost:typical.about");
 }
 
-/** The hour with the most cost, or undefined for an empty day. */
-export function busiestHour(hours: readonly WebCostHour[]): number | undefined {
-  let best: WebCostHour | undefined;
-  for (const h of hours) if (h.costUsd > 0 && (!best || h.costUsd > best.costUsd)) best = h;
-  return best?.hour;
-}
 /** The start of an hour of the day ("8:00 AM", "20:00" where the locale counts to 24), in the locale's hour cycle. `locale` is for tests. */
 export const hourLabel = (hour: number, locale?: string) => formatDate(new Date(2026, 0, 1, hour), { hour: "numeric", minute: "2-digit" }, locale);
 
-/** A task's turn starts from words written for the model, which name it by its id; the page does not (web/AGENTS.md). */
-const namesTask = (turn: WebCostTurn) => (turn.source === "task" || turn.source === "task-relay") && /\bs[1-9]\d*\b/.test(turn.trigger ?? "");
-/** The tasks of the same report, by id: a relay turn has only the id of the one it was for. */
-type TaskLabels = readonly Pick<WebCostTask, "id" | "label">[];
-function relayFor(turn: WebCostTurn, tasks: TaskLabels): string | undefined {
-  const task = turn.source === "task-relay" && tasks.find((each) => each.id === turn.taskId);
-  return task ? i18n.t("cost:turn.relayFor", { title: task.label }) : undefined;
+/** A part of a whole; under a hundred dollars in all to the cent, so the parts are seen to add up. */
+export const partOf = (value: number, whole: number) => usd(value, whole < 100);
+
+/** The total against what is usual: a day against a typical one, 7 or 30 days against as many before them, where those can be compared. */
+export function comparison(period: CostPeriod, cost: Pick<WebCost, "from" | "totals">, calendar: Pick<WebCost, "days" | "glance">): string | undefined {
+  if (period !== "7" && period !== "30") return versusTypical(cost.totals.costUsd, calendar.glance.typicalDay?.costUsd);
+  const days = Number(period);
+  const before = calendar.days.filter((d) => d.date >= addDays(cost.from, -days) && d.date < cost.from);
+  const sum = before.reduce((total, d) => total + d.costUsd, 0);
+  if (before.length < days || sum <= 0 || before.some((d) => !d.recorded || d.overcounted)) return undefined;
+  const change = cost.totals.costUsd / sum - 1;
+  if (Math.abs(change) < 0.05) return i18n.t("cost:total.same", { days });
+  const percent = formatNumber(Math.abs(change), { style: "percent", maximumFractionDigits: 0 });
+  return change > 0 ? i18n.t("cost:total.up", { days, percent }) : i18n.t("cost:total.down", { days, percent });
 }
 
+/** Nothing but cloud tasks: money really billed, though the total, an estimate, is zero. */
+export const cloudOnly = ({ totals, cloud }: Pick<WebCost, "totals" | "cloud">) => totals.turns === 0 && cloud.costUsd > 0;
+
+export function placeName(place: Pick<WebCostPlace, "kind" | "label">): string {
+  switch (place.kind) {
+    case "main": return i18n.t("cost:places.main");
+    case "other": return i18n.t("cost:places.other");
+    case "cleared": return i18n.t("cost:places.cleared");
+    case "group": return place.label || i18n.t("cost:places.group");
+    case "project": return place.label || i18n.t("cost:places.project");
+    case "space": return place.label || i18n.t("cost:places.space");
+  }
+}
+
+interface CostLine { key: string; name: string; detail?: string; value: number }
+/** Sub-sessions by title; those whose records were cleared have none left and share a line, as does what was spent on several at once. */
+export function taskLines({ tasks }: Pick<WebCost, "tasks">): CostLine[] {
+  const unnamed = tasks.list.filter((task) => task.title === undefined);
+  return [...tasks.list.flatMap((task) => (task.title === undefined ? [] : [{ key: task.id, name: task.title, value: task.costUsd }])),
+    ...(unnamed.length ? [{ key: "unnamed", name: i18n.t("cost:unnamed", { count: unnamed.length }), value: unnamed.reduce((sum, task) => sum + task.costUsd, 0) }] : []),
+    ...(tasks.unattributedRelayCostUsd > 0 ? [{ key: "several", name: i18n.t("cost:several"), value: tasks.unattributedRelayCostUsd }] : [])];
+}
+export const cronLines = ({ crons }: Pick<WebCost, "crons">): CostLine[] => crons.map((cron) => ({ key: cron.jobId ?? `name:${cron.name}`,
+  name: cron.jobId === null && cron.name === OTHER_SCHEDULED ? i18n.t("cost:turn.scheduled") : cron.name, detail: i18n.t("cost:runs", { count: cron.runs }), value: cron.costUsd }));
+/** The costliest turns: when each was (its time in a day's report, its date in a longer one) and what it cost. */
+export const turnLines = ({ topTurns, days, timeZone }: Pick<WebCost, "topTurns" | "days" | "timeZone">): CostLine[] => topTurns.map((turn, index) => ({
+  key: `${turn.ts}:${index}`, name: turnTitle(turn), detail: days.length > 1 ? shortDay(turn.date) : clock(turn.ts, timeZone), value: turn.costUsd }));
+
 /** What a turn was about: its trigger, else what started it. */
-export function turnTitle(turn: WebCostTurn, tasks: TaskLabels = []): string {
-  if (turn.trigger && !namesTask(turn)) return turn.trigger;
+export function turnTitle(turn: WebCostTurn): string {
+  if (turn.trigger) return turn.trigger;
   if (turn.jobName) return turn.jobName;
   switch (turn.source) {
     case "heartbeat": return i18n.t("cost:turn.heartbeat");
@@ -139,50 +177,18 @@ export function turnTitle(turn: WebCostTurn, tasks: TaskLabels = []): string {
     case "restart": return i18n.t("cost:turn.restart");
     case "delegate": return i18n.t("cost:turn.delegate");
     case "cron": return i18n.t("cost:turn.cron");
-    case "task": return i18n.t("cost:turn.task");
-    case "task-relay": return relayFor(turn, tasks) ?? i18n.t("cost:turn.relay");
     default: return turn.category === "scheduled" ? i18n.t("cost:turn.scheduled") : i18n.t("cost:turn.other");
   }
 }
-export function turnMeta(turn: WebCostTurn, tasks: TaskLabels = []): string {
-  const parts = [categoryOf(turn.category).label, turn.session.label];
-  // A relay turn runs on the owning session: say which task it was for.
-  const task = relayFor(turn, tasks);
-  if (task) parts.splice(2, 0, task);
-  const took = duration(turn.durationMs);
-  if (took) parts.push(took);
-  if (turn.tools !== undefined) parts.push(i18n.t("cost:turn.tools", { count: turn.tools }));
-  if (turn.backfilled) parts.push(i18n.t("cost:turn.backfilled"));
-  return parts.join(" · ");
-}
 
-/** The windows the quota bar shows: the plan-wide 5-hour and 7-day ones that carry a percentage, in that order. */
-export function quotaWindows(windows: readonly WebCostLimitWindow[]): { title: string; window: WebCostLimitWindow }[] {
-  const kind = (w: WebCostLimitWindow) => w.scoped ? undefined
-    : w.group === "session" || w.window === "five_hour" ? "session"
-    : w.group === "weekly" || w.window === "seven_day" ? "weekly" : undefined;
-  const out: { title: string; window: WebCostLimitWindow }[] = [];
-  for (const [want, title] of [["session", i18n.t("common:usage.fiveHour")], ["weekly", i18n.t("common:usage.sevenDay")]] as const) {
-    const window = windows.find((w) => kind(w) === want && typeof w.percent === "number" && Number.isFinite(w.percent));
-    if (window) out.push({ title, window });
-  }
-  return out;
-}
-
-/** "resets in 2h 14m", "resets Tue 9:00 AM"; undefined without a reset time or once it has passed. */
-export function resetsIn(resetsAt: string | undefined, now: number): string | undefined {
-  const at = resetsAt ? Date.parse(resetsAt) : NaN;
-  if (!Number.isFinite(at) || at <= now) return undefined;
-  const ms = at - now;
-  if (ms < 24 * 3_600_000) {
-    const h = Math.floor(ms / 3_600_000), m = Math.max(1, Math.round((ms % 3_600_000) / 60_000));
-    return i18n.t("common:usage.resetsInInline", { span: h ? formatUnitPair(formatUnit(h, "hour"), formatUnit(m, "minute")) : formatUnit(m, "minute") });
-  }
-  return i18n.t("cost:resetsAt", { when: formatDate(at, { weekday: "short", hour: "numeric", minute: "2-digit" }) });
+/** "Opus 5.5 71% · Fable 5.2 22%": the models that did most of the work, in one line. */
+export function modelLine(cost: Pick<WebCost, "totals" | "models" | "unsplitCostUsd" | "unsplitTurns" | "unsplitByCategory">, most: number): string {
+  const total = cost.totals.costUsd;
+  return modelRows(cost).models.filter((model) => total > 0 && model.costUsd / total >= 0.01).slice(0, most).map((model) => `${model.name} ${shareText(model.costUsd, total)}`).join(" · ");
 }
 
 /** A recorded day's share of a whole, rounded; 0 for an empty whole. */
-export const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
+const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 /** A share in words: "62%", "<1%" for a part too small to round to one, "0%" only for nothing. */
 export function shareText(part: number, whole: number): string {

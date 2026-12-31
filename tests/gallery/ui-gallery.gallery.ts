@@ -27,7 +27,6 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { solidPng } from "../helpers/png.js";
-import { seedCostLedger } from "../helpers/cost-fixture.js";
 import { formatGroupLineHead, formatGroupTag } from "../../src/agent/inbound-markers.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { formatReactionMarker } from "../../src/channels/text-utils.js";
@@ -216,8 +215,6 @@ function seedWorkspace(store: SessionStore): string {
     Object.assign(byName("Book club poll"), { enabled: false, nextRunAt: Date.UTC(2026, 10, 21, 2, 0) });
     Object.assign(byName("Parked one-shot"), { enabled: false, lastStatus: "interrupted", lastRunAt: BASE - 3_600_000, interruptedAt: BASE - 3_600_000, nextRunAt: null });
   });
-  // The Study's Cost tab: ten weeks of ledger and a quota sample (the server's own clock decides "today").
-  seedCostLedger(mockConfig.tomoHome);
   return cronPath;
 }
 
@@ -1010,11 +1007,10 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap({ target: group });
     } finally { await group.close(); }
   });
-  for (const tab of ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "groups", "config"]) {
+  for (const tab of ["todos", "memory", "context", "model", "cron", "mcp", "skills", "groups", "config"]) {
     await s("study", tab, async (snap) => {
       await page.goto(`${url}/#study/${tab}`);
       await page.waitForTimeout(900);
-      if (tab === "cost") await page.locator('[data-testid="day-cost"]').waitFor();
       if (tab === "cron") await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
       if (tab === "groups") await page.getByTestId("group-editor").waitFor();
       if (tab === "config") await page.getByRole("region", { name: "Settings" }).waitFor();
@@ -1178,14 +1174,6 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     } finally { await page.unroute("**/api/v1/machine"); await page.setViewportSize(VIEWPORTS[vp]); }
   });
-  // A group's spend over the period and today, against its daily budget.
-  await s("study", "cost-groups", async (snap) => {
-    await page.goto(`${url}/#study/cost`);
-    await page.locator('[data-testid="day-cost"]').waitFor();
-    await page.getByRole("region", { name: "Groups", exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await page.waitForTimeout(300);
-    await snap();
-  });
   // A group on the older settings: shown as it is, with the offer to move it.
   await s("study", "groups-older", async (snap) => {
     await page.goto(`${url}/#study/groups`);
@@ -1223,40 +1211,6 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await snap();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
-  });
-  // A past day picked from the calendar, with a column's tooltip; then its costliest turns beside its models, one opened.
-  const costDay = async () => {
-    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
-    const date = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
-    await page.goto(`${url}/#study/cost/${date}`);
-    await page.locator(`[data-day="${date}"][aria-pressed="true"]`).waitFor();
-    await page.locator('[data-testid="day-cost"]').waitFor();
-  };
-  await s("study", "cost-day", async (snap) => {
-    await costDay();
-    await page.locator("[data-col]").nth(11).focus();
-    await page.getByRole("tooltip").waitFor();
-    await page.waitForTimeout(400);
-    await snap();
-  });
-  await s("study", "cost-day-lists", async (snap) => {
-    await costDay();
-    await page.getByRole("list", { name: "Cost by model" }).first().getByRole("button").first().click();
-    await page.getByRole("list", { name: "Costliest turns" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await page.waitForTimeout(400);
-    await snap();
-  });
-  // The last 30 days, a model opened to who started its turns, its turns and tokens.
-  await s("study", "cost-month", async (snap) => {
-    await page.goto(`${url}/#study/cost`);
-    await page.locator('[data-testid="day-cost"]').waitFor();
-    const who = page.getByRole("region", { name: "Who started it" });
-    await who.getByRole("radio", { name: "30 days" }).click();
-    await page.getByRole("region", { name: "By model" }).getByText("last 30 days").waitFor();
-    await page.getByRole("region", { name: "By model" }).getByRole("button").first().click();
-    await who.evaluate((el) => { el.scrollIntoView({ block: "start" }); el.closest("[role=tabpanel]")?.scrollBy(0, -28); });
-    await page.waitForTimeout(400);
-    await snap();
   });
   await s("study", "groups-conflict", async (snap) => {
     await page.goto(`${url}/#study/groups`);

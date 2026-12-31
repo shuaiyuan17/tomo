@@ -74,6 +74,20 @@ describe("UsageLedger", () => {
     expect(read("2026-11.ndjson")).toEqual([row(nov), row(nov, { source: "cron", jobId: "j1" })]);
   });
 
+  it("writes on a task's row whom it reports to as the row is written, and on no other row", async () => {
+    let parent: string | undefined = "dm:owner";
+    const ledger = new UsageLedger(dir, () => parent);
+    const ts = Date.parse("2026-11-15T12:00:00Z"), task = { sessionKey: "task:s1", source: "task" as const, taskId: "s1" };
+    await ledger.append(row(ts, task));
+    parent = "space:c1";
+    await ledger.append(row(ts, task));
+    await ledger.append(row(ts));
+    parent = undefined;
+    await ledger.append(row(ts, task));
+    const rows = readFileSync(join(dir, ledgerFileName(ts)), "utf-8").trim().split("\n").map((l) => JSON.parse(l) as UsageLedgerRow);
+    expect(rows.map((r) => r.parentKey)).toEqual(["dm:owner", "space:c1", undefined, undefined]);
+  });
+
   it("concurrent sessions, not awaited: rows land whole and in call order even when the first write is slow", async () => {
     const ledger = new UsageLedger(dir);
     const ts = new Date(2026, 10, 15).getTime();

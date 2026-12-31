@@ -32,6 +32,7 @@ import { canSeeTodo } from "../todos/format.js";
 import { DEFAULT_TODOS, type TodoConfig } from "../todos/limits.js";
 import { FileLockTimeoutError } from "../file-lock.js";
 import { readSessionContext, WebCron } from "./inspection.js";
+import { CostPlaces } from "./cost-places.js";
 import { WebConfigReader } from "./config-view.js";
 import { MemoryReader } from "../workspace/memory-reader.js";
 import { PersonaFiles } from "./persona-files.js";
@@ -332,7 +333,7 @@ export class WebData {
   }
 
   /** Inclusive local dates, default the last 30 days; the ledger cache reads only rows appended since. */
-  async cost(query: { from?: string | null; to?: string | null; top?: string | null }, now = Date.now()): Promise<WebCost> {
+  async cost(query: { from?: string | null; to?: string | null; top?: string | null; topTasks?: string | null; place?: string | null }, now = Date.now()): Promise<WebCost> {
     if (!this.options.tomoHome) throw new WebError(503, "cost_unavailable");
     const timeZone = this.ownerTimeZone();
     const today = localParts(now, timeZone).date;
@@ -346,6 +347,8 @@ export class WebData {
       if (!/^\d{1,2}$/.test(query.top)) throw new WebError(400, "invalid_range");
       top = Number(query.top);
     }
+    const topTasks = query.topTasks ?? "1";
+    if (topTasks !== "0" && topTasks !== "1") throw new WebError(400, "invalid_range");
     const dir = usageDataDir(this.options.tomoHome);
     this.ledger ??= new LedgerReader(dir);
     const catalog = this.catalog();
@@ -381,18 +384,20 @@ export class WebData {
       windows: sample.windows.map(({ window, label, group, scoped, percent, resetsAt, status }) =>
         ({ window, label, group, scoped, percent, resetsAt, status })),
     } : null;
-    // Spend by group: its own conversation and the sub-sessions it owns (read once per report, best-effort).
-    let taskParents: Map<string, string> | undefined;
-    const groupOf = (key: string): string | undefined => {
-      if (isGroupSessionKey(key)) return key;
-      const taskId = taskIdFromSessionKey(key);
-      if (!taskId) return undefined;
-      taskParents ??= readSubsessionParents(this.options.cronDbPath ?? join(this.options.tomoHome!, "data", "tomo.db"));
-      const parent = taskParents.get(taskId);
-      return parent !== undefined && isGroupSessionKey(parent) ? parent : undefined;
-    };
+    const glanceFrom = addDays(today, -(DEFAULT_RANGE_DAYS - 1));
+    const places = new CostPlaces({
+      reader: this.ledger, from: from < glanceFrom ? from : glanceFrom, owner,
+      ownerKey: catalog.ownerId === null ? undefined : catalog.keys.get(catalog.ownerId),
+      spaces: this.spacesEver(),
+      groupTitle: (key) => entries.get(key)?.chatTitle ?? "",
+      taskParents: () => readSubsessionParents(this.options.cronDbPath ?? join(this.options.tomoHome!, "data", "tomo.db")),
+    });
+    const { placeOf } = places;
+    const place = query.place ?? undefined;
+    if (place !== undefined && !places.has(place)) throw new WebError(404, "place_not_found");
     const dailyBudgets = await this.groupDailyBudgets();
-    return buildCostReport(this.ledger, { from, to, timeZone, now, top, describeSession, limits, groupOf, dailyBudgets });
+    return buildCostReport(this.ledger, { from, to, timeZone, now, top, describeSession, taskTitle, limits, dailyBudgets,
+      placeOf, place, topTasks: topTasks === "1", groupOf: (row) => placeOf(row).groupKey });
   }
 
   /** Each group's `budget.dailyUsd` in the saved config.json, as the daemon reads it; none when it can't be read. */
@@ -508,6 +513,12 @@ export class WebData {
   private spaces(): Space[] | null {
     if (!this.options.tomoHome) return [];
     try { return new SpaceStore(this.options.tomoHome).list(); } catch { return null; }
+  }
+
+  /** Deleted spaces too, for what was spent in them. */
+  private spacesEver(): Space[] | null {
+    if (!this.options.tomoHome) return [];
+    try { return new SpaceStore(this.options.tomoHome).listWithDeleted(); } catch { return null; }
   }
 
   catalog(): WebCatalog & { keys: Map<string, string> } {

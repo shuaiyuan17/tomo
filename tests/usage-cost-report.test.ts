@@ -3,7 +3,8 @@ import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LedgerReader, toCostRow } from "../src/usage/ledger-reader.js";
-import { buildCostReport, OTHER_SCHEDULED, type CostReportOptions } from "../src/usage/cost-report.js";
+import { buildCostReport, type CostReportOptions } from "../src/usage/cost-report.js";
+import { OTHER_SCHEDULED } from "../src/usage/other-scheduled.js";
 import { localParts } from "../src/usage/local-time.js";
 import { USAGE_SOURCES, type UsageLedgerRow } from "../src/usage/ledger.js";
 
@@ -354,7 +355,7 @@ describe("Cost report: every list at once", () => {
       row("2026-10-20T08:00:00-07:00", 9, { sessionKey: "task:c1", source: "task", taskId: "c1", cloud: true }),
       row("2026-11-15T09:00:00-08:00", 7, { sessionKey: "task:c2", source: "task", taskId: "c2", cloud: true }),
     ]);
-    const groupOf = (key: string) => (key === "telegram:-1" ? key : key === "task:t1" ? "telegram:-2" : undefined);
+    const groupOf = ({ sessionKey: key }: { sessionKey: string }) => (key === "telegram:-1" ? key : key === "task:t1" ? "telegram:-2" : undefined);
     const options = { describeSession: (key: string) => ({ ...(key.startsWith("telegram") ? { id: `w-${key}` } : {}), label: key, kind: key.startsWith("dm:") ? "dm" as const : "group" as const }),
       groupOf, dailyBudgets: new Map([["telegram:-3", 5], ["telegram:-1", 2]]), top: 4 };
     // A range before the glance: rows in one, the other, or both.

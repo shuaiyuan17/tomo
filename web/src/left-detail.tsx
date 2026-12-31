@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import { ArrowRightIcon, FileIcon } from "lucide-react";
+import type { Nodes } from "mdast";
 import type { ToolActivity } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { knownActivity } from "./activity.js";
 import { useActivityEnv, useSubsessionById } from "./activity-env.js";
 import { useTranslation } from "./i18n/index.js";
-import { memoryLines, scheduleTarget, sendChannel, todoAlso, todoSays, type CallState } from "./left-facts.js";
+import { memoryLines, scheduleTarget, sendChannel, todoAlso, todoSays, type CallState, type NoteActivity } from "./left-facts.js";
 import { Text } from "./markdown.js";
+import { parseMarkdown } from "./markdown-syntax.js";
 import { ModelBadge } from "./model-badge.js";
 import { cronJobHash, memoryFileHash } from "./study-data.js";
 import type { ToolRow } from "./subagent.js";
@@ -17,12 +19,14 @@ import { useTaskSentence } from "./task-name.js";
  * stands on the row's own colour, under its name. Every text in it is whole and rendered, its links lead somewhere.
  */
 
+/** Whether markdown shows anything of it: HTML is left out. */
+const shows = (node: Nodes): boolean => "children" in node ? node.children.some(shows) : node.type !== "html";
 /** Tomo's own words, as markdown. `quiet`: facts about the thing rather than what was written. */
-function Prose({ children, quiet = false, truncated }: { children: string; quiet?: boolean; truncated?: boolean }) {
+export function Prose({ children, quiet = false, truncated }: { children: string; quiet?: boolean; truncated?: boolean }) {
   const { t } = useTranslation("activity");
   return <>
     <div data-slot="left-text" className={cn("markdown leading-relaxed! [&_ol]:my-1.5! [&_p]:my-1.5! [&_ul]:my-1.5! [&>:first-child]:mt-0! [&>:last-child]:mb-0!",
-      quiet ? "text-meta! text-muted-foreground" : "text-ui! text-foreground")}><Text breaks>{children}</Text></div>
+      quiet ? "text-meta! text-muted-foreground" : "text-ui! text-foreground")}>{shows(parseMarkdown(children)) ? <Text breaks>{children}</Text> : <p className="whitespace-pre-wrap">{children}</p>}</div>
     {truncated && <Small>{t("card.longer")}</Small>}
   </>;
 }
@@ -106,7 +110,7 @@ function ScheduleDetail({ row, activity }: { row: ToolRow; activity: Extract<Too
   </>;
 }
 
-function NoteDetail({ row, activity }: { row: ToolRow; activity: Extract<ToolActivity, { kind: "task_message" }> }) {
+function NoteDetail({ row, activity }: { row: ToolRow; activity: NoteActivity }) {
   const { t } = useTranslation("activity");
   const delivery = row.result?.outcome?.delivery;
   return <>
@@ -129,7 +133,7 @@ function Said({ row, state, path }: { row: ToolRow; state: CallState; path: bool
   const activity = knownActivity(row), outcome = row.result?.outcome;
   switch (activity?.kind) {
     case "task_spawn": return <SpawnDetail row={row} activity={activity} />;
-    case "task_message": return <NoteDetail row={row} activity={activity} />;
+    case "task_message": case "main_notify": case "project_message": return <NoteDetail row={row} activity={activity} />;
     case "task_cancel": return activity.reason && <Prose quiet>{activity.reason}</Prose>;
     case "send_message": return <SendDetail activity={activity} />;
     case "todo_add": case "todo_resolve": {

@@ -19,9 +19,9 @@ import { watchBus } from "../../src/watch/bus.js";
 /**
  * A project's page while the owner's main conversation leaves it a message, through the real web
  * process, Agent and stores (the model's turns are scripted): the page is open and is not reloaded;
- * what the main conversation left appears as a letter that names who wrote it and to whom, cut to
- * three lines until asked for whole; and what the coordinator answers appears under it. What either
- * side sent has the same letter on its own page.
+ * what the main conversation left appears as a row that names it and opens to the whole of it; and
+ * what the coordinator answers appears under it. What either side sent is the same row on its own page,
+ * among what its turn left behind.
  */
 installAgentTestHooks();
 /** Set TOMO_PROJECT_SHOTS to a folder to keep screenshots (light and dark, wide and narrow, cut and whole), for review by eye. */
@@ -55,8 +55,13 @@ beforeEach(async () => {
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 });
 afterEach(async () => { await browser?.close(); await agent.stop(); });
+/** The rows of notes, sent and received: the icon, and the name and the words as they are on screen (what only a screen reader has left out). */
+const notes = (on: Page) => on.locator('#conversation [data-left="note"]').evaluateAll((all) => all.map((row) => {
+  const seen = (slot: string) => { const el = row.querySelector(`[data-slot="${slot}"]`)?.cloneNode(true) as Element | undefined; el?.querySelectorAll(".sr-only").forEach((said) => said.remove()); return el?.textContent ?? ""; };
+  return [row.querySelector(".lucide-corner-down-left") ? "from" : row.querySelector(".lucide-corner-down-right") ? "to" : "?", seen("left-name"), seen("left-words")].join(" | ");
+}));
 
-it("shows what the main conversation left a project as a letter on the open page, and the coordinator's answer under it, with no reload", async () => {
+it("shows what the main conversation left a project as a row on the open page, and the coordinator's answer under it, with no reload", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", deviceScaleFactor: 2, reducedMotion: "reduce", colorScheme: "light" });
   page = await context.newPage();
   const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
@@ -90,14 +95,13 @@ it("shows what the main conversation left a project as a letter on the open page
   expect(sent, "The owner turn must invoke send_message").toBeDefined();
   expect(await sent).toMatchObject({ content: [{ text: expect.stringContaining('Left for the coordinator of "Launch party"') }] });
 
-  // The letter is there without a reload: named, smaller than a message, cut to three lines.
-  const line = page.locator('[data-slot="letter"]');
-  await browserExpect(line).toHaveCount(1);
-  await browserExpect(line.locator('[data-slot="letter-from"]')).toHaveText("Main conversation");
-  await browserExpect(line.locator('[data-slot="letter-to"]')).toHaveText("Launch party");
-  const text = line.locator('[data-slot="letter-text"]');
-  await browserExpect(text).toHaveText(MESSAGE);
-  const cutHeight = (await text.boundingBox())!.height;
+  // The row is there without a reload: its arrow and who it is from, and the note's words on one line.
+  const line = page.locator('#conversation [data-left="note"]'), row = line.locator('[data-slot="left-row"]');
+  const closed = [`from | Main conversation | ${MESSAGE.replaceAll("\n", " ")}`];
+  await browserExpect.poll(() => notes(page)).toEqual(closed);
+  await browserExpect(row).toHaveAccessibleName(/^Note from Main conversation/);
+  const closedHeight = (await line.boundingBox())!.height;
+  expect(closedHeight).toBeLessThan(40);
   // Nothing of the old header sentence, and it is no bubble of the owner's.
   await browserExpect(page.getByText("written by Tomo there for this project's coordinator")).toHaveCount(0);
   await browserExpect(page.locator(".message.user")).toHaveCount(0);
@@ -106,26 +110,19 @@ it("shows what the main conversation left a project as a letter on the open page
   const reply = page.locator(".message.assistant").filter({ hasText: "I would pick the hall." });
   await browserExpect(reply).toBeVisible();
   expect((await reply.boundingBox())!.y).toBeGreaterThan((await line.boundingBox())!.y);
-  // A step under the reply in size, in the same ink.
-  const style = (el: Locator) => el.first().evaluate((node) => { const s = getComputedStyle(node); return { size: Number.parseFloat(s.fontSize), color: s.color }; });
-  const [quiet, loud] = [await style(page.locator('[data-slot="letter-text"]')), await style(reply.locator(".markdown"))];
-  expect(quiet.size).toBeLessThan(loud.size);
-  expect(quiet.color).toBe(loud.color);
-
-  // The whole text on demand, and back.
-  const more = line.getByRole("button", { name: "Show all" });
-  await browserExpect(more).toHaveAttribute("aria-expanded", "false");
-  await more.click();
-  await browserExpect(line.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
-  expect((await text.boundingBox())!.height).toBeGreaterThan(cutHeight);
-  await line.getByRole("button", { name: "Show less" }).click();
-  await expect.poll(async () => (await text.boundingBox())!.height).toBe(cutHeight);
+  // The whole of it on demand, by keyboard too, and back.
+  await browserExpect(row).toHaveAttribute("aria-expanded", "false");
+  await row.press("Enter");
+  await browserExpect(row).toHaveAttribute("aria-expanded", "true");
+  await browserExpect(line.locator('[data-slot="left-text"]')).toHaveText(MESSAGE);
+  await browserExpect.poll(() => notes(page)).toEqual(["from | Main conversation | "]);
+  await row.click();
+  await expect.poll(async () => (await line.boundingBox())!.height).toBe(closedHeight);
 
   // After a reload the page reads the same from the record.
   await page.reload();
   await page.getByRole("region", { name: "Spaces" }).getByRole("button", { name: /Launch party/ }).first().click();
-  await browserExpect(line.locator('[data-slot="letter-from"]')).toHaveText("Main conversation");
-  await browserExpect(line.locator('[data-slot="letter-to"]')).toHaveText("Launch party");
+  await browserExpect.poll(() => notes(page)).toEqual(closed);
   await browserExpect(reply).toBeVisible();
 
   if (SHOTS) {
@@ -133,26 +130,25 @@ it("shows what the main conversation left a project as a letter on the open page
       await page.setViewportSize(viewport);
       for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-        await browserExpect(line.getByRole("button", { name: "Show all" })).toBeVisible();
-        await page.screenshot({ path: `${SHOTS}/project-page-${size}-${theme}-collapsed.png` });
-        await line.getByRole("button", { name: "Show all" }).click();
-        await browserExpect(line.getByRole("button", { name: "Show less" })).toBeVisible();
-        await page.screenshot({ path: `${SHOTS}/project-page-${size}-${theme}-expanded.png` });
-        await line.getByRole("button", { name: "Show less" }).click();
+        await page.screenshot({ path: `${SHOTS}/received-${size}-${theme}-closed.png` });
+        await row.click();
+        await browserExpect(line.locator('[data-slot="left-text"]')).toBeVisible();
+        await page.screenshot({ path: `${SHOTS}/received-${size}-${theme}-open.png` });
+        await row.click();
+        await browserExpect(line.locator('[data-slot="left-text"]')).toHaveCount(0);
       }
     }
   }
 
-  // In Chinese the head is in Chinese.
+  // In Chinese the name is in Chinese, and so is what a screen reader has.
   const zh = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN", deviceScaleFactor: 2, reducedMotion: "reduce" })).newPage();
   await zh.goto(url);
   await zh.getByRole("button", { name: /Launch party/ }).first().click();
-  await browserExpect(zh.locator('[data-slot="letter-from"]')).toHaveText("主会话");
-  await browserExpect(zh.locator('[data-slot="letter"]').getByRole("button", { name: "展开全文" })).toBeVisible();
-  if (SHOTS) await zh.screenshot({ path: `${SHOTS}/project-page-wide-light-collapsed-zh.png` });
+  await browserExpect.poll(async () => (await notes(zh))[0]).toMatch(/^from \| 主会话 \| Compare/);
+  await browserExpect(zh.locator('#conversation [data-left="note"] [data-slot="left-row"]')).toHaveAccessibleName(/^来自 主会话/);
 }, 120_000);
 
-it("what a project and the main conversation sent each other: the same letter on both pages, under the reply of its turn; one that did not go stays a step", async () => {
+it("what a project and the main conversation sent each other: the row a note to a task has, on both pages, under the reply of its turn; one that did not go says so", async () => {
   mockSdk.responseFn = () => "NO_REPLY";
   agent.webSpaces()!.create("Launch party", undefined, true);
   const toolOf = (key: string, name: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools.find((t) => t.name === name)!;
@@ -173,66 +169,56 @@ it("what a project and the main conversation sent each other: the same letter on
     store.append(key, { role: "assistant", channel: "web", content: reply, timestamp: start + 30_000 });
     store.setSdkSessionId(key, sdkId);
   };
-  const NOTE = `Is Saturday free?\n\n${"The hall holds the date until noon. ".repeat(100)}Last words.`;
-  await turn(PROJECT, "sdk-project", "Find a hall.", "The hall is the best of the three.", [["main_notify", { text: NOTE }]]);
-  await turn(DM, "sdk-main", "Is Saturday free?", "It is free.", [
-    ["send_message", { target: PROJECT, message: "Saturday is free.", reply_to: "c1#1" }], ["send_message", { target: PROJECT, message: "Saturday is free.", reply_to: "c1#1" }]]);
+  const NOTE = "Is **Saturday** free? The hall holds the date until noon, then it goes to the next one on the list.\n\n- Deposit: 200\n- Cleaning: 80\n\nTell me by eleven and I will book it.";
+  const ANSWER = "Saturday is free, go ahead and book it.";
+  const taskFor = (key: string, title: string) => { const made = agent.subsessions!.spawn(key, { title, brief: "Do it." }); expect(made.ok).toBe(true); return agent.subsessions!.list().find((task) => task.title === title)!.id; };
+  const caterers = taskFor(PROJECT, "Compare the caterers"), calendar = taskFor(DM, "Tidy up the calendar");
+  await turn(PROJECT, "sdk-project", "Find a hall.", "The hall is the best of the three.", [["task_message", { id: caterers, text: "Leave out the ones without a kitchen." }], ["main_notify", { text: NOTE }]]);
+  await turn(DM, "sdk-main", "Is Saturday free?", "It is free.", [["task_message", { id: calendar, text: "Keep Saturday free from now on." }],
+    ["send_message", { target: PROJECT, message: ANSWER, reply_to: "c1#1" }], ["send_message", { target: PROJECT, message: ANSWER, reply_to: "c1#1" }]]);
 
+  const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
   page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US", deviceScaleFactor: 2, reducedMotion: "reduce", colorScheme: "light" })).newPage();
-  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
-  const letters = page.locator('[data-slot="letter"]'), conversation = page.locator("#conversation");
-  const ends = () => letters.evaluateAll((all) => all.map((el) => ["from", "to"].map((end) => el.querySelector(`[data-slot="letter-${end}"]`)!.textContent).join(" > ")));
+  await page.goto(url);
+  const conversation = page.locator("#conversation"), rows = conversation.locator('[data-left="note"]');
   const top = async (el: Locator) => (await el.boundingBox())?.y ?? Number.NaN;
-  // The main conversation: what went is under the reply; the second answer to the same note was refused, and is a step that says so.
-  await browserExpect.poll(ends).toEqual(["Main conversation > Launch party"]);
-  expect(await top(letters.first())).toBeGreaterThan(await top(page.getByText("It is free.", { exact: true })));
-  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toHaveCount(1);
-  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toContainText("Message to a project");
-  await browserExpect(conversation.locator('[data-slot="turn-block"]')).toContainText("That is no note of this project");
-  await browserExpect(conversation).not.toContainText(/space:c|#1/);
-
-  // The project: its note whole, then the one answer it got.
-  await page.getByRole("button", { name: "Launch party, project" }).click();
-  await browserExpect.poll(ends).toEqual(["Launch party > Main conversation", "Main conversation > Launch party"]);
+  /** What of a row's looks could tell one from another. */
+  const looks = (row: Locator) => row.evaluate((el) => { const name = getComputedStyle(el.querySelector('[data-slot="left-name"]')!), words = getComputedStyle(el.querySelector('[data-slot="left-words"]')!), box = getComputedStyle(el);
+    return [box.backgroundColor, box.borderRadius, box.height, name.fontSize, name.fontWeight, name.color, words.fontSize, words.color]; });
+  // The main conversation: the second answer to the same note was refused, and comes first, in red, as any call that failed.
+  const onMain = [expect.stringMatching(/^to \| Not sent to Launch party \| That is no note of this project/), "to | Tidy up the calendar | Keep Saturday free from now on.", `to | Launch party | ${ANSWER}`];
+  await browserExpect.poll(() => notes(page)).toEqual(onMain);
+  await browserExpect(rows.first()).toHaveAttribute("data-failed", "true");
+  await browserExpect(rows.nth(2).locator('[data-slot="left-row"]')).toContainText("Note to Launch party");
+  expect(await top(rows.first())).toBeGreaterThan(await top(page.getByText("It is free.", { exact: true })));
+  expect(await looks(rows.nth(2))).toEqual(await looks(rows.nth(1)));
   await browserExpect(conversation.locator('[data-slot="turn-block"]')).toHaveCount(0);
-  await letters.first().getByRole("button", { name: "Show all" }).click();
-  await browserExpect(letters.first()).toContainText("Last words.");
+  await browserExpect(conversation).not.toContainText(/space:c|#1/);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/main-sent.png` });
+
+  // The project: its note beside the one to its task, then the one answer it got.
+  await page.getByRole("button", { name: "Launch party, project" }).click();
+  const onProject = ["to | Compare the caterers | Leave out the ones without a kitchen.", expect.stringMatching(/^to \| Main conversation \| Is Saturday free\? The hall/), `from | Main conversation | ${ANSWER}`];
+  await browserExpect.poll(() => notes(page)).toEqual(onProject);
+  for (const i of [1, 2]) expect(await looks(rows.nth(i))).toEqual(await looks(rows.nth(0)));
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-sent.png` });
+  await rows.nth(1).locator('[data-slot="left-row"]').click();
+  await browserExpect(rows.nth(1).locator('[data-slot="left-text"] li')).toHaveText(["Deposit: 200", "Cleaning: 80"]);
+  if (SHOTS) {
+    await page.screenshot({ path: `${SHOTS}/project-open.png` });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await page.screenshot({ path: `${SHOTS}/project-dark.png` });
+    const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", deviceScaleFactor: 2, hasTouch: true, isMobile: true, reducedMotion: "reduce", colorScheme: "light" })).newPage();
+    await phone.goto(url);
+    await phone.getByRole("button", { name: /^菜单/ }).click();
+    await phone.getByRole("button", { name: "Launch party，项目" }).click();
+    await browserExpect.poll(async () => (await notes(phone)).length).toBe(3);
+    await browserExpect.poll(async () => { const drawer = await phone.locator("#sidebar").boundingBox(); return drawer ? drawer.x + drawer.width : 0; }).toBeLessThanOrEqual(0);
+    await phone.screenshot({ path: `${SHOTS}/phone.png` });
+  }
   await page.reload();
   await page.getByRole("button", { name: "Launch party, project" }).click();
-  await browserExpect.poll(ends).toEqual(["Launch party > Main conversation", "Main conversation > Launch party"]);
-}, 120_000);
-
-it("a letter that is code, or a table, is cut too and opens whole; one of three lines is shown whole, with nothing to open", async () => {
-  mockSdk.responseFn = () => "NO_REPLY";
-  agent.webSpaces()!.create("Launch party", undefined, true);
-  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
-  const rows = Array.from({ length: 12 }, (_, i) => i + 1), sentence = "The hall holds the date until noon on Friday. ".repeat(12);
-  const code = (count: number, language = "") => `\`\`\`${language}\n${rows.slice(0, count).map((n) => `echo step ${n}`).join("\n")}\n\`\`\``;
-  const LONG = [sentence, "One.\n\nTwo.\n\nThree.\n\nFour.", code(12, "sh"), `| Hall | Price |\n| --- | --- |\n${rows.map((n) => `| Hall ${n} | ${n}00 |`).join("\n")}`, `Run this:\n\n${code(12)}`];
-  const SHORT = ["- Hall\n- Garden\n- Rooftop", "Look at:\n- Hall\n- Garden", "> The hall is free.\n\nBook it.\n\nThen tell me.", code(3), code(3, "sh")];
-  const LETTERS = [...LONG, ...SHORT];
-  LETTERS.forEach((content, i) => store.append(PROJECT, { role: "assistant", channel: "app", content, timestamp: Date.now() - 60_000 + i, fromMain: true }));
-  page = await (await browser.newContext({ viewport: { width: 1280, height: 1600 }, locale: "en-US", deviceScaleFactor: 2, colorScheme: "light" })).newPage();
-  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
-  await page.getByRole("button", { name: "Launch party, project" }).click();
-  const letters = page.locator('[data-slot="letter"]');
-  await browserExpect(letters).toHaveCount(LETTERS.length);
-  const height = async (i: number) => (await letters.nth(i).locator('[data-slot="letter-text"]').boundingBox())!.height;
-  const button = (i: number, name: string) => letters.nth(i).getByRole("button", { name });
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-page-letters-cut.png` });
-  for (const [i, text] of LONG.entries()) {
-    const cut = await height(i);
-    expect(cut, text).toBeLessThanOrEqual(128);
-    await button(i, "Show all").click();
-    await expect.poll(() => height(i), { message: text }).toBeGreaterThan(cut + 20);
-    await button(i, "Show less").click();
-    await expect.poll(() => height(i), { message: text }).toBe(cut);
-  }
-  for (const [i, text] of SHORT.entries()) {
-    const words = letters.nth(LONG.length + i).locator('[data-slot="letter-text"]');
-    await browserExpect(button(LONG.length + i, "Show all"), text).toHaveCount(0);
-    expect(await words.evaluate((el) => [el.scrollHeight - el.clientHeight, getComputedStyle(el).maskImage]), text).toEqual([0, "none"]);
-  }
+  await browserExpect.poll(() => notes(page)).toEqual(onProject);
 }, 120_000);
 
 it("a question on a project's page: the project's row carries the mark while it waits, wherever the owner is, and a click there answers it", async () => {

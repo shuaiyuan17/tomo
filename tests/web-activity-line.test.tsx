@@ -75,20 +75,6 @@ describe("a fold of calls counts internal tools by what they did", () => {
     const [block] = groupRows(viewRows(rows));
     expect(block.kind === "group" && groupSummary(block.tools)).toBe("Reacted to a message, looked after the pet 2 times, checked a task");
   });
-  it("a message to another conversation that did not go, or has no result, is never counted as sent", async () => {
-    const note: ToolActivity = { kind: "main_notify", text: "Free on Saturday?", chars: 17 }, toProject: ToolActivity = { kind: "project_message", targetId: "p", text: "Kitchens only.", chars: 14 };
-    const failed = { isError: true, reason: "No." };
-    const summed = (...calls: SubagentItem[][]) => groupSummary(viewRows(calls.flat()) as ToolRow[]);
-    expect(summed(call(note, failed))).toBe("Tried to write to another conversation");
-    expect(summed(call(note))).toBe("Tried to write to another conversation");
-    expect(summed(call(toProject, { output: "Something new." }))).toBe("Tried to write to another conversation");
-    expect(summed(call(note, failed), call(toProject, failed))).toBe("Tried to write to other conversations 2 times");
-    expect(summed(call(toProject, failed), call({ kind: "pet_feed" }, { outcome: {} }))).toBe("Tried to write to another conversation, looked after the pet");
-    // One that went counts as sent, and so does a message to a person.
-    expect(summed(call(note, { outcome: {} }), call({ kind: "send_message", target: "telegram:-1", mode: "direct", text: "Hi", chars: 2 }, { outcome: {} }))).toBe("Sent 2 messages");
-    await i18n.changeLanguage("zh-Hans");
-    try { expect(summed(call(note, failed), call(toProject))).toBe("试着给别的会话留了 2 次话"); } finally { await i18n.changeLanguage("en"); }
-  });
   it("its own line names what it was, and claims nothing", () => {
     const line = (activity: ToolActivity, result?: Parameters<typeof call>[1]) => activityLine(row(call(activity, result)))?.title;
     const note: ToolActivity = { kind: "main_notify", text: "Free?", chars: 5 }, toProject: ToolActivity = { kind: "project_message", targetId: "p", text: "Hi", chars: 2 };

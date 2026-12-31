@@ -196,16 +196,12 @@ describe("what is written to another conversation", () => {
     return [{ ...tool, activity: { kind: "main_notify", text: "Is Saturday free?", chars: 17 } } as SubagentItem,
       ...(out ? [{ ...out, isError: result === "failed", output: { pruned: "[pruned — 1,204 chars from mcp__tomo-internal__main_notify]", unread: "Something new.", empty: "" }[result as string] ?? "Left.", ...(result === "sent" ? { outcome: {} } : {}) } as SubagentItem] : [])];
   };
-  it("stands under the reply of its turn once it went, a pruned result too; one that failed, has no result or one the page cannot read stays a step", () => {
+  it("stands under the reply of its turn, sent, failed, without a result or with a pruned one; a result the page cannot read claims nothing and stays a step", () => {
     const placed = (result: Parameters<typeof wrote>[2]) => shape(interleave([u1, msg("a1", "assistant", 300)], wrote("n1", 200, result)));
-    expect(placed("sent")).toEqual(["u1", "a1", "left:left:n1", "|"]);
-    expect(placed("pruned")).toEqual(["u1", "a1", "left:left:n1", "|"]);
-    expect(placed("failed")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
-    expect(placed("unread")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
-    expect(placed("empty")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
-    expect(placed("none")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
+    for (const result of ["sent", "pruned", "failed", "none"] as const) expect(placed(result), result).toEqual(["u1", "a1", "left:left:n1", "|"]);
+    for (const result of ["unread", "empty"] as const) expect(placed(result), result).toEqual(["u1", "tool:call:n1", "a1", "|"]);
     // The same while the turn runs.
-    expect(shape(interleave([u1], wrote("n1", 200, "sent")))).toEqual(["u1", "|", "left:left:n1"]);
+    expect(shape(interleave([u1], wrote("n1", 200, "none")))).toEqual(["u1", "|", "left:left:n1"]);
   });
   it("what another conversation leaves here in the middle of a turn takes nothing of that turn under itself", () => {
     const left = [msg("m1", "assistant", 250, { fromMain: true }), { ...msg("m1", "assistant", 250), fromProject: { title: "Garden", sessionId: "g" } }];

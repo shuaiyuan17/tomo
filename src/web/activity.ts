@@ -89,7 +89,8 @@ function destination(target: string): { toOwner: true } | { targetId: string } |
 
 
 type ToolInput = Record<string, unknown>;
-type ToolKind = ToolActivity["kind"];
+/** A tool with a card. Every kind is its tool's name but `project_message`, which send_message's reader gives. */
+type ToolKind = Exclude<ToolActivity["kind"], "project_message">;
 const readTaskCancel = <K extends "task_cancel" | "task_done" | "task_needs_owner">(input: ToolInput, kind: K): ToolActivity | undefined => {
   const id = line(input.id);
   return id ? { kind, id, ...optional("reason", line(input.reason)) } : undefined;
@@ -110,9 +111,9 @@ function letter(value: unknown): { text: string; textTruncated?: true; chars: nu
   return said && typeof value === "string" ? { text: said.text, ...(said.truncated ? { textTruncated: true } : {}), chars: value.length } : undefined;
 }
 /** The main conversation's `send_message` to a project. Its key, and the reference of a note it answers, are never shown: the page finds the title by `targetId`. */
-function toProject(key: string, message: unknown, kind: "send_message"): ToolActivity | undefined {
+function toProject(key: string, message: unknown): ToolActivity | undefined {
   const said = letter(message);
-  return said && { kind, project: true, mode: "direct", target: "", targetId: webSessionId(key), ...said };
+  return said && { kind: "project_message", targetId: webSessionId(key), ...said };
 }
 
 /**
@@ -142,7 +143,7 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
   send_message: (input, kind) => {
     const target = line(input.target);
     if (!target || typeof input.message !== "string") return undefined;
-    if (isSpaceSessionKey(target)) return toProject(target, input.message, kind);
+    if (isSpaceSessionKey(target)) return toProject(target, input.message);
     // A direct send: the tags delivery acts on (findAttachmentTags), judged without the file so a path is never shown.
     // A delegated one goes to the other session verbatim, so its text is shown as it was asked.
     const direct = input.mode === "direct";

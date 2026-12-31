@@ -202,6 +202,32 @@ it("what a project and the main conversation sent each other: the same letter on
   await browserExpect.poll(ends).toEqual(["Launch party > Main conversation", "Main conversation > Launch party"]);
 }, 120_000);
 
+it("a letter that is code, or a table, is cut to the height of three lines too, and opens whole", async () => {
+  mockSdk.responseFn = () => "NO_REPLY";
+  agent.webSpaces()!.create("Launch party", undefined, true);
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const rows = Array.from({ length: 12 }, (_, i) => i + 1), sentence = "The hall holds the date until noon on Friday. ".repeat(12);
+  const LETTERS = [sentence, "One.\n\nTwo.\n\nThree.\n\nFour.", `\`\`\`sh\n${rows.map((n) => `echo step ${n}`).join("\n")}\n\`\`\``, `| Hall | Price |\n| --- | --- |\n${rows.map((n) => `| Hall ${n} | ${n}00 |`).join("\n")}`, `Run this:\n\n\`\`\`\n${rows.map((n) => `step ${n}`).join("\n")}\n\`\`\``];
+  LETTERS.forEach((content, i) => store.append(PROJECT, { role: "assistant", channel: "app", content, timestamp: Date.now() - 60_000 + i, fromMain: true }));
+  page = await (await browser.newContext({ viewport: { width: 1280, height: 1600 }, locale: "en-US", deviceScaleFactor: 2, colorScheme: "light" })).newPage();
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.getByRole("button", { name: "Launch party, project" }).click();
+  const letters = page.locator('[data-slot="letter"]');
+  await browserExpect(letters).toHaveCount(LETTERS.length);
+  const height = async (i: number) => (await letters.nth(i).locator('[data-slot="letter-text"]').boundingBox())!.height;
+  const [plain, spaced] = [await height(0), await height(1)];
+  // Three paragraphs keep the gaps between them: the limit cuts nothing of the third.
+  expect(spaced - plain).toBeCloseTo(12, 0);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-page-letters-cut.png` });
+  for (const i of [2, 3, 4]) {
+    expect(await height(i), LETTERS[i]).toBeLessThanOrEqual(spaced + 1);
+    await letters.nth(i).getByRole("button", { name: "Show all" }).click();
+    await expect.poll(() => height(i), { message: LETTERS[i] }).toBeGreaterThan(200);
+    await letters.nth(i).getByRole("button", { name: "Show less" }).click();
+    await expect.poll(() => height(i), { message: LETTERS[i] }).toBeLessThanOrEqual(spaced + 1);
+  }
+}, 120_000);
+
 it("a question on a project's page: the project's row carries the mark while it waits, wherever the owner is, and a click there answers it", async () => {
   mockSdk.responseFn = () => "NO_REPLY";
   agent.webSpaces()!.create("Launch party", undefined, true);

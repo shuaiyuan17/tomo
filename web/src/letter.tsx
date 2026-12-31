@@ -33,9 +33,12 @@ const LINES = 3;
 interface Opened { open: boolean; onOpen: (open: boolean) => void }
 function Words({ text, open, onOpen }: Opened & { text: string }) {
   const { t } = useTranslation("activity");
-  // A first guess; once laid out, whether the clamp actually cut it.
+  // Words markdown leaves nothing of (HTML alone): shown as they were written, not as an empty letter.
+  const [unshown, setUnshown] = useState<string>();
+  // A first guess; once laid out, whether it is actually cut.
   const [long, setLong] = useState(() => text.split("\n").length > LINES || text.length > LINES * 90);
   const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (!ref.current?.textContent?.trim()) setUnshown(text); }, [text]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || open) return;
@@ -45,10 +48,10 @@ function Words({ text, open, onOpen }: Opened & { text: string }) {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text, open]);
+  }, [text, open, unshown]);
   useToggleHeight(ref, open, { clamp: true });
   return <>
-    <div ref={ref} data-slot="letter-text" className={cn("markdown letter-text max-w-[36rem]", !open && "line-clamp-3")}><Text breaks>{text}</Text></div>
+    <div ref={ref} data-slot="letter-text" data-long={long || undefined} className={cn("markdown letter-text max-w-[36rem]", !open && "letter-cut line-clamp-3")}>{unshown === text ? <p className="whitespace-pre-wrap">{text}</p> : <Text breaks>{text}</Text>}</div>
     {long && <button type="button" onClick={() => onOpen(!open)} aria-expanded={open}
       className="mt-1 -ml-1 rounded px-1 text-meta text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
   </>;

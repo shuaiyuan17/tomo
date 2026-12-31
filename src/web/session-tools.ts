@@ -10,7 +10,7 @@ import { isMemoryCheckTool } from "../agent/tool-summary.js";
 import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
 import type { ToolPicture } from "./tool-images.js";
 import { failureReason, toolOutcome } from "./activity.js";
-import { activityTitle, toolLineText, type ActivityT } from "./tool-line.js";
+import { activityTitle, isPruned, toolLineText, type ActivityT } from "./tool-line.js";
 import { ownerT } from "../i18n/index.js";
 
 type TurnStart = NonNullable<SessionTools["turns"]>[number];
@@ -165,14 +165,11 @@ export function pairOutputs(items: SubagentItem[], known: ReadonlyMap<string, Kn
   });
 }
 
-/** What pruning leaves in place of a result (lcm/prune-tools.ts). */
-const PRUNED = /^\[pruned — [^\]\n]*\]$/;
-
 function withPictures(item: ResultItem, of: PicturesOf | undefined): SubagentItem {
   const pictures = of?.(item.toolUseId) ?? [];
   if (!pictures.length) return item;
   // Pruned since: the picture says more than the note standing for it.
-  return { ...item, pictures, ...(PRUNED.test(item.output) ? { output: "" } : {}) };
+  return { ...item, pictures, ...(isPruned(item.output) ? { output: "" } : {}) };
 }
 
 type ResultItem = Extract<SubagentItem, { kind: "result" }>;

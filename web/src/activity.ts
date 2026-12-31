@@ -1,7 +1,8 @@
 import { BanIcon, BookOpenIcon, CalendarClockIcon, CircleCheckIcon, CornerDownRightIcon, HistoryIcon, HouseIcon, KeyRoundIcon, LayersIcon, ListChecksIcon,
   ListIcon, NotebookPenIcon, PawPrintIcon, SearchIcon, SendIcon, ShieldQuestionIcon, SmilePlusIcon, UserRoundIcon, type LucideIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome } from "../../src/web/protocol.js";
-import { activityTitle } from "../../src/web/tool-line.js";
+import type { WebLetterActivity } from "../../src/web/space-protocol.js";
+import { activityTitle, isPruned } from "../../src/web/tool-line.js";
 import type { ToolRow } from "./subagent.js";
 import { i18n } from "./i18n/index.js";
 
@@ -11,14 +12,12 @@ import { i18n } from "./i18n/index.js";
  */
 
 /** Written to the main conversation or to a project. Its line claims nothing, so it stands whatever the result reads. */
-function isToConversation(activity: ToolActivity | undefined): activity is LetterActivity {
-  return activity?.kind === "main_notify" || (activity?.kind === "send_message" && activity.project === true);
+function isToConversation(activity: ToolActivity | undefined): activity is WebLetterActivity {
+  return activity?.kind === "main_notify" || activity?.kind === "project_message";
 }
-type LetterActivity = Extract<ToolActivity, { kind: "main_notify" | "send_message" }>;
-/** What such a call sent, once it has: these tools return an error for whatever did not go, so any other result says it went, a pruned one too. */
-export function sentLetter(row: Pick<ToolRow, "activity" | "result">): LetterActivity | undefined {
-  const activity = row.activity;
-  return row.result && !row.result.isError && isToConversation(activity) ? activity : undefined;
+/** What such a call sent, once its result says it went. A pruned result no longer says so, but pruning leaves a failure marked as one. */
+export function sentLetter({ activity, result }: Pick<ToolRow, "activity" | "result">): WebLetterActivity | undefined {
+  return result && !result.isError && (result.outcome || isPruned(result.output)) && isToConversation(activity) ? activity : undefined;
 }
 
 /** An outcome the server could not read (a new wording) makes no claim, so the plain line stays. */
@@ -33,14 +32,14 @@ export function shownOnMessage(row: Pick<ToolRow, "name" | "activity">): boolean
   return row.activity?.kind === "react_to_message" || row.name === "mcp__tomo-internal__react_to_message";
 }
 
-export type ActivityKind = "task" | "taskCheck" | "message" | "reaction" | "todo" | "schedule" | "ask" | "recall" | "pet" | "home" | "rollup" | "people" | "lookup"
+export type ActivityKind = "task" | "taskCheck" | "message" | "letter" | "reaction" | "todo" | "schedule" | "ask" | "recall" | "pet" | "home" | "rollup" | "people" | "lookup"
   | "memory" | "memoryRead" | "memorySearch";
 
 const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind }> = {
   task_spawn: { icon: ListChecksIcon, kind: "task" }, task_message: { icon: CornerDownRightIcon, kind: "task" },
   task_cancel: { icon: BanIcon, kind: "task" }, task_done: { icon: ListChecksIcon, kind: "task" }, task_needs_owner: { icon: ListChecksIcon, kind: "task" }, task_status: { icon: ListChecksIcon, kind: "taskCheck" },
   send_message: { icon: SendIcon, kind: "message" }, edit_message: { icon: SendIcon, kind: "message" }, unsend_message: { icon: SendIcon, kind: "message" },
-  main_notify: { icon: SendIcon, kind: "message" }, rename_group_chat: { icon: SendIcon, kind: "message" }, react_to_message: { icon: SmilePlusIcon, kind: "reaction" },
+  main_notify: { icon: SendIcon, kind: "letter" }, project_message: { icon: SendIcon, kind: "letter" }, rename_group_chat: { icon: SendIcon, kind: "message" }, react_to_message: { icon: SmilePlusIcon, kind: "reaction" },
   list_sessions: { icon: ListIcon, kind: "lookup" }, list_people: { icon: UserRoundIcon, kind: "lookup" },
   todo_add: { icon: CircleCheckIcon, kind: "todo" }, todo_resolve: { icon: CircleCheckIcon, kind: "todo" }, todo_list: { icon: CircleCheckIcon, kind: "lookup" },
   schedule_create: { icon: CalendarClockIcon, kind: "schedule" }, schedule_remove: { icon: CalendarClockIcon, kind: "schedule" },
@@ -88,6 +87,7 @@ export function activityIcon(row: Pick<ToolRow, "activity" | "result">): LucideI
 }
 export function activityKind(row: Pick<ToolRow, "activity" | "result">): ActivityKind | undefined {
   const activity = knownActivity(row);
+  if (sentLetter(row)) return "message";
   return activity ? KINDS[activity.kind].kind : undefined;
 }
 
@@ -104,6 +104,7 @@ export function activityKindText(kind: ActivityKind, count: number): string {
     case "task": return t("activity:kind.task");
     case "taskCheck": return t("activity:kind.taskCheck");
     case "message": return t("activity:kind.message");
+    case "letter": return t("activity:kind.letter");
     case "reaction": return t("activity:kind.reaction");
     case "memory": return t("activity:kind.memory");
     case "memoryRead": return t("activity:kind.memoryRead");

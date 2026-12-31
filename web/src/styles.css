@@ -435,6 +435,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown.letter-text :is(h1, h2, h3, h4, h5, h6) { @apply mt-2 mb-1 font-sans text-[1em] font-semibold; }
   .markdown.letter-text > :first-child { @apply mt-0; }
   .markdown.letter-text > :last-child { @apply mb-0; }
+  /* A line clamp counts no line of a code block or a table: three lines of text and the two gaps between them, at most. */
+  .markdown.letter-cut { max-height: calc(3lh + 0.75rem); }
+  /* No ellipsis where those are cut: the last line fades out. */
+  .markdown.letter-cut[data-long]:has([data-slot="code-block"], table) { mask-image: linear-gradient(to top, transparent, black 1.5lh); }
+  .markdown.letter-text > [data-slot="code-block"] { @apply my-1.5!; }
+  .markdown.letter-text > [data-slot="code-block"]:first-child { @apply mt-0!; }
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown p, .markdown ul, .markdown ol { @apply my-3; }

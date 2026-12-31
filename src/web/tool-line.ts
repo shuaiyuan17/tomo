@@ -7,6 +7,9 @@ import type { activity as catalog } from "../i18n/catalogs/en/activity.js";
  * daemon, so it takes its translator and imports nothing but types.
  */
 
+/** What pruning leaves in place of a result (lcm/prune-tools.ts). */
+export const isPruned = (output: string): boolean => /^\[pruned — [^\]\n]*\]$/.test(output);
+
 // i18n-dynamic: activity:line.*
 /** A translator of the `activity` namespace, on either side. */
 export type ActivityT = (key: `activity:line.${keyof typeof catalog.line}`, values?: Record<string, unknown>) => string;
@@ -43,12 +46,12 @@ export function activityTitle(activity: ToolActivity, outcome: ToolOutcome | und
     case "task_needs_owner": return t("activity:line.taskNeedsOwner", { id: activity.id });
     case "task_status": return activity.id ? t("activity:line.taskStatusOne", { id: activity.id }) : t("activity:line.taskStatusAll");
     case "main_notify": return t("activity:line.toMain");
+    // No claim that it went: the call shows as this while it runs and when it failed.
+    case "project_message": {
+      const name = outcome?.to?.title ?? activity.target;
+      return name ? t("activity:line.toProjectNamed", { name }) : t("activity:line.toProject");
+    }
     case "send_message": {
-      // No claim that it went: the call shows as this while it runs and when it failed.
-      if (activity.project) {
-        const name = outcome?.to?.title ?? activity.target;
-        return name ? t("activity:line.toProjectNamed", { name }) : t("activity:line.toProject");
-      }
       const you = activity.target.startsWith("dm:");
       const name = { name: activity.target };
       return activity.mode === "delegate" ? (you ? t("activity:line.delegateYou") : t("activity:line.delegateTo", name))

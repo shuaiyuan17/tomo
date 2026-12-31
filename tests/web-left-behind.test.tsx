@@ -67,7 +67,7 @@ afterEach(async () => { publishSubsessions([], false); await i18n.changeLanguage
 
 describe("LeftBehind: what was written to another conversation", () => {
   const note = (id: string, text: string, result?: Result | null) => call(id, { kind: "main_notify", text, chars: text.length }, result);
-  const toProject = (id: string, targetId: string, result?: Result | null) => call(id, { kind: "send_message", project: true, mode: "direct", target: "", targetId, text: "Only places with a kitchen.", chars: 27 }, result);
+  const toProject = (id: string, targetId: string, result?: Result | null) => call(id, { kind: "project_message", targetId, text: "Only places with a kitchen.", chars: 27 }, result);
   const space = (id: string, title: string) => ({ id, title, kind: "space", project: true }) as ActivityEnv["sessions"][number];
   const sessions = [space("p", "Launch party"), space("k", "Kitchen remodel")];
   const ends = (html: string) => ["from", "to"].map((end) => new RegExp(`data-slot="letter-${end}"[^>]*>([^<]*)<`).exec(html)?.[1]);
@@ -85,6 +85,9 @@ describe("LeftBehind: what was written to another conversation", () => {
     const env = { sessions, sessionId: "dm", ownerConversation: true };
     expect(ends(show([toProject("m", "p")], { env }))).toEqual(["Main conversation", "Launch party"]);
     expect(ends(show([toProject("m", "gone")], { env }))).toEqual(["Main conversation", "A project"]);
+  });
+  it("says when it was written", () => {
+    expect(show([note("n", "Done.")])).toContain(`<time dateTime="${new Date(1_000).toISOString()}"`);
   });
   it("stays open once opened, whichever element draws it: a turn being recorded draws it anew", () => {
     const long = ["a", "b", "c", "d"].join("\n");

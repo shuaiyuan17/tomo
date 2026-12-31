@@ -88,3 +88,12 @@ it("renders the markdown the main conversation wrote, in the letter's own size, 
   expect(text.querySelector("img")).toBeNull();
   expect(text.className).toMatch(/\bletter-text\b/);
 });
+
+it("shows a message that is HTML alone as it was written, never an empty letter", async () => {
+  const text = () => host.querySelector('[data-slot="letter-text"]')!;
+  await shown(record({ fromMain: true, content: "<b></b>\n<!-- later -->" }));
+  expect(text().textContent).toBe("<b></b>\n<!-- later -->");
+  expect(text().querySelector("b")).toBeNull();
+  await shown(record({ fromMain: true, content: "**Kitchens** only" }));
+  expect(text().innerHTML).toBe("<p><strong>Kitchens</strong> only</p>");
+});

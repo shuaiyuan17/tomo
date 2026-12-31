@@ -327,7 +327,7 @@ export const LeftBehind = memo(function LeftBehind({ block, running, under, ente
     {letters.map(({ row, sent }, i) => {
       const key = `left:${row.toolUseId}`;
       return <div key={row.toolUseId} data-left-letter className={cn((i > 0 || items.length > 0) && "mt-4", entering?.has(callKey(row)) && "motion-enter")}>
-        <Letter from="here" to={sent.kind === "main_notify" ? "main" : row.result?.outcome?.to ?? { title: sent.target, sessionId: sent.targetId ?? "" }}
+        <Letter from="here" to={sent.kind === "main_notify" ? "main" : row.result?.outcome?.to ?? { title: sent.target ?? "", sessionId: sent.targetId ?? "" }}
           text={sent.text} at={row.ts} open={choices[key] ?? false} onOpen={(open) => onChoice(key, open)} /></div>;
     })}
   </div>;

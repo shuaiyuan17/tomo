@@ -320,6 +320,7 @@ describe("a note or an answer that was left is not lost", () => {
     const tool = mainNotifyTool(off, PROJECT) as unknown as SdkTool;
     const said = await tool.handler({ text: "Merge PR 12.", wake: true }, OWN_THREAD_CALL);
     expect(said.content[0]!.text).toBe("Left. It did not wake the main conversation: nothing wakes it while background tasks are turned off, so it is read on its next turn, when the owner next writes there.");
+    expect(toolOutcome("mcp__tomo-internal__main_notify", said.content[0]!.text)).toEqual({});
     expect(wakes).toEqual([]);
     // Left all the same, for the main conversation's next turn, and it spent no wake.
     expect(notesOf(DM).filter((n) => n.includes('type="project-note"'))).toHaveLength(1);

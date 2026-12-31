@@ -191,16 +191,18 @@ describe("what a turn left behind goes under everything else it put out", () => 
 
 describe("what is written to another conversation", () => {
   const u1 = msg("u1", "user", 100);
-  const wrote = (id: string, ts: number, result: "sent" | "failed" | "pruned" | "none"): SubagentItem[] => {
+  const wrote = (id: string, ts: number, result: "sent" | "failed" | "pruned" | "unread" | "empty" | "none"): SubagentItem[] => {
     const [tool, out] = call(id, "mcp__tomo-internal__main_notify", ts, result !== "none");
     return [{ ...tool, activity: { kind: "main_notify", text: "Is Saturday free?", chars: 17 } } as SubagentItem,
-      ...(out ? [{ ...out, isError: result === "failed", ...(result === "sent" ? { outcome: {} } : {}) } as SubagentItem] : [])];
+      ...(out ? [{ ...out, isError: result === "failed", output: { pruned: "[pruned — 1,204 chars from mcp__tomo-internal__main_notify]", unread: "Something new.", empty: "" }[result as string] ?? "Left.", ...(result === "sent" ? { outcome: {} } : {}) } as SubagentItem] : [])];
   };
-  it("stands under the reply of its turn once it went, a pruned result too; one that failed, or has no result, stays a step", () => {
+  it("stands under the reply of its turn once it went, a pruned result too; one that failed, has no result or one the page cannot read stays a step", () => {
     const placed = (result: Parameters<typeof wrote>[2]) => shape(interleave([u1, msg("a1", "assistant", 300)], wrote("n1", 200, result)));
     expect(placed("sent")).toEqual(["u1", "a1", "left:left:n1", "|"]);
     expect(placed("pruned")).toEqual(["u1", "a1", "left:left:n1", "|"]);
     expect(placed("failed")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
+    expect(placed("unread")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
+    expect(placed("empty")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
     expect(placed("none")).toEqual(["u1", "tool:call:n1", "a1", "|"]);
     // The same while the turn runs.
     expect(shape(interleave([u1], wrote("n1", 200, "sent")))).toEqual(["u1", "|", "left:left:n1"]);

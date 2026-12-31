@@ -65,6 +65,7 @@ export const activity = {
     task_one: "worked with a task", task_other: "worked with {{count}} tasks",
     taskCheck_one: "checked a task", taskCheck_other: "checked tasks {{count}} times",
     message_one: "sent a message", message_other: "sent {{count}} messages",
+    letter_one: "tried to write to another conversation", letter_other: "tried to write to other conversations {{count}} times",
     reaction_one: "reacted to a message", reaction_other: "reacted to {{count}} messages",
     todo_one: "updated a to-do", todo_other: "updated {{count}} to-dos",
     schedule_one: "changed a scheduled task", schedule_other: "changed {{count}} scheduled tasks",

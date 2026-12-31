@@ -1,6 +1,6 @@
 /** The Tasks rail: running tasks, the task view's states, and upcoming scheduled jobs. */
 export const tasks = {
-  heading: "Tasks", close: "Close tasks", closeTitle: "Close", view: "The task view", list: "Task list",
+  heading: "Tasks", close: "Close tasks", closeTitle: "Close", view: "The task view", list: "Task list", groupCount_one: "{{n}} item", groupCount_other: "{{n}} items",
   watchers: "Show watchers", watchersCount_one: "Show watchers ({{count}})", watchersCount_other: "Show watchers ({{count}})",
   empty: "Nothing running in the background.",
   shellTitle: "{{label}}\n\n{{command}}\n\nOpen to see the full command", untitled: "Untitled task",

@@ -25,7 +25,8 @@ import { PullRequestSummary } from "./pull-requests.js";
 import { plainWords } from "./left-facts.js";
 import { RowCard, hasRoomBeside, useCardOpen } from "./row-card.js";
 import { AgentMark, CloudMark } from "./model-badge.js";
-import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
+import { FoldingGroup, useGroupClosed, type GroupFold } from "./rail-group.js";
+import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
 
 const loadSubagentView = chunk(() => import("./subagent-view.js"));
@@ -58,6 +59,9 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
   /** Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
+  const [askingClosed, closeAsking] = useGroupClosed("asking");
+  const [workingClosed, closeWorking] = useGroupClosed("working");
+  const [doneClosed, closeDone] = useGroupClosed("done");
   const today = useToday();
   // As for a task: a sub-session that leaves the list (archived) keeps its last copy while open.
   const lastSub = useRef<WebSubsession | undefined>(undefined);
@@ -81,15 +85,24 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const doneIds = useMemo(() => done.map(subsessionKey), [done]);
   const membership = [askingIds, workingIds, doneIds].map((ids) => ids.join(" ")).join("|");
   const fresh = { asking: useAppeared(askingIds, "asking", listed, { anywhere: true }), working: useAppeared(workingIds, "working", listed, { anywhere: true }), done: useAppeared(doneIds, "done", listed, { anywhere: true }) };
-  // A row that changed group is not also left behind to close up where it was.
-  const drawnElsewhere = useMemo(() => new Set([...askingIds, ...workingIds, ...doneIds, ...(showEarlier ? earlier.map(subsessionKey) : [])]), [askingIds, workingIds, doneIds, earlier, showEarlier]);
+  // A row that changed group is not also left behind to close up where it was, but where its new group is closed: then that is all there is to see of it.
+  const drawnElsewhere = useMemo(() => new Set([...(askingClosed ? [] : askingIds), ...(workingClosed ? [] : workingIds), ...(doneClosed ? [] : [...doneIds, ...(showEarlier ? earlier.map(subsessionKey) : [])])]),
+    [askingIds, workingIds, doneIds, earlier, showEarlier, askingClosed, workingClosed, doneClosed]);
   const kept = (rows: Array<{ item: WebSubsession; exiting: boolean }>) => rows.filter(({ item, exiting }) => !(exiting && drawnElsewhere.has(item.id)));
   const shown = { asking: kept(useExiting(asking, subsessionKey)), working: kept(useExiting(working, subsessionKey)), done: kept(useExiting(done, subsessionKey)) };
   const { working: workingRows, done: doneRows } = useMemo(() => railTaskRows(view.groups), [view.groups]);
-  const workingLines = useShownRows(workingRows, "rail-working", doneRows);
-  const doneLines = useShownRows(doneRows, "rail-done", workingRows);
-  /** Where a row is drawn now: its own button, or the fold it is in ("N earlier" too). */
+  const workingLines = useShownRows(workingRows, "rail-working", doneClosed ? [] : doneRows);
+  const doneLines = useShownRows(doneRows, "rail-done", workingClosed ? [] : workingRows);
+  const folds = {
+    asking: { closed: askingClosed, onClosed: closeAsking, count: asking.length },
+    working: { closed: workingClosed, onClosed: closeWorking, count: working.length + workingRows.length },
+    done: { closed: doneClosed, onClosed: closeDone, count: done.length + earlier.length + doneRows.reduce((sum, row) => sum + (row.folded?.length ?? 1), 0) },
+  } satisfies Record<string, GroupFold>;
+  /** Where a row is drawn now: its own button, or the fold it is in ("N earlier" too), or the heading of its group while that is closed. */
   const findRow = (id: string) => {
+    const has = (subs: WebSubsession[], rows: PlacedRow[]) => subs.some((task) => subRailKey(task) === id) || rows.some((row) => (row.folded ?? [row.task]).some((task) => railKey(task) === id));
+    const group = has(asking, []) ? "asking" : has(working, workingRows) ? "working" : has([...done, ...earlier], doneRows) ? "done" : undefined;
+    if (group && folds[group].closed) return document.querySelector<HTMLElement>(`[data-rail-toggle="${group}"]`);
     const button = (attribute: string, value: string) => document.querySelector<HTMLElement>(`:not(.motion-exit) > button[${attribute}="${CSS.escape(value)}"]`);
     const commands = doneRows.find((row) => row.folded?.some((task) => railKey(task) === id));
     const fold = commands ? foldIdOf(commands) : earlier.some((task) => subRailKey(task) === id) ? EARLIER : undefined;
@@ -156,10 +169,10 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
           </EmptyHeader>
         </Empty>
           : <>
-            <RailGroup id="asking" label={t("subsession.asking")} shown={shown.asking.length > 0}>{cards(shown.asking, fresh.asking)}</RailGroup>
-            <RailGroup id="working" label={t("subsession.working")} shown={shown.working.length + workingLines.length > 0}
+            <RailGroup id="asking" label={t("subsession.asking")} fold={folds.asking} asks shown={shown.asking.length > 0}>{cards(shown.asking, fresh.asking)}</RailGroup>
+            <RailGroup id="working" label={t("subsession.working")} fold={folds.working} shown={shown.working.length + workingLines.length > 0}
               after={<TaskRows lines={workingLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />}>{cards(shown.working, fresh.working)}</RailGroup>
-            <RailGroup id="done" label={t("subsession.done")} shown={shown.done.length + doneLines.length + earlier.length > 0}
+            <RailGroup id="done" label={t("subsession.done")} fold={folds.done} shown={shown.done.length + doneLines.length + earlier.length > 0}
               after={<><TaskRows lines={doneLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />
                 {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-rail-fold={EARLIER} data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                   className={FOLD_ROW}>
@@ -178,14 +191,15 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
 /**
  * One of the rail's three groups, by state: "Needs you", "Working", "Done". Under its label the tasks in it,
  * then (`after`) the subagents and commands in that state and, under "Done", the fold of earlier days. A group
- * with nothing in it is not drawn, label and all.
+ * with nothing in it is not drawn, label and all; a closed one goes with its last row, not once that has closed up.
  */
-function RailGroup({ id, label, shown, children, after }: { id: "asking" | "working" | "done"; label: string; shown: boolean; children: ReactNode[]; after?: ReactNode }) {
-  if (!shown) return null;
+function RailGroup({ id, label, fold, asks, shown, children, after }: { id: "asking" | "working" | "done"; label: string; fold: GroupFold; asks?: boolean; shown: boolean; children: ReactNode[]; after?: ReactNode }) {
+  if (fold.closed ? fold.count === 0 : !shown) return null;
   return <div role="group" aria-labelledby={`rail-group-${id}`} className="[&+&]:mt-4" data-testid={`subsessions-${id}`}>
-    <p id={`rail-group-${id}`} data-rail-group className={cn(RAIL_HEADING, "truncate px-2.5")}>{label}</p>
-    {children.length > 0 && <ul className="m-0 list-none space-y-0.5 p-0">{children}</ul>}
-    {after}
+    <FoldingGroup id={id} label={label} fold={fold} asks={asks}>
+      {children.length > 0 && <ul className="m-0 list-none space-y-0.5 p-0">{children}</ul>}
+      {after}
+    </FoldingGroup>
   </div>;
 }
 

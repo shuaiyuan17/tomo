@@ -3,9 +3,8 @@ import { CalendarClock, ChevronRight, Repeat } from "lucide-react";
 import type { WebCronJob } from "../../src/web/protocol.js";
 import { isTaskSessionKey } from "../../src/sessions/keys.js";
 import { Button } from "@/components/ui/button";
-import { formatUntil, upcomingJobs } from "./scheduled.js";
-import { cn } from "@/lib/utils";
-import { RAIL_HEADING } from "./rail-scroll.js";
+import { SCHEDULED_LIMIT, formatUntil, upcomingJobs } from "./scheduled.js";
+import { FoldingGroup, useGroupClosed } from "./rail-group.js";
 import { cronJobHash, useResource } from "./study-data.js";
 import { useTranslation } from "./i18n/index.js";
 
@@ -33,11 +32,12 @@ export const ScheduledSection = memo(function ScheduledSection({ revision, onNav
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, []);
   const [resource] = useResource<{ jobs: WebCronJob[] }>("/cron", revision + tick);
-  const jobs = useMemo(() => (resource.state === "ready" ? upcomingJobs(resource.value.jobs) : []), [resource]);
+  const all = useMemo(() => (resource.state === "ready" ? upcomingJobs(resource.value.jobs, Infinity) : []), [resource]);
+  const jobs = all.slice(0, SCHEDULED_LIMIT);
+  const [closed, setClosed] = useGroupClosed("scheduled");
   if (!jobs.length) return null;
   const go = (hash: string) => { window.location.hash = hash; onNavigate?.(); };
-  return <section className="mt-4 pr-2.5" aria-labelledby="scheduled-heading">
-    <h3 id="scheduled-heading" className={cn(RAIL_HEADING, "px-2.5")}>{t("scheduled.heading")}</h3>
+  return <section className="mt-4" aria-labelledby="rail-group-scheduled"><FoldingGroup id="scheduled" label={t("scheduled.heading")} fold={{ closed, onClosed: setClosed, count: all.length }}><div className="pr-2.5">
     <ul className="m-0 list-none space-y-0.5 p-0">{jobs.map((job) => {
       const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
       const Icon = oneShot ? CalendarClock : Repeat;
@@ -55,5 +55,5 @@ export const ScheduledSection = memo(function ScheduledSection({ revision, onNav
     })}</ul>
     <Button variant="quiet" size="sm" onClick={() => go("#study/cron")}
       className="mt-1 gap-1 px-2.5 text-meta">{t("scheduled.viewAll")}<ChevronRight className="size-3.5" /></Button>
-  </section>;
+  </div></FoldingGroup></section>;
 });

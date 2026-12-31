@@ -29,7 +29,7 @@ const draw = (tasks: WebTask[], subs: WebSubsession[] = []) => act(async () => r
 const taskRow = (id: string) => host.querySelector<HTMLElement>(`[data-task-row="${id}"]`);
 const subRow = (id: string) => host.querySelector<HTMLElement>(`[data-subsession-row="${id}"] > button`);
 const list = () => host.querySelector<HTMLElement>('[aria-label="Task list"]');
-const fold = () => host.querySelector<HTMLElement>('[data-testid="subsessions-done"] button[aria-expanded]');
+const fold = () => host.querySelector<HTMLElement>('[data-testid="subsessions-done"] button[data-rail-fold]');
 const backButton = () => [...host.querySelectorAll<HTMLElement>("button")].find((button) => button.getAttribute("aria-label") === "Back to tasks" && !button.closest(".hidden"));
 /** Opens a row as the keyboard does, and waits for its view (a lazy chunk). */
 const open = async (row: HTMLElement) => {
@@ -200,5 +200,83 @@ describe("the topbar's number", () => {
     expect(taskRow("w")).not.toBeNull();
     await act(async () => setRail(false));
     expect(number).toBe(4);
+  });
+});
+
+describe("a group's heading", () => {
+  beforeEach(() => localStorage.clear());
+  const heading = (id: string) => host.querySelector<HTMLElement>(`[data-rail-toggle="${id}"]`);
+  const toggle = (id: string) => act(async () => heading(id)!.click());
+  const asks = (id: string) => sub(id, { status: "waiting", waitingOn: "owner", working: false });
+  const ended = (id: string) => sub(id, { status: "finished", working: false, endedAt: Date.now() });
+  /** A box that is closing is still drawn, but out of reach. */
+  const inReach = (el: HTMLElement | null) => !!el && !el.closest("[inert]");
+  const counted = (id: string) => heading(id)!.querySelector("[data-rail-count]")?.textContent;
+
+  it("opens and closes what is under it; closed, it says how many are in it, those in folds too", async () => {
+    await draw([command("c1", over), command("c2", over)], [sub("s1"), ended("s2"), sub("s3", { status: "finished", working: false, endedAt: 1, lastActivityAt: 1 })]);
+    for (const id of ["working", "done"]) { expect(heading(id)!.getAttribute("aria-expanded")).toBe("true"); expect(counted(id)).toBeUndefined(); }
+    await toggle("done");
+    expect(heading("done")!.getAttribute("aria-expanded")).toBe("false");
+    expect(counted("done")).toBe("4");
+    expect(heading("done")!.textContent).toContain("4 items");
+    await vi.waitFor(() => expect(inReach(subRow("s2"))).toBe(false));
+    // The other group is as it was.
+    expect(heading("working")!.getAttribute("aria-expanded")).toBe("true");
+    expect(inReach(subRow("s1"))).toBe(true);
+    await toggle("done");
+    expect(inReach(subRow("s2"))).toBe(true);
+  });
+
+  it("stays closed in this browser, in a rail opened again", async () => {
+    await draw([], [sub("s1"), ended("s2")]);
+    await toggle("done");
+    act(() => root.unmount()); root = createRoot(host);
+    await draw([], [sub("s1"), ended("s2")]);
+    expect(subRow("s2")).toBeNull();
+    expect(subRow("s1")).not.toBeNull();
+    expect(counted("done")).toBe("1");
+  });
+
+  it("closed over tasks that ask, keeps their mark and counts a new one, without opening", async () => {
+    await draw([], [asks("s1"), sub("s2")]);
+    await toggle("asking");
+    await draw([], [asks("s1"), asks("s2")]);
+    expect(heading("asking")!.getAttribute("aria-expanded")).toBe("false");
+    expect(counted("asking")).toBe("2");
+    expect(heading("asking")!.querySelector('[data-status-mark="needsYou"]')).not.toBeNull();
+    expect(heading("asking")!.querySelector("[data-rail-count]")!.className).toContain("text-warn");
+    // Nobody left to ask: no heading over nothing.
+    await draw([], [sub("s1"), sub("s2")]);
+    expect(heading("asking")).toBeNull();
+  });
+
+  it("has the keyboard when the row it was on goes into a closed group", async () => {
+    await draw([agentTask("a1")], [sub("s1"), sub("s2"), ended("s9")]);
+    await toggle("done");
+    subRow("s1")!.focus();
+    await draw([agentTask("a1")], [ended("s1"), sub("s2"), ended("s9")]);
+    expect(document.activeElement).toBe(heading("done"));
+    // It closes up where it was: its new place shows nothing of it.
+    expect(subRow("s1")!.closest(".motion-exit")).not.toBeNull();
+    taskRow("a1")!.focus();
+    await draw([agentTask("a1", over)], [ended("s1"), sub("s2"), ended("s9")]);
+    expect(document.activeElement).toBe(heading("done"));
+    expect(heading("done")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("has the keyboard on Back from a task whose row it hides", async () => {
+    localStorage.setItem("tomo-tasks-closed-done", "1");
+    let openSub: (id: string | undefined) => void = () => {};
+    function Page() {
+      const [opened, setOpened] = useState<string | undefined>("s1");
+      openSub = setOpened;
+      return <TasksPanel tasks={[]} sessions={sessions} subsessions={{ tasks: [ended("s1")], revision: 1 }} openedSub={opened} onOpenSub={openSub} />;
+    }
+    await act(async () => root.render(<Page />));
+    await vi.waitFor(() => expect(backButton()).toBeDefined());
+    await back();
+    expect(document.activeElement).toBe(heading("done"));
+    expect(subRow("s1")).toBeNull();
   });
 });

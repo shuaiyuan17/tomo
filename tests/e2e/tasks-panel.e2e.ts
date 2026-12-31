@@ -168,6 +168,8 @@ it("a row is two lines however long its title and its step: the time ends the ti
       timeAfterTitle: c.left >= t.right, timeOnTitleLine: Math.abs((c.top + c.bottom) / 2 - (t.top + t.bottom) / 2) <= 1.5, timeEnd: b.right - c.right, timeWhole: time.scrollWidth <= Math.ceil(c.width),
       metaUnder: m.top >= t.bottom, metaSize: parseFloat(getComputedStyle(meta).fontSize), titleSize: parseFloat(getComputedStyle(title).fontSize) };
   };
+  // (The fade is a scroll timeline, which the row has from the frame after it is drawn.)
+  await browserExpect.poll(async () => (await button.evaluate(measure)).titleFaded).toBe(true);
   const box = await button.evaluate(measure);
   expect(box).toEqual({ height: 53, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, ellipsis: false,
     timeAfterTitle: true, timeOnTitleLine: true, timeEnd: 10, timeWhole: true, metaUnder: true, metaSize: 11, titleSize: 13 });

@@ -138,7 +138,7 @@ it("lists the groups' sub-sessions with the owner's, each ending with its group'
   await browserExpect(rail().getByTestId("subsessions-working").locator('[data-subsession-row="s1"]')).toBeVisible();
   // The groups' work is in the same list, in sight, nothing folded.
   const groups = rail().getByTestId("subsessions-working");
-  await browserExpect(groups.locator("[aria-expanded]")).toHaveCount(0);
+  await browserExpect(groups.locator("[data-rail-fold]")).toHaveCount(0);
   await browserExpect(groups.locator("[data-subsession-row]")).toHaveCount(3);
   await browserExpect(rail().locator('[data-subsession-row="s1"] [data-row-group]')).toHaveCount(0);
   const other = groups.locator('[data-subsession-row="s2"]');
@@ -1541,7 +1541,7 @@ it("a row's card comes up beside it under the pointer and under the keyboard, wi
   await away();
 
   // Focus handed back to the row after a click is not the keyboard's: no card.
-  await rail().getByText("Needs you", { exact: true }).first().click();
+  await rail().getByRole("heading", { name: "Tasks", exact: true }).click();
   await asking.evaluate((button: HTMLElement) => button.focus());
   await browserExpect(asking).toBeFocused();
   await page.waitForTimeout(600); // wait-ok: longer than the card waits before it opens
@@ -1775,4 +1775,52 @@ it("a report's line leads to that report while another, a long one, is open at t
     expect(down).toBeLessThan(10);
     await view.turnTo("Conversation");
   }
+});
+
+it("a group's heading opens and closes it, by keyboard too: closed, it says how many are in it, stays so after a reload, and takes the keyboard of a row that goes into it", async () => {
+  const store = (agent.subsessions as unknown as { store: { transition: (id: string, e: string, o: object) => { ok: boolean } } }).store;
+  for (const title of ["Sort the seed list", "Label the trays", "Draft the planting notes"]) expect(agent.subsessions!.spawn("dm:owner", { title, brief: "b" }).ok).toBe(true);
+  expect(store.transition("s1", "finish", { expectFrom: ["queued", "active"] }).ok).toBe(true);
+  channel.publishSubsessionsChanged();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  // By id: over the page, on a phone, the rail is a dialog.
+  const list = page.locator("#tasks-rail");
+  const heading = (name: RegExp) => list.getByRole("heading", { name }).getByRole("button");
+  const row = (id: string) => list.locator(`[data-subsession-row="${id}"]`);
+  const done = heading(/^Done/), working = heading(/^Working/);
+  await browserExpect(done).toHaveAccessibleName("Done 1 item");
+  await browserExpect(done).toHaveAttribute("aria-expanded", "true");
+  await browserExpect(row("s1")).toBeVisible();
+  const open = await settledBox(done);
+  await done.focus();
+  await page.keyboard.press("Enter");
+  await browserExpect(done).toHaveAttribute("aria-expanded", "false");
+  await browserExpect(row("s1")).toHaveCount(0);
+  await browserExpect(done.locator("[data-rail-count]")).toHaveText("1");
+  await browserExpect(done).toBeFocused();
+  // The heading does not move under the pointer, and is as tall as it was.
+  expect(await settledBox(done)).toEqual(open);
+
+  // The row the keyboard is on ends, and goes under the closed heading: the keyboard goes there, and nothing opens.
+  await browserExpect.poll(() => agent.subsessions!.get("s2")?.status).toBe("active");
+  await row("s2").getByRole("button").focus();
+  expect(store.transition("s2", "finish", { expectFrom: ["active"] }).ok).toBe(true);
+  channel.publishSubsessionsChanged();
+  await browserExpect(done.locator("[data-rail-count]")).toHaveText("2");
+  await browserExpect(done).toBeFocused();
+  await browserExpect(row("s2")).toHaveCount(0);
+  await browserExpect(row("s3")).toBeVisible();
+
+  await page.reload();
+  await browserExpect(done).toHaveAttribute("aria-expanded", "false");
+  await browserExpect(working).toHaveAttribute("aria-expanded", "true");
+  await browserExpect(row("s3")).toBeVisible();
+  await browserExpect(row("s1")).toHaveCount(0);
+  // On a phone it is as easy to press as the header's buttons.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await browserExpect(list).toHaveAttribute("role", "dialog");
+  expect((await settledBox(done)).height).toBeGreaterThanOrEqual(40);
+  await done.click();
+  await browserExpect(row("s1")).toBeVisible();
+  await browserExpect(row("s2")).toBeVisible();
 });

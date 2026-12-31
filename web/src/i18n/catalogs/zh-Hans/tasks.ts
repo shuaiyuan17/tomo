@@ -2,7 +2,7 @@ import type { Translation } from "../../../../../src/i18n/catalog.js";
 import type { tasks as en } from "../en/tasks.js";
 
 export const tasks = {
-  heading: "任务", close: "关闭任务", closeTitle: "关闭", view: "任务详情", list: "任务列表",
+  heading: "任务", close: "关闭任务", closeTitle: "关闭", view: "任务详情", list: "任务列表", groupCount_other: "{{n}} 项",
   watchers: "显示监视任务", watchersCount_other: "显示监视任务（{{count}}）",
   empty: "后台没有在运行的任务。",
   shellTitle: "{{label}}\n\n{{command}}\n\n打开查看完整命令", untitled: "未命名任务",

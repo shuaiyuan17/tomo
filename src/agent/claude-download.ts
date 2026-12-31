@@ -11,17 +11,21 @@ import { ownerT } from "../i18n/index.js";
 import { errorDetail } from "../i18n/error-detail.js";
 import { log } from "../logger.js";
 import { watchBus } from "../watch/bus.js";
-import { claudeInstalledAt, installClaude, otherClaudeVersions } from "./claude-install.js";
+import { ClaudeInstallError, claudeInstalledAt, installClaude, otherClaudeVersions } from "./claude-install.js";
 import { downloadedClaude } from "./claude-login.js";
 import type { SessionQueue } from "./session-queue.js";
 
 const FIRST_RETRY_MS = 60_000;
 const LAST_RETRY_MS = 60 * 60_000;
+/** How soon a waiting turn sees that its session was put on the other runtime. */
+const RECHECK_MS = 1000;
 
 export interface ClaudeDownloadDeps {
   sessionQueue: Pick<SessionQueue, "gate">;
   /** False for a session on the other runtime, whose turns do not wait. */
   needsClaude: (sessionKey: string) => boolean;
+  /** The session the notices go to; they are left out while it does not need Claude. */
+  ownerKey: () => string | undefined;
   notifyOwner: (text: OwnerText) => Promise<boolean>;
   /** The program's path when it is one Tomo downloads. */
   path?: () => string | undefined;
@@ -30,6 +34,7 @@ export interface ClaudeDownloadDeps {
 
 export class ClaudeDownload {
   private readonly stopped = new AbortController();
+  private open?: Promise<void>;
   private opened?: () => void;
   private unsubscribe?: () => void;
 
@@ -41,8 +46,13 @@ export class ClaudeDownload {
     if (path === undefined) return;
     this.dropOldVersionsOnceItWorks(path);
     if (claudeInstalledAt(path)) return;
-    const open = new Promise<void>((resolve) => { this.opened = resolve; });
-    this.deps.sessionQueue.gate = (key) => (this.deps.needsClaude(key) ? open : undefined);
+    this.open = new Promise<void>((resolve) => { this.opened = resolve; });
+    this.deps.sessionQueue.gate = (key) => (this.holds(key) ? this.wait(key) : undefined);
+  }
+
+  /** A turn on the key would wait now. */
+  holds(key: string): boolean {
+    return this.open !== undefined && this.deps.needsClaude(key);
   }
 
   /** Once a notice can reach the owner: download it, trying again until it is there. Resolves when it is, or on `stop()`. */
@@ -52,7 +62,7 @@ export class ClaudeDownload {
     const install = this.deps.install ?? ((stop: AbortSignal) => installClaude({ signal: stop }));
     const t = ownerT("notices");
     const announced = this.tell(t("claudeDownload.started"));
-    let toldReason: string | undefined;
+    let toldKind: string | undefined;
     for (let wait = FIRST_RETRY_MS; ; wait = Math.min(wait * 2, LAST_RETRY_MS)) {
       try {
         await install(signal);
@@ -61,21 +71,45 @@ export class ClaudeDownload {
         if (signal.aborted) return;
         log.error({ err, retryInMs: wait }, "Claude Code could not be downloaded; turns wait");
         const reason = errorDetail(err);
+        // By kind: the same trouble may name another address each time.
+        const kind = err instanceof ClaudeInstallError ? err.failure.kind : reason;
         await announced;
         // Offline, the notice may not go out either: said again until it does.
-        if (reason !== toldReason && await this.tell(t("claudeDownload.failed", { reason }))) toldReason = reason;
+        if (kind !== toldKind && await this.tell(t("claudeDownload.failed", { reason }))) toldKind = kind;
       }
       await this.pause(wait);
       if (signal.aborted) return;
     }
+    // Stopped as it finished: a turn let go now would start, and be cut short.
+    if (signal.aborted) return;
     log.info("Claude Code downloaded and checked; turns go on");
-    this.deps.sessionQueue.gate = undefined;
-    this.opened();
+    this.release();
   }
 
+  /** Ends the download; what waits keeps waiting until `release`. */
   stop(): void {
     this.stopped.abort();
     this.unsubscribe?.();
+  }
+
+  /**
+   * Let every waiting turn go. At shutdown only once the live sessions refuse
+   * new turns: a scheduled job is then given back as refused and runs after
+   * the restart; let go earlier it starts, never let go it reads as interrupted.
+   */
+  release(): void {
+    this.deps.sessionQueue.gate = undefined;
+    this.open = undefined;
+    this.opened?.();
+  }
+
+  private async wait(key: string): Promise<void> {
+    const { open } = this;
+    while (this.holds(key)) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([open, new Promise<void>((resolve) => { timer = setTimeout(resolve, RECHECK_MS); timer.unref(); })]);
+      clearTimeout(timer);
+    }
   }
 
   private pause(ms: number): Promise<void> {
@@ -87,6 +121,8 @@ export class ClaudeDownload {
   }
 
   private async tell(text: OwnerText): Promise<boolean> {
+    const owner = this.deps.ownerKey();
+    if (owner !== undefined && !this.deps.needsClaude(owner)) return false;
     try {
       return await this.deps.notifyOwner(text);
     } catch (err) {

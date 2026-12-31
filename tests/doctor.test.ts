@@ -48,6 +48,14 @@ describe("tomo doctor", () => {
     const checks = await runDoctorChecks(healthy({ privateOpencode: true, ...override }));
     expect(checks.find((c) => c.name === "Claude")).toEqual(line);
   });
+  it("a Claude Code Tomo downloads needs no reinstall", async () => {
+    const claudeAuth = async () => ({ kind: "missing", detail: "ENOENT" }) as const;
+    for (const privateOpencode of [false, true]) {
+      const fix = async (claudeDownloads: boolean) => (await failures(healthy({ claudeAuth, privateOpencode, claudeDownloads }))).find((c) => c.name === "Claude")?.fix;
+      expect(await fix(true)).toBe("Tomo downloads it when it starts, or `tomo login` does");
+      expect(await fix(false)).toBe("Reinstall Tomo: npm install -g tomo-ai");
+    }
+  });
   // Every line, in order, for the setups each check branches on: what the checks say must not move when they are rearranged.
   it.each<[string, Partial<DoctorEnv>]>([
     ["a healthy setup", {}],

@@ -21,7 +21,7 @@ vi.mock("../src/fs-utils.js", async (original) => {
   return { ...real, fsyncFileSync: (path: string) => { real.fsyncFileSync(path); order.onSync?.(path); } };
 });
 
-import { checkClaudeSignature, claudeInstalledAt, claudePinFromLock, installClaude, otherClaudeVersions, type ClaudePin } from "../src/agent/claude-install.js";
+import { checkClaudeSignature, claudeInstalledAt, claudePinFromLock, installClaude, otherClaudeVersions, SIGNED_BY_ANTHROPIC, type ClaudePin } from "../src/agent/claude-install.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf-8"));
@@ -153,6 +153,13 @@ describe("the download", () => {
     expectNothingLeft();
   });
 
+  it("no address answers: the reason is the first one's, not \"AggregateError\"", async () => {
+    const tried = new AggregateError([new Error("connect ETIMEDOUT 192.0.2.1:443"), new Error("connect ENETUNREACH")]);
+    const fetched = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed", { cause: tried }));
+    await expect(install()).rejects.toMatchObject({ failure: { kind: "unreachable", detail: "connect ETIMEDOUT 192.0.2.1:443" } });
+    fetched.mockRestore();
+  });
+
   it("the disk is full: says so, and gives back what it took", async () => {
     signed.mockRejectedValue(Object.assign(new Error("write"), { code: "ENOSPC" }));
     await expect(install()).rejects.toMatchObject({ failure: { kind: "disk_full" } });
@@ -219,6 +226,15 @@ describe.runIf(process.platform === "darwin")("the signature", () => {
 
   it.runIf(existsSync(official))("accepts the program Anthropic published", async () => {
     await checkClaudeSignature(official);
+  });
+
+  // No other program is signed with only one of these wrong, so the requirement itself is what is looked at.
+  it("asks for Anthropic's Team ID", () => {
+    expect(SIGNED_BY_ANTHROPIC.split(" and ")).toContain('certificate leaf[subject.OU] = "Q6L2SF6YDW"');
+  });
+
+  it("asks for Claude Code's identifier", () => {
+    expect(SIGNED_BY_ANTHROPIC.split(" and ")).toContain('identifier "com.anthropic.claude-code"');
   });
 
   it("refuses one signed by somebody else, one signed by nobody, and one that is no program", async () => {

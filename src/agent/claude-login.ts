@@ -339,7 +339,7 @@ export function verifyClaudeLogin(env: NodeJS.ProcessEnv = withoutCredentialEnv(
  */
 export function resolveClaudeExecutable(
   env: NodeJS.ProcessEnv = process.env,
-  resolvePackage: (id: string) => string = (id) => createRequire(import.meta.url).resolve(id),
+  resolvePackage: (id: string) => string = resolveFromSdk,
   exists: (path: string) => boolean = existsSync,
   platform: string = process.platform,
   arch: string = process.arch,
@@ -350,9 +350,14 @@ export function resolveClaudeExecutable(
   return bundledClaude(resolvePackage, exists, platform, arch, isMusl) ?? downloadedClaudePath(platform, arch) ?? "claude";
 }
 
+/** As the SDK looks for its platform package: from its own place, where a nested or linked install may have it out of Tomo's sight. */
+function resolveFromSdk(id: string): string {
+  return createRequire(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")).resolve(id);
+}
+
 /** The binary in the SDK's own package for this platform, when that is installed. */
 function bundledClaude(
-  resolvePackage: (id: string) => string = (id) => createRequire(import.meta.url).resolve(id),
+  resolvePackage: (id: string) => string = resolveFromSdk,
   exists: (path: string) => boolean = existsSync,
   platform: string = process.platform,
   arch: string = process.arch,
@@ -375,10 +380,10 @@ export function downloadedClaude(): string | undefined {
   return bundledClaude() === undefined ? downloadedClaudePath() : undefined;
 }
 
-/** Nothing can run until `installClaude` has. */
+/** What `resolveClaudeExecutable` names is the program Tomo downloads, and `installClaude` has yet to run. */
 export function claudeMissing(): boolean {
-  const path = downloadedClaude();
-  return path !== undefined && !claudeInstalledAt(path);
+  const path = downloadedClaudePath();
+  return path !== undefined && resolveClaudeExecutable() === path && !claudeInstalledAt(path);
 }
 
 /** For every `query()`: the SDK finds its own package's binary by itself, and only that one. */

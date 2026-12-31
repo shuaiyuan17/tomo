@@ -52,6 +52,7 @@ export class Agent {
   private readonly claudeDownload = new ClaudeDownload({
     sessionQueue: this.parts.sessionQueue,
     needsClaude: (key) => !this.parts.runtime.providerModels.sessionOn(key),
+    ownerKey: () => this.parts.router.ownerSessionKey(),
     notifyOwner: (text) => this.notifyOwner(text),
   });
   private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
@@ -271,7 +272,7 @@ export class Agent {
 
   /** `carry`: what this heartbeat says once, kept if a newer one runs in its place (BackgroundTurns.handleContinuity). */
   async handleContinuity(prompt: string, opts?: { carry?: HeartbeatCarry }): Promise<void> {
-    return this.parts.backgroundTurns.handleContinuity(prompt, opts);
+    return this.parts.backgroundTurns.handleContinuity(prompt, { ...opts, skip: (key) => this.claudeDownload.holds(key) });
   }
 
   /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */
@@ -682,7 +683,7 @@ export class Agent {
         // turns still have to flush the blocks they delivered into the
         // transcript. Channels are still alive here, so a block produced
         // during this drain still reaches the user.
-        const turnsSettled = await this.parts.liveSessionManager.stop();
+        const turnsSettled = await this.parts.liveSessionManager.stop().finally(() => this.claudeDownload.release());
         inboundSettled = quiesced && rewindsStopped && turnsSettled;
         // Its sessions are closed by the manager above; this ends the host. Nothing when no OpenCode session ever ran.
         const opencodeClosing = this.parts.opencodeHost.shutdown();

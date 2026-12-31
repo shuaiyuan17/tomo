@@ -26,8 +26,8 @@ const PACKAGE = "@anthropic-ai/claude-agent-sdk-darwin-arm64";
 const execFileP = promisify(execFile);
 const STAGING = "staging";
 const LOCK_POLL_MS = 1000;
-/** Signed by Anthropic with its Developer ID, as Claude Code: the program's own designated requirement. */
-const SIGNED_BY_ANTHROPIC = 'identifier "com.anthropic.claude-code" and anchor apple generic'
+/** Signed by Anthropic with its Developer ID, as Claude Code: the program's own designated requirement. Exported for tests. */
+export const SIGNED_BY_ANTHROPIC = 'identifier "com.anthropic.claude-code" and anchor apple generic'
   + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
   + ' and certificate leaf[subject.OU] = "Q6L2SF6YDW"';
 
@@ -167,7 +167,9 @@ async function lockInstall(tomoHome: string, signal: AbortSignal | undefined, po
 
 async function download({ url, integrity }: ClaudePin, to: string, signal: AbortSignal | undefined): Promise<void> {
   const unreachable = (err: unknown): ClaudeInstallError => {
-    const cause = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+    let cause = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+    // One error per address tried, and no message of its own.
+    if (cause instanceof AggregateError && cause.errors.length > 0) cause = cause.errors[0];
     return new ClaudeInstallError({ kind: "unreachable", detail: shortErrorMessage(cause) }, { cause: err });
   };
   const response = await fetch(url, { signal }).catch((err: unknown) => { throw unreachable(err); });

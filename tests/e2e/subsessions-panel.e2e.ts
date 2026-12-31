@@ -166,7 +166,7 @@ it("lists the groups' sub-sessions with the owner's, each ending with its group'
   await browserExpect(page.getByTestId("tasks-badge")).toHaveAttribute("data-badge", "running");
 });
 
-it("is three groups by state, a conversation's own subagents under them after the tasks; an ended task from an earlier day is folded away under Done until asked for", async () => {
+it("is three groups by state, with nothing a conversation started itself in them; an ended task from an earlier day is folded away under Done until asked for", async () => {
   const service = agent.subsessions!;
   const store = (service as unknown as { store: { now: () => number } }).store;
   const clock = store.now;
@@ -197,23 +197,11 @@ it("is three groups by state, a conversation's own subagents under them after th
   await browserExpect(rail().locator('[data-subsession-row="s4"]')).toBeVisible();
   // The last change to the table has reached the page (the `subsessions` event is debounced).
   await browserExpect(rail().locator('[data-subsession-row="s5"]')).toContainText("Done");
-  await browserExpect(rail().getByRole("button", { name: /Group work/ })).toBeVisible();
   // Three groups and no other: no conversation has a label of its own.
   await browserExpect(rail().locator("[data-rail-group]")).toHaveText(["Needs you", "Working", "Done"]);
-  // Under "Working", top to bottom: the task, then the subagents, the owner conversation's and the group's, which says it is another conversation's (by name where the page knows it: tasks-panel.e2e.ts).
-  const working = rail().getByTestId("subsessions-working");
-  const tops = await Promise.all([working.locator("[data-rail-group]"), working.locator('[data-subsession-row="s4"]'), working.getByRole("button", { name: /Review the release/ }), working.getByRole("button", { name: /Group work/ }), rail().getByTestId("subsessions-done")]
-    .map(async (part) => (await settledBox(part)).y));
-  const [label, taskRow, mine, theirs, doneGroup] = tops as [number, number, number, number, number];
-  expect(label).toBeLessThan(taskRow);
-  expect(taskRow).toBeLessThan(Math.min(mine, theirs));
-  expect(Math.max(mine, theirs)).toBeLessThan(doneGroup);
-  expect(mine).not.toBe(theirs);
-  await browserExpect(working.getByRole("button", { name: /Review the release/ }).locator("[data-row-group]")).toHaveCount(0);
-  await browserExpect(working.getByRole("button", { name: /Group work/ }).locator("[data-row-group]")).toHaveText("Conversation");
-  // The tasks and the subagents under them are one column: a row's mark and its gap to the next are the same.
-  const gaps = await working.locator("li").evaluateAll((rows) => rows.map((row, i) => i ? Math.round(row.getBoundingClientRect().top - rows[i - 1]!.getBoundingClientRect().bottom) : 0).slice(1));
-  expect(gaps).toEqual([2, 2]);
+  // Under "Working" the task alone: what a conversation started itself, the owner's or a group's, is on that conversation's message box.
+  await browserExpect(rail().getByTestId("subsessions-working").locator("[data-rail-row]")).toHaveCount(1);
+  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(0);
   // Yesterday's: the one still going and the one that needs the owner stay; the cancelled and the finished one are folded away.
   const rows = () => rail().locator("[data-subsession-row]").evaluateAll((els) => els.map((el) => el.getAttribute("data-subsession-row")));
   await browserExpect.poll(rows).toEqual(["s3", "s4", "s5"]);
@@ -231,18 +219,16 @@ it("is three groups by state, a conversation's own subagents under them after th
   await browserExpect.poll(rows).toEqual(["s3", "s4", "s5"]);
 });
 
-it("a task that ends goes from Working to Done as one row that drops in where it lands, with the keyboard that was on it; so does a subagent, and a group with nobody left loses its label", async () => {
+it("a task that ends goes from Working to Done as one row that drops in where it lands, with the keyboard that was on it, and a group with nobody left loses its label", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "x", brief: "x" }).ok).toBe(true);
   const base = { status: "active", working: true, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision: 1, writable: true };
   let tasks: Record<string, unknown>[] = [{ ...base, id: "s1", title: "Count the stems" }, { ...base, id: "s2", title: "Sort the seeds", createdAt: 2 }];
   await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
   channel.publishSubsessionsChanged();
-  const agentTask = (extra: Record<string, unknown> = {}) => ({ taskId: "d1", taskType: "local_agent", description: "Read the log", ambient: false, background: true, startedAt: Date.now() - 10_000, ...extra });
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [agentTask()] });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const working = rail().getByTestId("subsessions-working"), done = rail().getByTestId("subsessions-done");
   const listed = (group: Locator) => group.locator("[data-rail-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-rail-row")!.split("/").at(-1)));
-  await browserExpect.poll(() => listed(working)).toEqual(["s1", "s2", "d1"]);
+  await browserExpect.poll(() => listed(working)).toEqual(["s1", "s2"]);
   await browserExpect(done).toHaveCount(0);
   // Every row drawn from here on: the most there ever are of one, and whether it came with its entrance.
   await rail().evaluate((el) => {
@@ -260,22 +246,15 @@ it("a task that ends goes from Working to Done as one row that drops in where it
   await browserExpect.poll(() => listed(done)).toEqual(["s1"]);
   await browserExpect(done.locator("[data-rail-group]")).toHaveText("Done");
   await browserExpect(done.locator('[data-subsession-row="s1"]').getByRole("button")).toBeFocused();
-  await browserExpect.poll(() => listed(working)).toEqual(["s2", "d1"]);
+  await browserExpect.poll(() => listed(working)).toEqual(["s2"]);
   expect((await seen())["task/s1"]).toEqual({ most: 1, dropped: true });
 
-  // The subagent ends: under "Done" too, after the task, the keyboard still on it.
-  await working.getByRole("button", { name: /Read the log/ }).focus();
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [agentTask({ status: "completed", endedAt: Date.now() })] });
-  await browserExpect.poll(() => listed(done)).toEqual(["s1", "d1"]);
-  await browserExpect(done.getByRole("button", { name: /Read the log/ })).toBeFocused();
-  const rows = await seen();
-  expect(Object.entries(rows).filter(([id]) => id.endsWith("/d1")).map(([, row]) => row)).toEqual([{ most: 1, dropped: true }]);
-  // Tab goes on down the rows as drawn; the last task ends, and "Working" goes with it.
+  // The last task ends, and "Working" goes with it.
   await browserExpect.poll(() => listed(working)).toEqual(["s2"]);
   tasks = [tasks[0]!, { ...tasks[1], status: "failed", working: false, endedAt: Date.now() }];
   channel.publishSubsessionsChanged();
   await browserExpect(rail().locator("[data-rail-group]")).toHaveText(["Done"]);
-  await browserExpect.poll(() => listed(done)).toEqual(["s2", "s1", "d1"]);
+  await browserExpect.poll(() => listed(done)).toEqual(["s2", "s1"]);
   // Not a success: its word says so, in the colour of a failure, and its mark is not the tick.
   const failed = done.locator('[data-subsession-row="s2"]');
   await browserExpect(failed.locator("[data-row-state]")).toHaveText("Failed");

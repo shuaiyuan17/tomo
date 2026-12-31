@@ -1,4 +1,4 @@
-/** The Tasks rail: how each kind of task is marked, the tree lines under a parent, and rows that leave. */
+/** The rows of what a conversation runs itself (the list its line opens): how each kind is said, how a row is laid out and cut, and rows that leave. */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -53,8 +53,9 @@ afterEach(async () => { await Promise.all(browser?.contexts().map((context) => c
 
 const task = (taskId: string, taskType: string, description: string, extra: Record<string, unknown> = {}) =>
   ({ taskId, taskType, description, ambient: false, background: true, startedAt: Date.now() - 10_000, ...extra });
-const rail = () => page.getByRole("complementary", { name: "Tasks" });
-const row = (name: RegExp) => rail().locator("li").filter({ has: page.getByRole("button", { name }) });
+const work = () => page.getByRole("dialog", { name: "Running in the background" });
+const openWork = () => page.getByTestId("conversation-work").getByRole("button").click();
+const row = (name: RegExp) => work().locator("li").filter({ has: page.getByRole("button", { name }) });
 
 it("names each task's kind in words under its title, shell tasks by their label; the list is one level, and what a task started is in that task's own view", async () => {
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
@@ -64,28 +65,28 @@ it("names each task's kind in words under its title, shell tasks by their label;
     task("m1", "monitor", "Watch the CI run"),
     task("b1", "local_bash", "cd /Users/alex/repo && npm test"),
   ] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await openWork();
   // The kind is text in the row's small line, the same for every kind of row: no icon or pill to tell one from another.
   await browserExpect(row(/Review the release/).locator("[data-task-kind]")).toHaveText("Explore");
   await browserExpect(row(/npm test/).locator("[data-task-kind]")).toHaveText("shell");
   await browserExpect(row(/Watch the CI run/).locator("[data-task-kind]")).toHaveText("monitor");
-  await browserExpect(rail().locator("[data-task-icon]")).toHaveCount(0);
-  // One level: what the subagent started has no row; every row starts at the rail's edge, with no line beside it.
-  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(3);
-  expect(await rail().locator("li").evaluateAll((rows) => [...new Set(rows.map((li) => Math.round(li.getBoundingClientRect().left - li.closest("[role=group]")!.getBoundingClientRect().left)))])).toEqual([0]);
-  await browserExpect(rail().locator("[data-tree-lines], [data-tree-line]")).toHaveCount(0);
-  // A command line keeps its short name.
-  await browserExpect(row(/npm test/).locator("[data-shell-label]")).toHaveText("npm test");
+  await browserExpect(work().locator("[data-task-icon]")).toHaveCount(0);
+  // One level: what the subagent started has no row; every row starts at the list's edge, with no line beside it.
+  await browserExpect(work().locator("[data-task-row]")).toHaveCount(3);
+  expect(await work().locator("li").evaluateAll((rows) => [...new Set(rows.map((li) => Math.round(li.getBoundingClientRect().left - li.closest("ul")!.getBoundingClientRect().left)))])).toEqual([0]);
+  await browserExpect(work().locator("[data-tree-lines], [data-tree-line]")).toHaveCount(0);
   // Opened, the subagent lists what it started, each a row like any other; one of them opens the same way.
   await row(/Review the release/).getByRole("button").click();
-  const started = rail().getByRole("region", { name: "Started by this task" });
+  const started = work().getByRole("region", { name: "Started by this task" });
   await browserExpect(started.locator("[data-task-row]")).toHaveCount(2);
   // A description in words is the label, whole.
   await browserExpect(started.locator("[data-shell-label]").first()).toHaveText("Rerun the codex review of #539 via stdin");
   await browserExpect(started.locator("[data-task-kind]").first()).toHaveText("shell");
+  // A command line keeps its short name.
+  await browserExpect(started.locator("[data-shell-label]").last()).toHaveText("git status");
   await started.getByRole("button", { name: /git status/ }).click();
   await browserExpect(page.locator("#subagent-heading")).toContainText("git status");
-  await browserExpect(rail().getByRole("region", { name: "Started by this task" })).toHaveCount(0);
+  await browserExpect(work().getByRole("region", { name: "Started by this task" })).toHaveCount(0);
 });
 
 it("a subagent that ended while a command it started still runs reads as working, not Done", async () => {
@@ -94,7 +95,7 @@ it("a subagent that ended while a command it started still runs reads as working
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [parentTask, child] });
   // The subagent's own turn ends; the command it started runs on.
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [child], ended: [{ taskId: "p1", status: "completed" }] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await openWork();
   const parent = row(/UI demo subagent/);
   await browserExpect(parent.getByTestId("task-children-running")).toBeVisible();
   await browserExpect(parent).toContainText("Working");
@@ -102,61 +103,41 @@ it("a subagent that ended while a command it started still runs reads as working
   await browserExpect(parent).toContainText("4m");
 });
 
-it("rows that left do not linger as invisible gaps when the rail re-renders mid-exit", async () => {
-  const kids = (status?: string) => ["k1", "k2"].map((id) => task(id, "local_bash", `git status ${id}`, { ...(status ? { status, endedAt: Date.now() } : {}) }));
+it("rows that left do not linger as invisible gaps when the list re-renders mid-exit", async () => {
+  const kids = (status?: string) => ["k1", "k2"].map((id) => task(id, "local_bash", `git status ${id}`, { parentTaskId: "p1", ...(status ? { status, endedAt: Date.now() } : {}) }));
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", "Ship the attachments"), ...kids()] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await browserExpect(rail().getByRole("button", { name: /git status/ })).toHaveCount(2);
+  await openWork();
+  await row(/Ship the attachments/).getByRole("button").click();
+  await browserExpect(work().getByRole("button", { name: /git status/ })).toHaveCount(2);
   // Both finish: their cards leave, folded into one "2 shell commands done" row. Any other update
-  // re-renders the rail before their exit is over (the clock does every second).
+  // re-renders the list before their exit is over (the clock does every second).
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", "Ship the attachments"), ...kids("completed")] });
   await page.waitForTimeout(80); // wait-ok: the second update must land while the first's exit (200 ms) is still running
   watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "Group work")] });
-  await browserExpect(rail()).toContainText("2 shell commands done");
-  await browserExpect(rail().locator("li.motion-exit")).toHaveCount(0);
+  await browserExpect(work()).toContainText("2 shell commands done");
+  await browserExpect(work().locator("li.motion-exit")).toHaveCount(0);
 });
 
-it("the keyboard is never dropped on the page: Back puts it on the row that was opened, a command that joins the fold gives it to the fold", async () => {
-  const commands = (status?: string) => [task("b1", "local_bash", "npm test", { status: "completed", endedAt: Date.now() }), task("b2", "local_bash", "npm run lint", status ? { status, endedAt: Date.now() } : {})];
+it("the keyboard is never dropped on the page: Back puts it on the row that was opened", async () => {
   // Enough rows that the opened one is below the fold of the list, which is drawn anew from its top.
   const agents = Array.from({ length: 24 }, (_, i) => task(`p${i}`, "local_agent", `Agent number ${i}.`, { startedAt: Date.now() - 60_000 + i }));
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [...agents, ...commands()] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  const opened = rail().getByRole("button", { name: /Agent number 22\./ });
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: agents });
+  await openWork();
+  const opened = work().getByRole("button", { name: /Agent number 22\./ });
   await opened.focus();
   await page.keyboard.press("Enter");
   await browserExpect(page.locator("#subagent-heading")).toContainText("Agent number 22.");
-  await rail().getByRole("button", { name: "Back to tasks" }).focus();
+  await work().getByRole("button", { name: "Back", exact: true }).focus();
   await page.keyboard.press("Enter");
   await browserExpect(opened).toBeFocused();
   await browserExpect(opened).toBeInViewport();
-  await rail().locator('[data-task-row="b2"]').focus();
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [...agents, ...commands("completed")] });
-  const fold = rail().getByRole("button", { name: "2 shell commands done" });
-  await browserExpect(fold).toBeFocused();
-  await browserExpect(rail().locator("li.motion-exit")).toHaveCount(0);
-  await browserExpect(fold).toBeFocused();
-});
-
-it("the topbar's number is the rows at work, with watchers shown and without", async () => {
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("w1", "monitor", "Watch the CI run", { ambient: true }),
-    task("p1", "local_agent", "Read the log", { parentTaskId: "w1" }), task("p2", "local_agent", "Rerun the job", { parentTaskId: "w1" })] });
-  const button = page.locator("header").getByRole("button", { name: /^Tasks/ });
-  await browserExpect(button).toHaveAccessibleName("Tasks, 2 running");
-  await button.click();
-  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(2);
-  await rail().getByRole("switch").click();
-  await browserExpect(rail().locator("[data-task-row]")).toHaveCount(1);
-  await browserExpect(button).toHaveAccessibleName("Tasks, 1 running");
-  await rail().getByRole("button", { name: "Close tasks" }).click();
-  await browserExpect(button).toHaveAccessibleName("Tasks, 2 running");
 });
 
 it("a row is two lines however long its title and its step: the time ends the title's line, and what does not fit fades out", async () => {
   const long = "Audit the rename paths and find every place a live transcript could be clobbered by a second writer during a restart";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", long, { subagentType: "Explore", summary: "Reading src/sessions/store.ts, then every caller of rename() under src/, one directory at a time" }),
-    task("p2", "local_bash", "npm test", { status: "completed" })] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
+    task("p2", "local_agent", "Read it", { status: "completed" })] });
+  await openWork();
   const button = row(/Audit the rename/).getByRole("button");
   const measure = (el: HTMLElement) => {
     const title = el.querySelector<HTMLElement>("[data-row-title]")!, meta = el.querySelector<HTMLElement>("[data-row-meta]")!, time = el.querySelector<HTMLElement>("[data-row-time]")!;
@@ -174,7 +155,7 @@ it("a row is two lines however long its title and its step: the time ends the ti
   expect(box).toEqual({ height: 53, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, ellipsis: false,
     timeAfterTitle: true, timeOnTitleLine: true, timeEnd: 10, timeWhole: true, metaUnder: true, metaSize: 11, titleSize: 13 });
   // A short row is the same height, its time in the same column, and nothing of it fades.
-  const short = await row(/npm test/).getByRole("button").evaluate(measure);
+  const short = await row(/Read it/).getByRole("button").evaluate(measure);
   expect(short).toEqual({ ...box, titleCut: false, metaCut: false, titleFaded: false, metaFaded: false });
   // The small line: the state first, then what the task is, then the step it is on.
   await browserExpect(button.locator("[data-row-meta]")).toHaveText(/^Working · Explore · background · Reading src\/sessions\/store\.ts/);
@@ -182,27 +163,18 @@ it("a row is two lines however long its title and its step: the time ends the ti
   await browserExpect(button.locator("[data-row-time]")).toHaveText(/^\d+s$/);
   // The cut title is whole in the tooltip.
   await browserExpect(button).toHaveAttribute("title", `${long}\n\nExplore`);
-  // Another conversation's task has no label over it: its row ends its small line with the conversation's name, whole, and is the height of every row.
-  watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [task("g1", "local_agent", "A group's task", { summary: "Reading every message of the last month, one day at a time, and counting who wrote" })] });
-  const theirs = row(/A group's task/).getByRole("button");
-  await browserExpect(theirs.locator("[data-row-group]")).toHaveText("Test group");
-  await browserExpect(rail().locator("[data-rail-group]")).toHaveText(["Working", "Done"]);
-  // (Polled: the fade is a scroll timeline, which the row has from the frame after it is drawn.)
-  await browserExpect.poll(() => theirs.evaluate(measure)).toEqual({ ...box, titleCut: false, titleFaded: false });
-  expect(await theirs.evaluate((el) => { const place = el.querySelector<HTMLElement>("[data-row-group]")!, p = place.getBoundingClientRect(), meta = el.querySelector("[data-row-meta]")!.getBoundingClientRect();
-    return { whole: place.scrollWidth <= place.clientWidth, end: Math.round(el.getBoundingClientRect().right - p.right), after: meta.right <= p.left + 0.5 }; })).toEqual({ whole: true, end: 10, after: true });
 });
 
 it("an opened task's model badge never takes the title's last word to its line", async () => {
   taskModel = "claude-sonnet-5";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
     task(id, "local_agent", i === 4 ? "Draft the release notes" : `Level ${i}`, { subagentType: "Explore", startedAt: Date.now() - 3_900_000 })) });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
+  await openWork();
+  await page.setViewportSize({ width: 320, height: 800 });
   const deepest = row(/Draft the release notes/);
   await browserExpect(deepest.locator("[data-row-model]")).toBeVisible();
-  // In the narrowest rail every row is still the two lines of any other.
-  expect(new Set(await rail().locator("[data-task-row]").evaluateAll((rows) => rows.map((el) => el.getBoundingClientRect().height)))).toEqual(new Set([53]));
+  // On the narrowest phone every row is still the two lines of any other.
+  expect(new Set(await work().locator("[data-task-row]").evaluateAll((rows) => rows.map((el) => el.getBoundingClientRect().height)))).toEqual(new Set([53]));
 
   await deepest.getByRole("button").click();
   const heading = page.locator("#subagent-heading");
@@ -230,29 +202,28 @@ it("every state says its state in words; the mark is hidden from screen readers"
     task("f1", "local_agent", "Went wrong", { status: "failed" }),
     task("s1", "local_agent", "Was stopped", { status: "stopped" }),
   ] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await openWork();
   for (const [name, status, word] of [[/Still going/, "running", "Working"], [/Went well/, "done", "Done"], [/Went wrong/, "failed", "Failed"], [/Was stopped/, "stopped", "Stopped"]] as const) {
     const mark = row(name).locator("[data-status-mark]");
     await browserExpect(mark).toHaveAttribute("data-status-mark", status);
     await browserExpect(mark).toHaveAttribute("aria-hidden", "true");
     // The accessible name is the row's own text: its title and its state, in words.
-    await browserExpect(rail().getByRole("button", { name: new RegExp(`${name.source}.*${word}`) })).toHaveCount(1);
+    await browserExpect(work().getByRole("button", { name: new RegExp(`${name.source}.*${word}`) })).toHaveCount(1);
     await browserExpect(row(name).locator("[data-row-state]")).toHaveText(word);
   }
 });
 
-it("a long kind and a long model in the narrowest rail are cut; the state and the time are whole, and the row keeps its two lines", async () => {
+it("a long kind and a long model on the narrowest phone are cut; the state and the time are whole, and the row keeps its two lines", async () => {
   const kind = "a-subagent-type-with-a-name-of-forty-chr";
   taskModel = "a-custom-model-with-a-very-long-identifier";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
     task(id, "local_agent", `Level ${i}`, { subagentType: kind, startedAt: Date.now() - 3_900_000, summary: "Reading a file" })) });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await openWork();
   const deepest = row(/Level 4/);
   await browserExpect(deepest.locator("[data-task-kind]")).toHaveText(kind);
   await browserExpect(deepest.locator("[data-row-model]")).toHaveText(taskModel);
-  // The narrowest the rail can be dragged to (RAIL_MIN).
-  await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
-  expect(await page.locator("#tasks-rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(280);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await browserExpect.poll(async () => (await deepest.boundingBox())!.width).toBeLessThan(290);
   const seen = await deepest.evaluate((li) => {
     const box = li.querySelector("[data-row-meta]")!.getBoundingClientRect(), row = li.querySelector("button")!.getBoundingClientRect();
     // Whole: drawn, inside the row, and none of its own text cut.
@@ -264,29 +235,6 @@ it("a long kind and a long model in the narrowest rail are cut; the state and th
       kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), height: row.height, inRow: box.right <= li.getBoundingClientRect().right };
   });
   expect(seen).toEqual({ state: true, time: true, timeText: "1h 05m", kindCut: true, modelCut: true, height: 53, inRow: true });
-});
-
-it("the small watchers switch sits its thumb the same 1px in from either end, on and off", async () => {
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("w1", "monitor", "Watch the CI run", { ambient: true })] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  const toggle = rail().getByRole("switch");
-  await browserExpect(toggle).toBeVisible();
-  // Thumb travel is a transition: read the gaps once it has stopped.
-  const gaps = async () => {
-    await page.waitForTimeout(300);
-    return toggle.evaluate((track) => {
-      const outer = track.getBoundingClientRect(), thumb = track.querySelector("[data-slot=switch-thumb]")!.getBoundingClientRect();
-      const border = parseFloat(getComputedStyle(track).borderLeftWidth);
-      return { left: Math.round((thumb.left - outer.left - border) * 2) / 2, right: Math.round((outer.right - border - thumb.right) * 2) / 2 };
-    });
-  };
-  const off = await gaps();
-  expect(off.left).toBe(1);
-  await toggle.click();
-  await browserExpect(toggle).toHaveAttribute("data-state", "checked");
-  const on = await gaps();
-  expect(on.right).toBe(1);
-  expect(on.left).toBe(off.right);
 });
 
 it("text with its own colour inside a shimmering line shimmers with it, not as a solid island", async () => {

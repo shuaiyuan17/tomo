@@ -241,11 +241,6 @@
       "count": 1
     }
   },
-  "tests/e2e/tasks-panel.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 1
-    }
-  },
   "tests/e2e/view-fade.e2e.ts": {
     "e2e-waits/no-bare-wait": {
       "count": 7

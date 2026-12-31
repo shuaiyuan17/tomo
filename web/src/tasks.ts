@@ -1,11 +1,11 @@
-import type { WebSession, WebTask } from "../../src/web/protocol.js";
+import type { WebTask } from "../../src/web/protocol.js";
 import { isShellTask } from "./shell.js";
 import { i18n } from "./i18n/index.js";
 import { formatUnit, formatUnitPair } from "./i18n/format.js";
 
 // i18n-dynamic: tasks:state.*
 
-/** Render logic for the Tasks panel, kept pure so it is testable. */
+/** Render logic for the subagents, commands and Monitors a conversation or a sub-session runs, kept pure so it is testable. */
 
 /**
  * A row of a list of tasks: a task, or, for two or more finished shell commands started by the same
@@ -23,9 +23,6 @@ export interface TaskRow { task: WebTask; folded?: WebTask[];
   childrenRunning?: true;
   /** A task that ended before work it started: when the last of that ended (its row's time runs until then). */
   settledAt?: number }
-export interface TaskGroup { sessionId: string; title: string; kind: WebSession["kind"]; rows: TaskRow[] }
-export interface TaskView { groups: TaskGroup[]; hiddenAmbient: number }
-
 /** A `tasks` event replaces one session's list and leaves the others. */
 export function replaceSessionTasks(old: WebTask[], sessionId: string, tasks: WebTask[]): WebTask[] {
   return [...old.filter((task) => task.sessionId !== sessionId), ...tasks];
@@ -78,42 +75,31 @@ export function lastStep(task: WebTask): string | undefined {
 const atWork = (row: TaskRow): boolean => !row.folded && (row.task.state === "running" || !!row.childrenRunning);
 
 /**
- * Group by session (the owner's DM first, then groups by title): each session's top-level tasks, those
- * no listed task started. A task whose parent is not in the visible list (unknown, pruned, or a hidden
- * ambient task) is top-level. Ambient tasks are hidden unless `showAmbient`. A
- * sub-session's own tasks (`subsessionId`) are no conversation's: they are
- * left out here and shown in that sub-session's view (`subsessionWork`).
+ * `running`: how many of the rows are at work; `latest`: the newest of those, a subagent before a
+ * command (its line says more); `foreground`: the turn waits on one of them, so not all are in the background.
  */
-export function buildTaskView(all: WebTask[], sessions: WebSession[], showAmbient: boolean): TaskView {
-  const tasks = all.filter((task) => task.subsessionId === undefined);
-  const catalog = new Map(sessions.map((session) => [session.id, session]));
-  const groups: TaskGroup[] = [...bySession(tasks.filter((task) => showAmbient || !task.ambient))].map(([sessionId, list]) => {
-    const session = catalog.get(sessionId);
-    return { sessionId, title: session?.title ?? i18n.t("common:nav.conversation"), kind: session?.kind ?? "group", rows: rowsOf(list) };
-  });
-  groups.sort((a, b) => (a.kind === b.kind ? a.title.localeCompare(b.title) : a.kind === "dm" ? -1 : 1));
-  return { groups, hiddenAmbient: showAmbient ? 0 : tasks.filter((task) => task.ambient).length };
-}
-function bySession(tasks: readonly WebTask[]): Map<string, WebTask[]> {
-  const out = new Map<string, WebTask[]>();
-  for (const task of tasks) {
-    let bucket = out.get(task.sessionId);
-    if (!bucket) { bucket = []; out.set(task.sessionId, bucket); }
-    bucket.push(task);
-  }
-  return out;
-}
+export interface TaskWork { rows: TaskRow[]; running: number; latest?: WebTask; foreground?: true }
 
 /**
  * The work one sub-session has going by itself (its subagents and background
  * commands, and those that ended in the last minute), as rows: its top-level ones. Watchers (ambient) are left out.
- * `running`: how many of the rows are at work; `latest`: the newest task still running, a subagent before a command (its line says more).
  */
-export function subsessionWork(tasks: readonly WebTask[], subsessionId: string): { rows: TaskRow[]; running: number; latest?: WebTask } {
-  const own = tasks.filter((task) => task.subsessionId === subsessionId && !task.ambient);
-  const latest = own.filter((task) => task.state === "running").reduce<WebTask | undefined>((newest, task) => !newest || (isShellTask(task.taskType) === isShellTask(newest.taskType) ? task.startedAt > newest.startedAt : isShellTask(newest.taskType)) ? task : newest, undefined);
-  const rows = rowsOf(own);
-  return { rows, running: rows.filter(atWork).length, ...(latest ? { latest } : {}) };
+export function subsessionWork(tasks: readonly WebTask[], subsessionId: string): TaskWork {
+  return workOf(tasks.filter((task) => task.subsessionId === subsessionId && !task.ambient));
+}
+
+/**
+ * What one conversation started itself (subagents, commands, Monitors), as `subsessionWork`; watchers too,
+ * this being the one place they are. Never in the Tasks rail or its number.
+ */
+export function conversationWork(tasks: readonly WebTask[], sessionId: string): TaskWork {
+  return workOf(tasks.filter((task) => task.sessionId === sessionId && task.subsessionId === undefined));
+}
+
+function workOf(own: readonly WebTask[]): TaskWork {
+  const rows = rowsOf(own), busy = rows.filter(atWork).map((row) => row.task);
+  const latest = busy.reduce<WebTask | undefined>((newest, task) => !newest || (isShellTask(task.taskType) === isShellTask(newest.taskType) ? task.startedAt > newest.startedAt : isShellTask(newest.taskType)) ? task : newest, undefined);
+  return { rows, running: busy.length, ...(latest ? { latest } : {}), ...(busy.some((task) => task.state === "running" && !task.background) ? { foreground: true as const } : {}) };
 }
 
 /** What one task started itself (not what those started in turn), as rows, for its own view; `parent` may have left `tasks`. Watchers only with `showAmbient`. */
@@ -121,20 +107,6 @@ export function startedRows(tasks: readonly WebTask[], parent: WebTask, showAmbi
   return rowsOf([parent, ...tasks.filter((task) => task.sessionId === parent.sessionId && task.subsessionId === parent.subsessionId && task.taskId !== parent.taskId && (showAmbient || !task.ambient))], parent.taskId);
 }
 
-/** A row of the rail with the conversation it belongs to (`place`: named for any but the owner's own). */
-export interface PlacedRow extends TaskRow { key: string; place?: string }
-/**
- * Every conversation's subagents and commands by state, for the rail's groups: under `working` while
- * the task or anything it started runs (oldest first), else under `done` (the latest to end first).
- */
-export function railTaskRows(groups: readonly TaskGroup[]): { working: PlacedRow[]; done: PlacedRow[] } {
-  const rows = groups.flatMap((group) => group.rows.map((row): PlacedRow => ({ ...row, key: `${group.sessionId}/${rowKey(row)}`, ...(group.kind !== "dm" ? { place: group.title } : {}) })));
-  const ended = (row: PlacedRow) => Math.max(row.settledAt ?? 0, ...(row.folded ?? [row.task]).map((task) => task.endedAt ?? task.startedAt));
-  return {
-    working: rows.filter(atWork).sort((a, b) => a.task.startedAt - b.task.startedAt || a.key.localeCompare(b.key)),
-    done: rows.filter((row) => !atWork(row)).sort((a, b) => ended(b) - ended(a) || a.key.localeCompare(b.key)),
-  };
-}
 /** A row's key in its conversation's list: a task's id, or its fold's. */
 export const rowKey = (row: TaskRow): string => (row.folded ? `folded:${row.foldKey}` : row.task.taskId);
 
@@ -212,18 +184,6 @@ function unreached(list: readonly WebTask[], roots: readonly WebTask[], children
   const walk = (task: WebTask) => { if (seen.has(task.taskId)) return; seen.add(task.taskId); for (const child of children.get(task.taskId) ?? []) walk(child); };
   for (const root of roots) walk(root);
   return list.filter((task) => !seen.has(task.taskId)).sort((a, b) => a.startedAt - b.startedAt || a.taskId.localeCompare(b.taskId));
-}
-
-/**
- * The topbar badge: the rows of the rail that are at work, so the number is what the list shows. A task
- * with something it started still running is one, however many it started; watchers count only
- * while the rail shows them (`showAmbient`).
- * Not a sub-session's own: the sub-session is counted once, as itself.
- */
-export function runningCount(tasks: WebTask[], showAmbient: boolean): number {
-  let count = 0;
-  for (const list of bySession(tasks.filter((task) => (showAmbient || !task.ambient) && task.subsessionId === undefined)).values()) count += rowsOf(list).filter(atWork).length;
-  return count;
 }
 
 /**

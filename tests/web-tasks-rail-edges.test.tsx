@@ -3,7 +3,6 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TasksPanel } from "../web/src/tasks-panel.js";
-import { railTaskRows, buildTaskView, runningCount } from "../web/src/tasks.js";
 import { i18n } from "../web/src/i18n/index.js";
 import type { WebSession, WebSubsession, WebTask } from "../src/web/protocol.js";
 
@@ -29,7 +28,6 @@ const draw = (tasks: WebTask[], subs: WebSubsession[] = []) => act(async () => r
 const taskRow = (id: string) => host.querySelector<HTMLElement>(`[data-task-row="${id}"]`);
 const subRow = (id: string) => host.querySelector<HTMLElement>(`[data-subsession-row="${id}"] > button`);
 const list = () => host.querySelector<HTMLElement>('[aria-label="Task list"]');
-const fold = () => host.querySelector<HTMLElement>('[data-testid="subsessions-done"] button[data-rail-fold]');
 const backButton = () => [...host.querySelectorAll<HTMLElement>("button")].find((button) => button.getAttribute("aria-label") === "Back to tasks" && !button.closest(".hidden"));
 /** Opens a row as the keyboard does, and waits for its view (a lazy chunk). */
 const open = async (row: HTMLElement) => {
@@ -40,32 +38,22 @@ const open = async (row: HTMLElement) => {
 const back = () => act(async () => { backButton()!.focus(); backButton()!.click(); });
 
 describe("Back to the list", () => {
-  it("puts the keyboard on the row that was opened: a sub-session's, a subagent's, one in an open fold", async () => {
-    const commands = [command("x1", over), command("x2", over)];
-    await draw([agentTask("a1"), ...commands], [sub("s1"), sub("s2")]);
-    await open(subRow("s2")!);
-    await back();
-    expect(document.activeElement).toBe(subRow("s2"));
-    await open(taskRow("a1")!);
-    await back();
-    expect(document.activeElement).toBe(taskRow("a1"));
-    await act(async () => fold()!.click());
-    await open(taskRow("x2")!);
-    await back();
-    expect(document.activeElement).toBe(taskRow("x2"));
+  it("puts the keyboard on the row that was opened, the second as well as the first", async () => {
+    await draw([], [sub("s1"), sub("s2")]);
+    for (const id of ["s2", "s1"]) {
+      await open(subRow(id)!);
+      await back();
+      expect(document.activeElement).toBe(subRow(id));
+    }
   });
 
-  it("puts it on the list when that row is gone, on the fold when the row went into one", async () => {
-    await draw([command("x1", over), command("x2"), agentTask("a1")], [sub("s1"), sub("s2")]);
+  it("puts it on the list when that row is gone", async () => {
+    await draw([], [sub("s1"), sub("s2")]);
     await open(subRow("s2")!);
-    await draw([command("x1", over), command("x2"), agentTask("a1")], [sub("s1")]);
+    await draw([], [sub("s1")]);
     await back();
     expect(list()).not.toBeNull();
     expect(document.activeElement).toBe(list());
-    await open(taskRow("x2")!);
-    await draw([command("x1", over), command("x2", over), agentTask("a1")], [sub("s1")]);
-    await back();
-    expect(document.activeElement).toBe(fold());
   });
 
   it("from a sub-session's own task leads to that task's row in the sub-session's view", async () => {
@@ -117,29 +105,6 @@ describe("Back to the list", () => {
   });
 });
 
-describe("a command that joins the fold", () => {
-  it("gives the keyboard to the fold: the one that just ended, and the one that had ended before", async () => {
-    for (const id of ["x2", "x1"]) {
-      await draw([command("x1", over), command("x2")]);
-      taskRow(id)!.focus();
-      await draw([command("x1", over), command("x2", over)]);
-      expect(fold()!.textContent).toContain("2 shell commands done");
-      expect(document.activeElement).toBe(fold());
-      await act(async () => root.render(null));
-    }
-  });
-
-  it("takes no keyboard that is not on it", async () => {
-    await draw([command("x1", over), command("x2"), agentTask("a1")]);
-    taskRow("a1")!.focus();
-    await draw([command("x1", over), command("x2", over), agentTask("a1")]);
-    expect(document.activeElement).toBe(taskRow("a1"));
-    act(() => taskRow("a1")!.blur());
-    await draw([command("x1", over), command("x2", over), command("x3", over), agentTask("a1")]);
-    expect(document.activeElement).toBe(document.body);
-  });
-});
-
 it("at midnight the keyboard on a task that folds into a closed \"N earlier\" goes to that fold", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 4, 5, 23, 59) });
   const at = new Date(2026, 4, 5, 20).getTime();
@@ -163,46 +128,6 @@ it("at midnight a task that folds into an open \"N earlier\" is one row, with th
   expect(document.activeElement).toBe(subRow("s1"));
 });
 
-it("an opened subagent that has left the board still lists what it started", async () => {
-  const child = agentTask("c1", { parentTaskId: "a1" });
-  const started = () => [...host.querySelectorAll<HTMLElement>('[data-testid="task-started"] [data-task-row]')].map((el) => el.dataset.taskRow);
-  await draw([agentTask("a1", over), child, agentTask("b1")]);
-  await open(taskRow("a1")!);
-  await vi.waitFor(() => expect(started()).toEqual(["c1"]));
-  await draw([child, agentTask("b1")]);
-  expect(host.querySelector("#subagent-heading")!.textContent).toContain("Agent a1");
-  expect(started()).toEqual(["c1"]);
-});
-
-describe("the topbar's number", () => {
-  const tasks = [agentTask("w", { ambient: true }), agentTask("c1", { parentTaskId: "w" }), agentTask("c2", { parentTaskId: "w" }), agentTask("c3", { parentTaskId: "w" }), agentTask("w2", { ambient: true }), agentTask("a1")];
-
-  it("is the rows at work in the list, with watchers shown and without", () => {
-    for (const watchers of [false, true]) expect(runningCount(tasks, watchers)).toBe(railTaskRows(buildTaskView(tasks, sessions, watchers).groups).working.length);
-    expect([runningCount(tasks, false), runningCount(tasks, true)]).toEqual([4, 3]);
-  });
-
-  it("follows the rail's switch, and is back without watchers once the rail closes", async () => {
-    let number = 0;
-    let setRail: (open: boolean) => void = () => {};
-    function Page() {
-      const [watchers, setWatchers] = useState(false);
-      const [rail, set] = useState(true);
-      setRail = set;
-      number = runningCount(tasks, watchers);
-      return rail ? <TasksPanel tasks={tasks} sessions={sessions} onShowAmbient={setWatchers} /> : null;
-    }
-    const rows = () => host.querySelectorAll('[data-testid="subsessions-working"] li:not(.motion-exit)').length;
-    await act(async () => root.render(<Page />));
-    expect([number, rows()]).toEqual([4, 4]);
-    await act(async () => host.querySelector<HTMLElement>("[role=switch]")!.click());
-    expect([number, rows()]).toEqual([3, 3]);
-    expect(taskRow("w")).not.toBeNull();
-    await act(async () => setRail(false));
-    expect(number).toBe(4);
-  });
-});
-
 describe("a group's heading", () => {
   beforeEach(() => localStorage.clear());
   const heading = (id: string) => host.querySelector<HTMLElement>(`[data-rail-toggle="${id}"]`);
@@ -214,7 +139,7 @@ describe("a group's heading", () => {
   const counted = (id: string) => heading(id)!.querySelector("[data-rail-count]")?.textContent;
 
   it("opens and closes what is under it; closed, it says how many are in it, those in folds too", async () => {
-    await draw([command("c1", over), command("c2", over)], [sub("s1"), ended("s2"), sub("s3", { status: "finished", working: false, endedAt: 1, lastActivityAt: 1 })]);
+    await draw([], [sub("s1"), ended("s2"), ended("s4"), ended("s5"), sub("s3", { status: "finished", working: false, endedAt: 1, lastActivityAt: 1 })]);
     for (const id of ["working", "done"]) { expect(heading(id)!.getAttribute("aria-expanded")).toBe("true"); expect(counted(id)).toBeUndefined(); }
     await toggle("done");
     expect(heading("done")!.getAttribute("aria-expanded")).toBe("false");
@@ -256,16 +181,13 @@ describe("a group's heading", () => {
   });
 
   it("has the keyboard when the row it was on goes into a closed group", async () => {
-    await draw([agentTask("a1")], [sub("s1"), sub("s2"), ended("s9")]);
+    await draw([], [sub("s1"), sub("s2"), ended("s9")]);
     await toggle("done");
     subRow("s1")!.focus();
-    await draw([agentTask("a1")], [ended("s1"), sub("s2"), ended("s9")]);
+    await draw([], [ended("s1"), sub("s2"), ended("s9")]);
     expect(document.activeElement).toBe(heading("done"));
     // It closes up where it was: its new place shows nothing of it.
     expect(subRow("s1")!.closest(".motion-exit")).not.toBeNull();
-    taskRow("a1")!.focus();
-    await draw([agentTask("a1", over)], [ended("s1"), sub("s2"), ended("s9")]);
-    expect(document.activeElement).toBe(heading("done"));
     expect(heading("done")!.getAttribute("aria-expanded")).toBe("false");
   });
 

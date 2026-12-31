@@ -6,11 +6,11 @@ import { api, ApiError } from "./api.js";
 import { Text } from "./markdown.js";
 import { ModelBadge } from "./model-badge.js";
 import { CommandBrief, ShellPill } from "./shell-pill.js";
-import { isShellTask } from "./shell.js";
+import { isOutputTask, isShellTask } from "./shell.js";
 import { Button } from "@/components/ui/button";
 import { Terminal } from "@/components/ai/terminal";
 import { TurnBlock, UnreadableNote } from "./tool-calls.js";
-import { followStep, groupRows, INITIAL_TRANSCRIPT, isOutputTask, POLL_MS, transcriptReducer, viewRows,
+import { followStep, groupRows, INITIAL_TRANSCRIPT, POLL_MS, transcriptReducer, viewRows,
   type TranscriptAction } from "./subagent.js";
 import { stateLabel, taskKind } from "./tasks.js";
 import { useToggleHeight } from "./motion.js";
@@ -64,16 +64,17 @@ function TaskControls({ task, control }: { task: WebTask; control: TaskControl }
 }
 
 /** One task: a subagent's transcript, or a shell's output tail; a running owner task can be stopped or moved to the background. */
-export const SubagentView = memo(function SubagentView({ task, onBack, control, started }: { task: WebTask; onBack: () => void; control?: TaskControl;
+export const SubagentView = memo(function SubagentView({ task, onBack, backLabel, control, started }: { task: WebTask; onBack: () => void; control?: TaskControl;
+  /** Where Back leads, when not to the Tasks rail. */ backLabel?: string;
   /** The rows of what it started (the list has none of them), when it started anything. */ started?: ReactNode }) {
   const base = `/sessions/${task.sessionId}/tasks/${encodeURIComponent(task.taskId)}`;
   const running = task.state === "running";
   const { t } = useTranslation("tasks");
   return <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="subagent-heading">
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
-      <Button variant="quiet" size="sm" onClick={onBack} aria-label={t("back")}
+      <Button variant="quiet" size="sm" onClick={onBack} aria-label={backLabel ?? t("back")}
         className="gap-1 px-2">
-        <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
+        <ArrowLeft className="size-4" strokeWidth={1.75} />{backLabel ?? t("heading")}</Button>
     </div>
     <div className="mb-3 px-2.5">
       <h2 id="subagent-heading" className="m-0 text-prose leading-snug font-semibold text-wrap [overflow-wrap:anywhere]">{isShellTask(task.taskType) ? <ShellPill command={task.description} className="text-meta" />

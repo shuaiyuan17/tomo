@@ -91,7 +91,7 @@ export interface WebSession {
   /**
    * When Tomo last said something this conversation shows (ms, the server's clock): the `at` of the last `block`
    * event, or of the last recorded message of Tomo's (a reply on any channel, a notice). Not moved by the owner's
-   * messages, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
+   * messages, what the main conversation or another project left in a project, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
    * `null`: nothing said yet, or not known (no registry entry, or said before the server kept it). Absent from an older server.
    */
   lastReplyAt: number | null;

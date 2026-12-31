@@ -251,6 +251,22 @@ describe("what keeps two projects from writing to each other without end", () =>
     expect([stopLines(A).length, stopLines(B).length]).toEqual([1, 1]);
   });
 
+  it("nothing a coordinator writes to anyone but the owner makes a page unread, on either side; the line that tells the owner they stopped does", async () => {
+    const { sessions } = agentInternals(agent);
+    for (const key of [A, B]) {
+      sessions.setSdkSessionId(key, `sdk-${key}`);
+      sessions.append(key, { role: "assistant", content: "Hello.", channel: "app", timestamp: 1_000 });
+    }
+    const unread = () => [A, B].map((key) => sessions.getEntry(key)!.lastReplyAt);
+    expect(agent.subsessions!.spawn(A, { title: "Chairs", brief: "Count them." }).ok).toBe(true);
+    expect((await call(A, "main_notify", { text: "The hall is booked." })).isError).toBe(false);
+    expect((await call(A, "task_message", { id: "s1", text: "Forty, please." })).isError).toBe(false);
+    await exchange(10);
+    expect(unread()).toEqual([1_000, 1_000]);
+    expect((await send(A, "Garden", "eleven")).isError).toBe(true);
+    expect(unread()).toEqual([stopLines(A)[0]!.timestamp, 1_000]);
+  });
+
   it("an option the owner picked is their word; what a coordinator or another project writes there is not", async () => {
     await exchange(10);
     await call(A, "post", { text: "Going on." });

@@ -189,7 +189,7 @@ export interface SessionEntry {
   lastActiveAt: number;
   /**
    * When Tomo last said something this conversation's history shows (ms): a web block's `at`, else its
-   * record's last `said` time or timestamp. Of the key, not the link: a new active entry carries it on.
+   * record's last `said` time or timestamp. Not for what the main conversation or another project left there. Of the key, not the link: a new active entry carries it on.
    * Only `noteReply` moves it, and only forward. Absent: nothing said yet, or said before this was kept.
    */
   lastReplyAt?: number;

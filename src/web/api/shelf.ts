@@ -2,6 +2,7 @@ import { z } from "zod";
 import { WebError } from "../protocol.js";
 import { body, capture, contentDisposition, json, type RequestContext } from "./route.js";
 import { sendVideo } from "./video.js";
+import { withSelectionScript } from "../../shelf/selection-script.js";
 import { SHELF_TRASH_ID } from "../../shelf/trash.js";
 
 /**
@@ -55,13 +56,17 @@ export function shelfFile(ctx: RequestContext): void {
   if (frame && !/\.html?$/i.test(name)) throw new WebError(404, "shelf_file_not_found");
   const file = deps.data.shelfFile(name, folderOf(ctx));
   if (frame) {
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+    // The Shelf's own preview asks for the selection script; every other frame gets the page as it is.
+    const parts = url.searchParams.get("selection") === "1" && ctx.params[0] === undefined ? withSelectionScript(file.bytes) : [file.bytes];
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": parts.reduce((sum, part) => sum + part.length, 0), "cache-control": "no-store", "x-content-type-options": "nosniff",
       "content-security-policy": shelfPageCsp(origin) });
+    for (const part of parts) res.write(part);
+    res.end();
   } else {
     res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
       "content-disposition": contentDisposition(file.name), "content-security-policy": DOWNLOAD_CSP });
+    res.end(file.bytes);
   }
-  res.end(file.bytes);
 }
 
 export function shelfPdf(ctx: RequestContext): void {

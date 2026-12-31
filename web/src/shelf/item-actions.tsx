@@ -107,8 +107,8 @@ export interface ShelfActions {
   /** "Select" in an item's menu: choosing by taps begins with it (selection.tsx). */
   select?: (path: string) => void;
   canPin: boolean; pinned: ReadonlySet<string>; pin: (path: string, pinned: boolean) => Promise<void>;
-  /** "Chat about this": to the conversation the file was made in, the file in its composer (absent: no owner conversation). */
-  ask?: (item: WebShelfItem) => void;
+  /** "Chat about this": to the conversation the file was made in, the file (and the passage selected in it) in its composer (absent: no owner conversation). */
+  ask?: (item: WebShelfItem, quote?: string) => void;
   /** The origin a copied link names (the Tailscale Serve address when the server has one), else this page's. */
   linkOrigin?: string;
 }

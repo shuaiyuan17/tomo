@@ -16,6 +16,7 @@ import type { ReplyContext } from "./reply.js";
 import type { SentPicture } from "./sent-pictures.js";
 import { splitThinking } from "./thinking.js";
 import { Thinking } from "./tool-calls.js";
+import { SelectionArea, type SelectionAction } from "./selection-area.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { framesPdf, openPdfFrameTab, pdfFrameSrc } from "./pdf-frame.js";
@@ -123,9 +124,11 @@ export function FileCard({ name, title, size, url, pdfUrl, expired = false, clas
  * overlay in the browser's own player; one the browser cannot show says
  * there is no preview, beside Download. Without `videoUrl` it is downloaded.
  *
+ * `selection`: what a passage selected in the text offers (the Shelf).
+ *
  * `pageUrl`: a Shelf `.html` page runs in the overlay in the Shelf's sandboxed iframe.
  */
-export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string, videoUrl?: string, pageUrl?: string) {
+export function useFileOpener(name: string, url: string | undefined, onPreviewClosed?: () => void, pdfUrl?: string, videoUrl?: string, pageUrl?: string, selection?: SelectionAction) {
   const [preview, setPreview] = useState<FilePreviewState | null>(null);
   const [failed, setFailed] = useState(false);
   // Which opening a read belongs to: one that answers after its preview was closed does not open it again.
@@ -194,7 +197,7 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
   const closePreview = () => { opening.current++; setPreview(null); onPreviewClosed?.(); };
   // A video the player gave up on: only if it is still the one open.
   const videoFailed = () => setPreview((shown) => shown?.kind === "video" ? { kind: "video", noPreview: true } : shown);
-  const overlay = <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} onVideoFailed={videoFailed} />;
+  const overlay = <FilePreview name={name} preview={preview} onClose={closePreview} onDownload={(blob) => void download(blob)} onVideoFailed={videoFailed} selection={selection && { ...selection, act: (text) => { closePreview(); selection.act(text); } }} />;
   /** Closes the preview without telling `onPreviewClosed` (the address already moved on). */
   const dismiss = () => { opening.current++; setPreview(null); };
   return { kind, failed, setFailed, open, openPdfTab, download, overlay, read, dismiss };
@@ -328,8 +331,8 @@ function previewBody(shown: FilePreviewState | null, pdf: boolean, name: string,
  * no browser shows a PDF in a sandboxed frame; the response's CSP sandboxes
  * it where the viewer allows, src/web/api/shelf.ts shelfPdfCsp).
  */
-function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
-  { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void; onVideoFailed: () => void }) {
+function FilePreview({ name, preview, onClose, onDownload, onVideoFailed, selection }:
+  { name: string; preview: FilePreviewState | null; onClose: () => void; onDownload: (blob?: Blob) => void; onVideoFailed: () => void; selection?: SelectionAction }) {
   const open = preview !== null;
   const motion = useMountedFor(open, 180);
   const last = useRef<FilePreviewState | null>(null);
@@ -360,7 +363,7 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
           className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
       {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-meta text-muted-foreground" data-preview-truncated="">
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
-      <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video || shown?.page ? "overflow-hidden" : "overflow-auto")}>{body}</div>
+      {selection && shown?.text !== undefined ? <SelectionArea {...selection} className="min-h-24" scroller="overflow-auto">{body}</SelectionArea> : <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video || shown?.page ? "overflow-hidden" : "overflow-auto")}>{body}</div>}
     </div>
   </div>, document.body);
 }

@@ -4,6 +4,8 @@ import type { ShelfKind } from "../../../src/shelf/files.js";
 
 /** The route that serves a shelf file: bytes to a fetch, a sandboxed page to an iframe of this page. */
 export const shelfFileUrl = (name: string) => `/api/v1/shelf/file?name=${encodeURIComponent(name)}`;
+/** A page for the Shelf's own frame: with the script that tells of a selection in it (src/shelf/selection-script.ts). */
+export const shelfPageUrl = (name: string) => `${shelfFileUrl(name)}&selection=1`;
 /**
  * The route that shows a shelf PDF in an iframe with the browser's
  * own viewer (src/web/api/shelf.ts shelfPdfCsp): only for a file whose bytes are a

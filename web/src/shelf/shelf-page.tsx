@@ -31,12 +31,13 @@ import { trapTab, useMediaQuery } from "../layers.js";
 import { isWebKit, NO_PDF_FRAME_QUERY } from "../pdf-frame.js";
 import { isVideoName, VideoPlayer } from "../video-player.js";
 import { shelfPath } from "./route.js";
-import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, OPEN_OVERLAY, shelfFileUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
+import { SHELF_FRAME_SANDBOX, SHELF_ICONS, SHELF_IMAGE_TYPES, OPEN_OVERLAY, shelfFileUrl, shelfPageUrl, shelfPdfUrl, shelfVideoUrl } from "./shared.js";
 import type { ShelfAsk } from "../ask.js";
 import { PanePicture, ShelfPicturesContext, useShelfPictures } from "./pictures.js";
 import { usePdfCheck, useShelfRead } from "./reads.js";
 import { ShelfSelectionBar, ShelfSelectionContext, useShelfSelection } from "./selection.js";
 import { downloadShelfFile, useRestore, useShelfDelete, type ShelfDeleteTarget, type ShelfMutator } from "./bulk.js";
+import { clearSelectionIn, SelectionArea, type SelectionAction } from "../selection-area.js";
 import { ShelfGlide } from "./glide.js";
 import { closeToList, enterFolder, fromList, leaveFolder, onList, openShelfItem, topListState } from "./history.js";
 import { DeleteDialog, PinItem, ShelfActionsContext, ShelfItemMenu, type ShelfActions } from "./item-actions.js";
@@ -670,9 +671,10 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   item: WebShelfItem; view: ShelfView; inFolder: boolean; mark?: ShelfMarks; autoOpen: boolean; selected: boolean; select: boolean;
 }) {
   const { t } = useTranslation("shelf");
+  const actions = useContext(ShelfActionsContext);
   const url = shelfFileUrl(shelfPath(item));
   const backToList = closeToList;
-  const file = useFileOpener(item.name, url, backToList, shelfPdfUrl(shelfPath(item)), isVideoName(item.name) ? shelfVideoUrl(shelfPath(item)) : undefined);
+  const file = useFileOpener(item.name, url, backToList, shelfPdfUrl(shelfPath(item)), isVideoName(item.name) ? shelfVideoUrl(shelfPath(item)) : undefined, undefined, actions.ask && { label: t("actions.ask"), act: (quote) => actions.ask?.(item, quote) });
   const [picture, setPicture] = useState<string | undefined>();
   const Icon = SHELF_ICONS[item.kind];
   const listFolder = inFolder ? item.folder ?? null : null;
@@ -715,7 +717,6 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the address names this item
   }, [autoOpen]);
   const pictures = useShelfPictures(item, picture);
-  const actions = useContext(ShelfActionsContext);
   const [menu, setMenu] = useState(false);
   const press = useLongPress(() => setMenu(true));
   const meta = file.failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfMeta item={item} kind={view === "list"} folder={!inFolder && !!item.folder} />;
@@ -754,9 +755,16 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   </div>;
 });
 
-/** "Chat about this" for an item: to the conversation it was made in. */
+/** "Chat about this" for an item, with the passage selected in it when there is one. */
 function useAsk(onAsk: ((ask: ShelfAsk, madeIn?: string) => void) | undefined): ShelfActions["ask"] {
-  return useMemo(() => onAsk && ((item) => onAsk({ path: shelfPath(item), title: item.title }, item.madeIn)), [onAsk]);
+  return useMemo(() => onAsk && ((item, quote) => onAsk({ path: shelfPath(item), title: item.title, ...(quote ? { quote } : {}) }, item.madeIn)), [onAsk]);
+}
+
+/** What a passage selected in `item` offers. */
+function useSelectionAsk(item: WebShelfItem): Partial<SelectionAction> {
+  const { t } = useTranslation("shelf");
+  const { ask } = useContext(ShelfActionsContext);
+  return ask ? { label: t("actions.ask"), act: (quote) => ask(item, quote) } : {};
 }
 
 /** `inert` leaves a focused frame its keys (Chromium): one on its way out lets go of them itself. */
@@ -786,6 +794,7 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
       setFailed(false);
     } catch { setFailed(true); }
   };
+  const selection = useSelectionAsk(item);
   // Closing, it goes over the list, which is back already and is the Shelf.
   const present = useIsPresent();
   const box = useReleaseFrame(present);
@@ -806,8 +815,9 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
       </Tip>
     </div>
     {/* A page brings its own colours; white behind it, as a browser tab would be. */}
-    <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid={present ? "shelf-frame" : undefined}
-      className="min-h-0 w-full flex-1 rounded-xl border bg-white shadow-xs" />
+    <SelectionArea {...selection} key={`${shelfPath(item)}:${item.updatedAt}`}>
+      <iframe src={shelfPageUrl(shelfPath(item))} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid={present ? "shelf-frame" : undefined}
+        className="size-full rounded-xl border bg-white shadow-xs" /></SelectionArea>
   </m.main>;
 }
 
@@ -879,6 +889,8 @@ function ShelfPane({ item }: { item: WebShelfItem | undefined }) {
       if (target?.closest("input, textarea, [contenteditable]") || document.querySelector(`${OPEN_OVERLAY}, [data-lightbox], [data-shelf-selection]`)) return;
       if (target && target !== document.body && !target.closest("#shelf")) return;
       e.preventDefault();
+      // What is selected goes first, then the preview.
+      if (clearSelectionIn(pane.current)) return;
       close();
     };
     // Capturing, before a tooltip's own Escape and the conversation's beside the Shelf (both on the document).
@@ -909,10 +921,12 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
   const version = `${shelfPath(item)}:${item.updatedAt}`;
   const [failedVideo, setFailedVideo] = useState<string>();
   const video = isVideoName(item.name) && failedVideo !== version;
+  const selection = useSelectionAsk(item);
   let content;
   if (item.kind === "page") {
-    content = <iframe key={`${shelfPath(item)}:${item.updatedAt}`} src={url} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid={named("shelf-frame")}
-      className="size-full rounded-xl border bg-white shadow-xs" />;
+    content = <SelectionArea {...selection} key={version}>
+      <iframe src={shelfPageUrl(shelfPath(item))} title={item.title} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-testid={named("shelf-frame")}
+        className="size-full rounded-xl border bg-white shadow-xs" /></SelectionArea>;
   } else if (item.kind === "pdf" && framesPdf && pdf === "pdf") {
     // The browser's own viewer, from the PDF route. No sandbox attribute: no browser shows a PDF in a
     // sandboxed frame; the response's CSP sandboxes it where the viewer allows (src/web/api/shelf.ts shelfPdfCsp).
@@ -928,11 +942,11 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
   } else if (read.state === "ready" && read.picture) {
     content = <PanePicture key={version} item={item} src={read.picture} />;
   } else if (read.state === "ready") {
-    content = <div className={cn(card, "size-full overflow-auto")}>
+    content = <SelectionArea {...selection} key={version} scroller={cn(card, "overflow-auto")}>
       {read.truncated && <p className="m-0 border-b bg-muted/40 px-4 py-1.5 text-meta text-muted-foreground">{t("pane.truncated", { shown: formatSize(PREVIEW_LIMIT) })}</p>}
       {item.kind === "markdown" ? <div className="markdown px-6 py-5" data-preview-markdown=""><Text>{read.text ?? ""}</Text></div>
         : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-meta !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{read.text}</pre>}
-    </div>;
+    </SelectionArea>;
   } else {
     const Icon = SHELF_ICONS[item.kind];
     content = <div className={cn(card, "flex size-full flex-col items-center justify-center gap-3 p-6 text-center")}>

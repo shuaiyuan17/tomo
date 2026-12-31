@@ -301,11 +301,10 @@ export class LiveSession implements RuntimeSession {
   private onToolContent: LiveSessionSettings["onToolContent"];
   private readonly toolLog = new ToolCallLog();
   private activityTimer: ReturnType<typeof setTimeout> | null = null;
-  /**
-   * Depth of in-flight `onBlock` delivery. While > 0 the inactivity timer is
-   * disarmed and refreshes are ignored (see shipBlock).
-   */
-  private deliverySuspensions = 0;
+  /** Holds on the inactivity timer (`suspendTimeout`). While > 0 it is disarmed and refreshes are ignored. */
+  private timeoutSuspensions = 0;
+  /** For `turnSignal`: made when first asked for in a turn. */
+  private turnEnd: AbortController | null = null;
   /**
    * The block whose `onBlock` is awaited (at most one), so `close()` can give
    * it up synchronously instead of leaving its slot open for the budget.
@@ -445,6 +444,7 @@ export class LiveSession implements RuntimeSession {
    */
   private failTurn(err: Error, cliDiedUnder = false): void {
     this.modelHolds.endAll();
+    this.signalTurnEnd();
     const requests: TurnRequest[] = [];
     if (this.currentRequest) requests.push(this.currentRequest);
     if (this.parked) requests.push(this.parked.req);
@@ -572,12 +572,31 @@ export class LiveSession implements RuntimeSession {
     this.activityTimer = null;
   }
 
+  suspendTimeout(): () => void {
+    this.timeoutSuspensions++;
+    this.clearActivityTimeout();
+    return () => {
+      this.timeoutSuspensions--;
+      // Back on the clock with a full window: only the accounting was paused.
+      this.refreshActivityTimeout();
+    };
+  }
+
+  turnSignal(): AbortSignal {
+    return this.alive ? (this.turnEnd ??= new AbortController()).signal : AbortSignal.abort();
+  }
+
+  private signalTurnEnd(): void {
+    this.turnEnd?.abort();
+    this.turnEnd = null;
+  }
+
   private refreshActivityTimeout(): void {
-    // Inactivity accounting is suspended while a block is being delivered.
+    // Suspended while a block is being delivered or a command waits for memory.
     // Guarded here as well as at the suspend site: send()/steer() can refresh
     // from another task while the event loop sits in `await onBlock`, which
     // would re-arm the disarmed timer.
-    if (this.deliverySuspensions > 0) return;
+    if (this.timeoutSuspensions > 0) return;
     if (!this.alive || !this.isBusy()) {
       this.clearActivityTimeout();
       return;
@@ -853,8 +872,7 @@ export class LiveSession implements RuntimeSession {
   private async deliverCompletedBlock(req: TurnRequest, text: string, outgoing: string, at: number): Promise<void> {
     const outstanding: OutstandingDelivery = { req, abandoned: false };
     this.outstandingDelivery = outstanding;
-    this.deliverySuspensions++;
-    this.clearActivityTimeout();
+    const resumeTimeout = this.suspendTimeout();
     try {
       await withDeliveryTimeout(
         Promise.resolve(req.onBlock!(text, outgoing, at)),
@@ -866,9 +884,7 @@ export class LiveSession implements RuntimeSession {
       this.abandonDelivery(outstanding);
     } finally {
       if (this.outstandingDelivery === outstanding) this.outstandingDelivery = null;
-      this.deliverySuspensions--;
-      // Back on the clock with a full window: only the accounting was paused.
-      this.refreshActivityTimeout();
+      resumeTimeout();
     }
   }
 
@@ -1306,6 +1322,7 @@ export class LiveSession implements RuntimeSession {
    * else the session is idle.
    */
   private advanceToNextTurn(): void {
+    this.signalTurnEnd();
     this.mergedRequests = [];
     this.currentRequest = null;
     this.cliTurns.clearResultArrived();

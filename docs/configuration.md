@@ -180,7 +180,7 @@ Environment variables override config file values:
 | `TOMO_LIVE_SESSION_IDLE_TIMEOUT_MS` | Close a live session (its Claude Code child and MCP servers) after this long with nothing running; the next message resumes it from disk (config key `liveSessionIdleTimeoutMs`, default: `3600000`, 60 minutes; `0` keeps idle sessions forever) |
 | `TOMO_METRICS` | Enable the metrics exporter and activity log (config key `metrics.enabled`, default: `false`) |
 | `TOMO_METRICS_PORT` | Metrics port (config key `metrics.port`, default: `9464`) |
-| `TOMO_LOAD_AWARE` | Background tasks give way to your own conversations when the machine is busy (default `true`). See [Sub-sessions](#sub-sessions), "Giving way" |
+| `TOMO_LOAD_AWARE` | Background tasks give way to your own conversations when the machine is busy, and run their commands one at a time while it is short of memory (default `true`). See [Sub-sessions](#sub-sessions), "Giving way" |
 | `LOG_LEVEL` | Log level (default: `debug`) |
 
 **`notifyOwnerOnSuppressedErrors`**: covers passive-group turns, group cron and background turns, and silent housekeeping and heartbeat turns on the owner's DM (an error already shown in a chat is not repeated). Reported in the owner's DM, never in the group. Each notice names the session, error kind, a one-line excerpt and a recovery hint (`/login` for auth failures); at most one per session and kind per 30 minutes, the next saying how many were folded in. `false`: log only.
@@ -506,7 +506,11 @@ On by default (`"subsessions": { "enabled": false }` turns them off). The owner'
 
 **Tools.** A task runs unattended: no external MCP servers (from `mcpServers`, a plugin or a settings file) and no claude.ai connectors (Gmail, Calendar, Drive…); only Tomo's tools plus the built-in ones.
 
-**Giving way.** A task on this machine, an agent CLI's too, runs at a lower priority with every command it starts (`taskpolicy -c utility` on macOS, `nice -n 10` on Linux), so a build in a task does not slow down your own conversation. A task alone on the machine is as fast as before. Your conversations, groups and a project's own conversation keep the normal priority; so does a task on OpenCode, whose commands Tomo starts itself, and an iOS simulator a task starts, which the system runs (an Xcode build itself is lowered). `TOMO_LOAD_AWARE=0` turns it off.
+**Giving way.** A task on this machine, an agent CLI's too, runs at a lower priority with every command it starts (`taskpolicy -c utility` on macOS, `nice -n 10` on Linux), so a build in a task does not slow down your own conversation. A task alone on the machine is as fast as before. Your conversations, groups and a project's own conversation keep the normal priority; so does a task on OpenCode, whose commands Tomo starts itself, and an iOS simulator a task starts, which the system runs (an Xcode build itself is lowered).
+
+While the system says memory is short (macOS: its memory pressure level; Linux: `/proc/pressure/memory`), tasks run their shell commands one at a time, in the order they came: the task's row says "Waiting for memory". With memory to spare nothing waits. A command waits 30 minutes at most and then runs anyway, and one runs at once in a turn that has a message of yours. A command a task leaves in the background counts only until it has started. An agent CLI's and a cloud task's commands never wait.
+
+`TOMO_LOAD_AWARE=0` turns both off.
 
 **From your DM** (Telegram or iMessage):
 

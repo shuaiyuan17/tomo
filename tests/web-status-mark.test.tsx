@@ -61,6 +61,7 @@ describe("the Tasks rail's state marks", () => {
     const base = { working: false } as Pick<WebSubsession, "status" | "working" | "waitingOn" | "background" | "ownerAction">;
     const cases: [Partial<WebSubsession>, MarkStatus, string][] = [
       [{ status: "active", working: true }, "running", "Working"],
+      [{ status: "active", working: true, waitingForMemory: true }, "waiting", "Waiting for memory"],
       [{ status: "waiting", waitingOn: "external", background: true }, "running", "Waiting on background work"],
       [{ status: "active" }, "active", "Active"],
       [{ status: "queued" }, "queued", "Queued"],

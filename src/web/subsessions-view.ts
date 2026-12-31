@@ -51,7 +51,7 @@ function clip(text: string, limit: number): Clipped {
 }
 
 /** `background`: only a waiting(external) task carries it. `model`: resolved. `agent`: an acp task's label. */
-export interface SubsessionLive { background?: boolean; answering?: boolean; /** Its question with options, for its own page. */ question?: { decision: WebDecision; asksOwner: boolean }; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
+export interface SubsessionLive { background?: boolean; answering?: boolean; waitingForMemory?: boolean; /** Its question with options, for its own page. */ question?: { decision: WebDecision; asksOwner: boolean }; model?: string; agent?: string; pullRequests?: WebPullRequest[] }
 
 /** An acp agent's label is the owner's config text: kept short in the rail. */
 const AGENT_LABEL_LIMIT = 40;
@@ -97,11 +97,12 @@ function placeOf(record: SubsessionRecord, viewer: SubsessionViewer): Pick<WebSu
   return project ? { parent: { kind: "project", ...named(project) } } : undefined;
 }
 
-/** What the running task says of itself: background work under way, an answer being written, its model. */
-function liveMarks(record: SubsessionRecord, status: WebSubsessionStatus, live: SubsessionLive): Pick<WebSubsession, "background" | "answering" | "model"> {
+/** What the running task says of itself: background work under way, an answer being written, a command held for memory, its model. */
+function liveMarks(record: SubsessionRecord, status: WebSubsessionStatus, live: SubsessionLive): Pick<WebSubsession, "background" | "answering" | "waitingForMemory" | "model"> {
   return {
     ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
     ...(live.answering && status === "finished" ? { answering: true as const } : {}),
+    ...(live.waitingForMemory && status === "active" ? { waitingForMemory: true as const } : {}),
     ...(live.model ? { model: live.model } : {}),
   };
 }

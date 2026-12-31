@@ -22,3 +22,8 @@ export interface WebSubsessionEarlierReport { seq: number; text: string; truncat
 /** A file a report carries (task_finish `attachments`), served by `GET /api/v1/subsessions/<task id>/attachments/<id>`; `image`: a picture (else a download). `gone`: the store no longer has it (pruned by age or size), so there is nothing to open. */
 export interface WebSubsessionAttachment { id: string; name: string; title?: string; size: number; image?: true; gone?: true }
 export interface WebSubsessionPastReport { round: number; at?: number; after?: number; text: string; truncated?: true; attachments?: WebSubsessionAttachment[] }
+
+/** `sessionId`: the group's conversation, as the sessions list names it. */
+export interface WebSubsessionGroup { sessionId: string; title?: string }
+/** `sessionId`: the project's conversation, as the sessions list names it. */
+export interface WebSubsessionParent { kind: "project"; sessionId: string; title?: string }

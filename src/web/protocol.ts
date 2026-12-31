@@ -3,8 +3,8 @@ import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
 import { SPACE_RPCS, type WebAttachmentKinds } from "./space-protocol.js";
 import { DECISION_RPCS, type WebDecision, type WebPickedAnswer } from "./decision-protocol.js";
 export type { WebDecision, WebDecisionResult } from "./decision-protocol.js";
-import type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
-export type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionMilestone, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
+import type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport, WebSubsessionGroup, WebSubsessionParent } from "./subsession-protocol.js";
+export type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionMilestone, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport, WebSubsessionGroup, WebSubsessionParent } from "./subsession-protocol.js";
 import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/types.js";
 import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
@@ -162,6 +162,8 @@ export interface WebSubsession {
   background?: true;
   /** Finished, and the running turn has what the owner wrote after its report (not one still waiting for a turn). `status` stays finished until the task reopens itself. */
   answering?: true;
+  /** Its shell command waits because the machine is short of memory; `working` stays true. */
+  waitingForMemory?: true;
   /** The model id its turns run on (its own, else the configured default), resolved: e.g. claude-sonnet-5-6. */
   model?: string;
   /** `managed`: Anthropic's cloud (Claude Managed Agents); `acp`: another vendor's agent CLI here (see `agent`). */
@@ -198,9 +200,6 @@ export interface WebSubsession {
    */
   parent?: WebSubsessionParent;
 }
-export interface WebSubsessionGroup { sessionId: string; title?: string }
-/** `sessionId`: the project's conversation, as the sessions list names it. */
-export interface WebSubsessionParent { kind: "project"; sessionId: string; title?: string }
 /** Fields after `number` are what `gh` / `glab` last said, all absent while unknown (only a link). */
 export interface WebPullRequest {
   /** https, checked: safe to open. */

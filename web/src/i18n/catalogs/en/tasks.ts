@@ -31,7 +31,7 @@ export const tasks = {
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     projectUntitled: "Project", inProject: "In {{project}}",
     groupUntitled: "Group conversation", inGroup: "In {{group}}", groupSees: "{{group}} will see what you write here.",
-    state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
+    state: { working: "Working", memory: "Waiting for memory", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     short: { background: "Background" }, card: { asks: "Yours to do", ago: "{{age}} ago", justNow: "just now", more_one: "{{count}} more step after these", more_other: "{{count}} more steps after these" },
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",

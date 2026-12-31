@@ -22,7 +22,7 @@ const LAUNCHERS: Partial<Record<NodeJS.Platform, Launcher>> = {
 };
 
 /** `TOMO_LOAD_AWARE=0` runs background work like everything else. */
-function loadAware(): boolean {
+export function loadAware(): boolean {
   return parseBoolLike(process.env.TOMO_LOAD_AWARE) !== false;
 }
 

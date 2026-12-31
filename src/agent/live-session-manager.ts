@@ -211,6 +211,11 @@ export class LiveSessionManager {
     });
   }
 
+  /** The key's session, one being closed included. */
+  liveSession(key: string): RuntimeSession | undefined {
+    return this.liveSessions.get(key);
+  }
+
   /** The key has a live session in memory (its history is there; nothing to resume). */
   hasLiveSession(key: string): boolean {
     return this.liveSessions.get(key)?.isAlive() === true;

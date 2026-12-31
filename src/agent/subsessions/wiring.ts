@@ -42,6 +42,8 @@ import type { TurnFailure } from "./failure.js";
 import { buildSubsessionPrompt } from "./prompt.js";
 import { PullRequestClient } from "./pull-request-client.js";
 import { PullRequestWatch } from "./pull-request-watch.js";
+import { CommandQueue } from "../command-queue.js";
+import { systemSource } from "../../machine/source.js";
 import { SubsessionService } from "./service.js";
 import type { SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { SubsessionStore } from "./store.js";
@@ -54,7 +56,7 @@ export interface SubsessionWiringDeps {
   usageLedger: UsageLedger;
   quotaGate: QuotaGateReader;
   turnRunner: Pick<TurnRunner, "runTurn">;
-  liveSessionManager: Pick<LiveSessionManager, "lastResult" | "stopTurn" | "hasTurnInFlight" | "closeToResume" | "hasLiveSession" | "stopTurnsForGood">;
+  liveSessionManager: Pick<LiveSessionManager, "lastResult" | "stopTurn" | "hasTurnInFlight" | "closeToResume" | "hasLiveSession" | "liveSession" | "stopTurnsForGood">;
   pendingNotesQueue: Pick<PendingNotesQueue, "queueNoteWith" | "withdrawNote" | "hasNote" | "persistNow" | "moveNotesWith">;
   wakes: Pick<SubsessionWakes, "mirror" | "message">;
   opencodeTasks: ReturnType<typeof createSessionRuntime>["tasks"];
@@ -101,6 +103,13 @@ export class SubsessionWiring {
   readonly service: SubsessionService | undefined;
   private acpTasks: { backend: AcpBackend; bridges: TaskBridgeHost } | undefined;
   private pullRequests: PullRequestWatch | undefined;
+  /** The tasks' shell commands, one at a time while memory is short. */
+  readonly commands = new CommandQueue({
+    strain: () => this.machine.strain(),
+    hasOwnersWords: (key) => this.service?.hasOwnersWords(key) === true,
+    changed: () => this.tellListeners(),
+  });
+  private readonly machine = systemSource();
   private detachTaskCompactions: (() => void) | undefined;
   private readonly listeners = new Set<() => void>();
 
@@ -180,6 +189,7 @@ export class SubsessionWiring {
         },
         installed: () => service.armMidTurnInput(key, nonce),
       } } : {}),
+      commandGate: this.commands.gate(key, () => this.deps.liveSessionManager.liveSession(key)),
     };
   }
 
@@ -209,6 +219,7 @@ export class SubsessionWiring {
     const live = (record: SubsessionRecord): SubsessionLive => ({
       ...modelAndBackground(record),
       answering: service.answering(record),
+      waitingForMemory: this.commands.isWaiting(record.sessionKey),
       pullRequests: this.pullRequests?.view(record),
       ...questionOf(record),
     });
@@ -313,8 +324,15 @@ export class SubsessionWiring {
     this.service?.stop();
   }
 
-  /** Stop PR watch, compaction listener, and ACP agent processes/bridges. */
+  /** A tool call of the task's was answered; both runtimes call a shell command "Bash". */
+  noteToolResult(key: string, toolName: string): void {
+    this.service?.noteToolUse(key);
+    if (toolName === "Bash") this.commands.finished(key);
+  }
+
+  /** Stop PR watch, compaction listener, the commands still queued, and ACP agent processes/bridges. */
   async stopBackends(): Promise<void> {
+    const told = this.commands.stop();
     this.pullRequests?.stop();
     this.detachTaskCompactions?.();
     this.detachTaskCompactions = undefined;
@@ -322,6 +340,7 @@ export class SubsessionWiring {
       await this.acpTasks.backend.shutdown().catch((err) => log.warn({ err }, "Could not end every ACP agent"));
       await this.acpTasks.bridges.closeAll().catch((err) => log.warn({ err }, "Could not close every task bridge"));
     }
+    await told;
   }
 
   private createService(): SubsessionService {

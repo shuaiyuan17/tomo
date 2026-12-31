@@ -148,6 +148,7 @@ describe("a sub-session's row", () => {
   it("reads in Chinese too", async () => {
     await i18n.changeLanguage("zh-Hans");
     expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("排队中");
+    expect(drawn(row({ status: "active", working: true, waitingForMemory: true }).one("[data-row-meta]")!)).toBe("等内存空一点");
     expect(drawn(row({ status: "waiting", waitingOn: "external", working: false, background: true }).one("[data-row-meta]")!)).toBe("后台");
     expect(row({ status: "finished", working: false, ownerAction: "合并 #3", reportSeq: 1 }).one("[data-row-detail]")!).toSatisfy((el: HTMLElement) => heard(el) === "等你处理：合并 #3" && drawn(el) === "合并 #3");
   });

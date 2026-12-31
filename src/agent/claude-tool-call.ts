@@ -111,14 +111,17 @@ const gatesBehind = new WeakMap<object, { gate: ToolGate; matcher?: string }>();
 /**
  * A gate as one PreToolUse entry (`mergeHooks`). `onFailure: "block"`: a
  * throwing hook would otherwise let the call through. The gate is remembered
- * beside the object, not on it, for {@link gateBehind}.
+ * beside the object, not on it, for {@link gateBehind}. `timeoutS`: how long
+ * the CLI waits for the answer before it refuses the call (600 unless given).
  */
-export function asPreToolUseHook(gate: ToolGate, options: { matcher?: string } = {}) {
+export function asPreToolUseHook(gate: ToolGate, options: { matcher?: string; timeoutS?: number } = {}) {
   const hooks = {
     PreToolUse: [{
       onFailure: "block" as const,
       ...(options.matcher ? { matcher: options.matcher } : {}),
-      hooks: [async (input: ClaudeHookCallInput) => claudeHookOutput(await gate(claudeHookCall(input)))],
+      ...(options.timeoutS ? { timeout: options.timeoutS } : {}),
+      hooks: [async (input: ClaudeHookCallInput, _toolUseId?: string, context?: { signal?: AbortSignal }) =>
+        claudeHookOutput(await gate({ ...claudeHookCall(input), ...(context?.signal ? { signal: context.signal } : {}) }))],
     }],
   };
   gatesBehind.set(hooks, { gate, ...(options.matcher ? { matcher: options.matcher } : {}) });

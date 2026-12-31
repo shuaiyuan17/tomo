@@ -933,6 +933,26 @@ describe("LiveSession timeouts", () => {
     expect(session.isAlive()).toBe(false);
   });
 
+  it("a held clock stays held through what else the turn does, and starts over with a full window", async () => {
+    vi.useFakeTimers();
+    const { session, harness } = makeSession({ timeoutMs: 1000 });
+    const p = session.send({ text: "two calls at once, one of them held" });
+    const rejected = expect(p).rejects.toThrow("Query timed out after 1 second");
+    await flushMicrotasks();
+    const resume = session.suspendTimeout();
+    harness.pushEvent(assistantToolEvent("WebSearch", "tool-1", { query: "q" }));
+    await flushMicrotasks(20);
+    harness.pushEvent(toolResultEvent("tool-1", "done"));
+    await flushMicrotasks(20);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(session.isAlive()).toBe(true);
+    resume();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(session.isAlive()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+  });
+
   it("closes the live session when a promoted steered turn goes inactive", async () => {
     vi.useFakeTimers();
     const { session, harness } = makeSession();

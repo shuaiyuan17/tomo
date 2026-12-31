@@ -3705,6 +3705,8 @@ describe("a session without the optional capabilities (no background tasks, no t
     noteActivity() { this.lastActivity = Date.now(); }
     lastActivityAt() { return this.lastActivity; }
     steeredRequestCount() { return 0; }
+    turnSignal() { return new AbortController().signal; }
+    suspendTimeout() { return () => {}; }
   }
 
   function bareManager(overrides: Partial<Deps> = {}) {

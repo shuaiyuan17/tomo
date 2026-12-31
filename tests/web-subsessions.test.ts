@@ -263,6 +263,12 @@ describe("the rail's view of sub-sessions", () => {
     expect(view("active", true)).not.toHaveProperty("answering");
   });
 
+  it("says a command waits for memory only of a task at work", () => {
+    const view = (status: SubsessionRecord["status"]) => subsessionView(record("s1", { status }), "dm:owner", NOW, true, { waitingForMemory: true })!;
+    expect(view("active")).toMatchObject({ working: true, waitingForMemory: true });
+    expect(view("finished")).not.toHaveProperty("waitingForMemory");
+  });
+
   it("a word is being answered from when a turn has it, and only the owner's after the report", () => {
     const input = (seq: number, from: "owner" | "main" = "owner") => ({ seq, text: "and this?", from, ...(from === "owner" ? { checked: true as const } : {}) });
     const answers = (extra: Partial<SubsessionRecord>, through = 4) => answersOwner(record("s1", { status: "finished", reportThrough: 3, ...extra }), through);

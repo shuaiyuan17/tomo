@@ -50,6 +50,8 @@ export type ToolCall = {
   background: boolean;
   /** Set when the runtime named an agent; a subagent's call has `caller.agentId`. */
   caller?: ToolCaller;
+  /** Aborted when the runtime takes the call back while a gate still judges it. Not every runtime says. */
+  signal?: AbortSignal;
 } & ToolCallKind;
 
 /** `rewrite` is the complete replacement input in the runtime's shape; a refusal from any other gate still wins. */

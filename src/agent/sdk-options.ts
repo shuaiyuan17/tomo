@@ -12,6 +12,9 @@ import { pluginHookSource } from "./bash-sandbox.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import type { ToolGate } from "../runtime/tool-gate.js";
+import { asPreToolUseHook } from "./claude-tool-call.js";
+import { GATE_TIMEOUT_S } from "./command-queue.js";
 import { lowerPriorityCli } from "./lower-priority.js";
 import { FILE_WRITE_TOOLS } from "./permission-paths.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
@@ -160,6 +163,8 @@ export interface SessionContext {
     effort?: EffortLevel;
     /** Input sent to the task while its turn runs: see BuildHooksArgs.taskMidTurnInput. */
     midTurnInput?: TaskMidTurnInput;
+    /** Holds its shell commands while the machine is short of memory (command-queue.ts). */
+    commandGate?: ToolGate;
   };
   /**
    * On a space only: its prompt (`spaces/prompt.ts`). A space key without it gets an empty space's prompt, never the owner's.
@@ -600,6 +605,7 @@ export function sessionHookArgs(
     todosDir: () => todosDir(),
     dbPath: () => config.dbPath,
     browserTakeover: takeoverHoldDenial,
+    ...(subsession?.commandGate ? { commandGate: subsession.commandGate } : {}),
     subsessionMemoryGuard: subsession !== undefined,
     ...(subsession?.midTurnInput ? { taskMidTurnInput: subsession.midTurnInput } : {}),
     subagentTaskToolGuard: unattended,
@@ -694,6 +700,8 @@ export interface BuildHooksArgs {
   browserTakeover?: () => string | null;
   /** The session's own subagents, for the SendMessage gate (absent: not installed). */
   crossSession?: { own: OwnSubagents; fromBefore?: (agentId: string) => boolean };
+  /** A sub-session: see SessionContext.subsession. */
+  commandGate?: ToolGate;
   /** A sub-session: memory and the workspace prompt files are read-only to it. */
   subsessionMemoryGuard?: boolean;
   /** A sub-session: input sent during its turn joins that turn after a tool batch. */
@@ -777,6 +785,10 @@ export function installedHooks(args: BuildHooksArgs): InstalledHooks[] {
   // Deny-only: a task session's subagents never get its task_* tools (subagent-tool-guard.ts).
   if (args.subagentTaskToolGuard || (args.sessionKey && isTaskSessionKey(args.sessionKey))) {
     install("subagent-task-tools", subagentTaskToolGuardHooks(args.sessionKey ?? "task", TOMO_INTERNAL_MCP_NAME));
+  }
+  // Never rewrites, and refuses only at a restart. Before the guard below, which judges a call as it is about to run.
+  if (args.commandGate) {
+    install("command-queue", asPreToolUseHook(args.commandGate, { timeoutS: GATE_TIMEOUT_S }));
   }
   // Last: the CLI keeps the last `updatedInput`, so a rewriting hook after it
   // would drop the sandbox wrap. Every guard above is deny-only.

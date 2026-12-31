@@ -388,7 +388,7 @@ export function buildAgentParts(state: AgentState) {
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
     if (!isTaskSessionKey(sessionKey)) return;
-    subsessionsNow()?.noteToolUse(sessionKey);
+    ports.subsessions.get().noteToolResult(sessionKey, toolName);
     const opened = call ? openedPullRequests(call.command, content) : [];
     if (!call || opened.length === 0) return;
     subsessionsNow()?.noteOpenedPullRequests(sessionKey, opened, call.startedAt);

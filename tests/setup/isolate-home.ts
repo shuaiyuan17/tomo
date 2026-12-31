@@ -71,6 +71,10 @@ for (const name of [
 // The tests that exercise the launch mock `spawn` and unset this.
 process.env.TOMO_RESTART_HELPER = "off";
 
+// Nor does one depend on how busy this machine is: a task's command would wait
+// for memory (command-queue.ts). The tests about it unset this.
+process.env.TOMO_LOAD_AWARE = "0";
+
 afterAll(() => {
   rmSync(testHome, { recursive: true, force: true });
 });

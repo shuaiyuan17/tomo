@@ -131,6 +131,10 @@ export interface RuntimeSession {
   lastActivityAt(): number;
   /** Steered messages riding on the turn in flight (merged or still pending). */
   steeredRequestCount(): number;
+  /** Aborted when the turn in flight ends, however it ends (at once on a closed session). */
+  turnSignal(): AbortSignal;
+  /** Stop the inactivity clock until the function returned is called: the turn waits on Tomo, not on the model. */
+  suspendTimeout(): () => void;
   /** Background work, when the runtime has it. */
   readonly tasks?: SessionBackgroundTasks;
   /** Live MCP and skills control, when the runtime has it. */

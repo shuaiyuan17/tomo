@@ -120,6 +120,8 @@ export interface InboundTurnsDeps {
     holdsBack(key: string): boolean;
     releaseHeldBack(key: string): void;
   };
+  /** An owner's message goes into the key's running turn (AutoBackground.messageWaits). */
+  messageWaits: (key: string, stillWaiting: () => boolean) => void;
   voiceReplier: () => VoiceReplier | undefined;
   ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
   transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
@@ -496,6 +498,10 @@ export class InboundTurns {
 
   /** `onUnsent`: strict delivery. The turn's text is not delivered, and what it ended on is handed over. */
   private async runReplyTurn(req: UserTurnRequest, turnId: number, onUnsent?: (text: string) => void): Promise<TurnOutcome> {
+    // The owner's own words, in their own conversation: never a group's, whoever wrote there.
+    // Unread until the CLI echoes it, or its turn is over (a declined steer's too).
+    let unread = true;
+    if (req.steer && req.fromOwner && req.audiences?.some((a) => !isGroupSessionKey(a))) this.deps.messageWaits(req.key, () => unread);
     return this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,
@@ -527,7 +533,10 @@ export class InboundTurns {
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
       // Not while the turn is registered: it is so before the model has its messages, and until its reply is delivered, when the next run may be a group's.
-      ...(req.fromOwner ? { onModelHolds: (holds: boolean, startedRun: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined) } : {}),
+      ...(req.fromOwner ? { onModelHolds: (holds: boolean, startedRun: boolean) => {
+        if (holds) unread = false;
+        this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined);
+      } } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
         onStopped: req.inboxHooks.stopped,
@@ -541,7 +550,7 @@ export class InboundTurns {
         ...(req.suppressErrors && req.ownerNotice ? { ownerNotice: req.ownerNotice } : {}),
         ...(req.onUsageLimit ? { onUsageLimit: req.onUsageLimit } : {}),
       },
-    });
+    }).finally(() => { unread = false; });
   }
 
   private turnSenders(items: readonly InboundItem[], people: PeopleSnapshot): { senders?: TurnSender[] } {

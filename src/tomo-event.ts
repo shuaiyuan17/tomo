@@ -64,6 +64,7 @@ export type TomoEventType =
   | "project-reply"      // the main conversation's one answer to such a note, read by the coordinator (name = project id#n)
   | "project-task-ended" // a task a project started on such a message has ended; told once to the main conversation (name = task id)
   | "owner-actions"    // what the owner did by hand in the app since their session's last turn, merged (src/owner-actions/)
+  | "moved-to-background" // what a turn waited on was moved to the background, so a message could be read (agent/auto-background.ts)
   | "note";            // bare harness aside with no producer of its own
                        //   (appendToTomoEventBody's fallback wrapper)
 

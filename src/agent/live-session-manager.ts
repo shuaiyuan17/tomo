@@ -11,6 +11,7 @@ import { getCompactTriggerPath, pendingTriggerIsCompact } from "../lcm/compact.j
 import { existsSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ProfileBindings } from "./profile-bindings.js";
+import { AutoBackground } from "./auto-background.js";
 import { CompactReservations, type BackgroundState } from "./compact-reservations.js";
 import type { CompactReservation, UntriggeredRewrite } from "../lcm/background-gate.js";
 import { getSdkSessionPath } from "../sessions/store.js";
@@ -119,6 +120,11 @@ export class LiveSessionManager {
   private readonly untriggeredReloads = new Map<string, UntriggeredRewrite["kind"]>();
   /** Per key: web "move to background" requests still waiting on the SDK. */
   private backgroundingInFlight = new Map<string, number>();
+  /** Moves what an owner's message waits for to the background (auto-background.ts). */
+  readonly autoBackground = new AutoBackground({
+    session: (key) => this.liveSessions.get(key),
+    move: (key, toolUseId) => this.backgroundTask(key, toolUseId),
+  });
   /** The runtime each published session runs on. */
   private readonly runtimeOf = new WeakMap<RuntimeSession, RuntimeId>();
   /** Which sessions run on an out-of-date identity prompt, and their retirement (prompt-retirement.ts). */
@@ -253,6 +259,7 @@ export class LiveSessionManager {
    * reach and that will still run: `still-running`, never `nothing-running`.
    */
   async stopTurn(key: string): Promise<StopOutcome> {
+    this.autoBackground.cancel(key);
     const live = this.liveSessions.get(key);
     if (!live?.isAlive() || !live.isBusy()) return this.hasTurnToRun(key) ? "still-running" : "nothing-running";
     const outcome = await live.stop();
@@ -745,6 +752,7 @@ export class LiveSessionManager {
       // Late-bound on purpose: the options are built before the session that
       // owns the flag exists. Until it does, nothing was dropped.
       undeliveredReply: () => session?.takeUndeliveredReply() ?? false,
+      movedToBackground: (calls) => this.autoBackground.takeNote(key, calls),
       backgroundLaunchDenial: () => this.compactReservations.launchDenial(key),
       // The nudger's reading (lastResult), against the threshold read per call
       // so a config reload applies at once. Late-bound like the flag above.

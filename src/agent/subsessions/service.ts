@@ -235,6 +235,7 @@ export class SubsessionService {
     kick: (id) => this.kick(id),
     schedule: () => this.schedule(),
     startTask: (id, reason) => this.startTask(id, reason),
+    takesMidTurnInput: (id) => this.takesMidTurnInput(id),
     transition: (id, event, opts) => this.transition(id, event, opts),
   });
   /** What a finished task's report asks of the owner: done, or put back (owner-ask.ts). */

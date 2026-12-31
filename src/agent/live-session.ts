@@ -14,7 +14,7 @@ import { RejectedWindows } from "./usage-limit-reset.js";
 import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
-import { clip, TOOL_DETAIL_LIMIT } from "../watch/protocol.js";
+import { clip, TOOL_DETAIL_LIMIT, type WatchTask } from "../watch/protocol.js";
 import type { sdkOptions } from "./sdk-options.js";
 import { silentTurnSteerNote } from "../continuity-defaults.js";
 import type { UsageBaseline } from "../sessions/types.js";
@@ -1679,6 +1679,11 @@ export class LiveSession implements RuntimeSession {
       if (moved) log.info({ session: this.sessionKey, toolUseId }, "Task moved to the background at the owner's request");
       return moved;
     } catch (err) { log.warn({ err, session: this.sessionKey, toolUseId }, "Could not move the task to the background"); return false; }
+  }
+
+  /** A subagent's own calls (`parentTaskId`) are its business: moving one would change what the subagent does. */
+  foregroundTasks(): (WatchTask & { toolUseId: string })[] {
+    return this.taskTracker.list().flatMap((task) => (task.background || task.parentTaskId || !task.toolUseId ? [] : [{ ...task, toolUseId: task.toolUseId }]));
   }
 
   /** The full command of a Bash tool call seen in this session, if remembered. */

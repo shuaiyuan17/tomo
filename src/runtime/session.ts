@@ -8,6 +8,7 @@
 import type { SendOptions, SteerOptions } from "../agent/turn-request.js";
 import type { QueryResult } from "../agent/sdk-result.js";
 import type { McpConnection } from "../mcp/live-status.js";
+import type { WatchTask } from "../watch/protocol.js";
 import type { SkillList } from "../workspace/skills-dir.js";
 
 /** Serialize waiting for idle and claiming a turn, never the turn itself. One queue per session. */
@@ -55,6 +56,8 @@ export interface SessionBackgroundTasks {
   stopTask(taskId: string): Promise<boolean>;
   /** Move the foreground task a tool call started to the background. False when none matched or the runtime refused. */
   backgroundTask(toolUseId: string): Promise<boolean>;
+  /** The tasks the main thread's tool calls are waiting on now. */
+  foregroundTasks(): (WatchTask & { toolUseId: string })[];
   /** The full command of a shell tool call seen in this session, if remembered. */
   getToolCommand(toolUseId: string): string | undefined;
   /** The end of a shell or monitor task's output (read-only, no model turn). Undefined when unavailable. */

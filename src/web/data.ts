@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { log } from "../logger.js";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
-import type { SessionEntry } from "../sessions/types.js";
+import type { LeftByProject, SessionEntry } from "../sessions/types.js";
 import { claudeSessionId, replyAtOf } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError, type HistoryRecord } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
@@ -26,6 +26,7 @@ import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import type { OpenVideo } from "./api/video.js";
 export { sniffImageType };
 import { WebError, type SessionTools, type WebShelf, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import type { WebProjectRef } from "./space-protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -260,6 +261,12 @@ const openVideo = (file: { fd: number; size: number; name: string }, type: strin
   name: file.name, type, size: file.size,
   read: (start, end) => createReadStream("", { fd: file.fd, start, end }), close: () => { closeSync(file.fd); },
 });
+
+/** The project a line came from, by its title now; the one the record keeps once the project is gone from the list. */
+function projectRef(from: LeftByProject, catalog: Pick<WebCatalog, "sessions">): WebProjectRef {
+  const sessionId = webSessionId(spaceSessionKey(from.id));
+  return { sessionId, title: catalog.sessions.find((s) => s.id === sessionId)?.title ?? from.title };
+}
 
 /** Runs in the web process. Never imports the live Agent or starts services. */
 export class WebData {
@@ -999,7 +1006,8 @@ export class WebData {
       this.files.set(id, files);
       // Only from here on may this wait: another page of the session, read meanwhile, adds to the same sets.
       const asked = await askedOn(page.messages, decisions);
-      const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, asks, ...record }): Promise<HistoryMessage> => { // The group's key stays here.
+      const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, asks, fromProject, ...kept }): Promise<HistoryMessage> => { // The group's key stays here.
+        const record = fromProject ? { ...kept, fromProject: projectRef(fromProject, catalog) } : kept;
         const decision = asks !== undefined ? asked.get(asks) : undefined;
         const shown = decision ? { ...record, decision } : record;
         const sizes = await Promise.all((pictured.get(shown.id) ?? []).map(async (path) => [path, await this.pictureSize(path)] as const));

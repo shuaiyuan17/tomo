@@ -41,7 +41,12 @@ export interface SessionMessage {
   groupOrigin?: SummonedGroupOrigin;
   /** What the owner's main conversation left a project (a project's record only): Tomo's words there, not the coordinator's (sessions/main-conversation-line.ts). */
   fromMain?: true;
+  /** Another project's coordinator left it (a project's record only): that project, neither the owner nor this one's coordinator (sessions/main-conversation-line.ts). */
+  fromProject?: LeftByProject;
 }
+
+/** The project whose coordinator left a message: `title` is what it was called then. */
+export interface LeftByProject { id: string; title: string }
 
 /**
  * Where a summoned group's message recorded in the owner's transcript was

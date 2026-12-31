@@ -18,9 +18,9 @@ function sameStringList(a?: readonly string[], b?: readonly string[]): boolean {
   return !!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
-/** Every field of a message but `toolsUsed` (a list), `group`, `pictureSizes`, `said`, `decision` and `picked` (objects). A record, so a field added to the protocol does not compile until it is compared here. */
+/** Every field of a message but `toolsUsed` (a list), `group`, `pictureSizes`, `said`, `decision`, `picked` and `fromProject` (objects). A record, so a field added to the protocol does not compile until it is compared here. */
 const SCALARS = Object.keys({ id: 0, role: 0, content: 0, timestamp: 0, channel: 0, requestId: 0, turnId: 0, mediaRef: 0, senderName: 0, seq: 0,
-  sdkMessageUuid: 0, toolCallCount: 0, fromMain: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said" | "decision" | "picked">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said" | "decision" | "picked">[];
+  sdkMessageUuid: 0, toolCallCount: 0, fromMain: 0 } satisfies Record<Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said" | "decision" | "picked" | "fromProject">, 0>) as Exclude<keyof HistoryMessage, "toolsUsed" | "group" | "pictureSizes" | "said" | "decision" | "picked" | "fromProject">[];
 
 function sameGroup(a?: HistoryMessage["group"], b?: HistoryMessage["group"]): boolean {
   if (a === b) return true;

@@ -20,7 +20,7 @@ import { spaceSessionKey } from "../sessions/keys.js";
 import type { Space } from "../spaces/store.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 
-/** Notes one project may leave the main conversation in an hour. */
+/** Notes one project may leave in an hour: for the main conversation and for other projects (project-peers.ts) together. */
 export const PROJECT_NOTES_PER_HOUR = 6;
 const HOUR_MS = 60 * 60_000;
 /** One wake of the main conversation per project in this long; a note that asks for one sooner rides the next turn. */
@@ -30,7 +30,7 @@ const ANSWERABLE_KEPT = 20;
 
 /** What is kept per project, across restarts. */
 export interface ProjectNoteState {
-  /** The number of its last note. */
+  /** The number of its last note, to whomever. */
   seq: number;
   /** When each note of the last hour was left (ms epoch). */
   sent: number[];
@@ -89,8 +89,14 @@ export interface ProjectNotesDeps {
 
 export type NoteResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 
+/** The notes of the last hour, and how long until the next may go when they are as many as there may be. */
+export function hourOf(state: ProjectNoteState, now: number): { sent: number[]; waitMinutes?: number } {
+  const sent = state.sent.filter((at) => now - at < HOUR_MS);
+  return sent.length < PROJECT_NOTES_PER_HOUR ? { sent } : { sent, waitMinutes: Math.max(1, Math.ceil((sent[0]! + HOUR_MS - now) / 60_000)) };
+}
+
 /** Text of someone else's, every line behind the same prefix: no line of it reads as outside the block. */
-function block(text: string): string {
+export function block(text: string): string {
   return neutralizeTomoEventTags(text).split(LINE_ENDS).map((line) => `| ${line}`).join("\n");
 }
 
@@ -134,10 +140,9 @@ export class ProjectNotes {
     const state = this.state(project.id);
     if (!state) return { ok: false, error: "The note could not be saved, so it was not sent. Try again later." };
     const now = this.deps.now();
-    const sent = state.sent.filter((at) => now - at < HOUR_MS);
-    if (sent.length >= PROJECT_NOTES_PER_HOUR) {
-      const minutes = Math.max(1, Math.ceil((sent[0]! + HOUR_MS - now) / 60_000));
-      return { ok: false, error: `This project has left the main conversation ${PROJECT_NOTES_PER_HOUR} notes in the last hour, which is as many as it may. Nothing was sent; the next can go in about ${minutes} minute${minutes === 1 ? "" : "s"}. What the owner can read on this page needs no note.` };
+    const { sent, waitMinutes: minutes } = hourOf(state, now);
+    if (minutes !== undefined) {
+      return { ok: false, error: `This project has left ${PROJECT_NOTES_PER_HOUR} notes in the last hour (messages to other projects count too), which is as many as it may. Nothing was sent; the next can go in about ${minutes} minute${minutes === 1 ? "" : "s"}. What the owner can read on this page needs no note.` };
     }
     const spaced = state.wokeAt === undefined || now - state.wokeAt >= PROJECT_WAKE_WINDOW_MS;
     const woke = wake && spaced && this.deps.canWake();

@@ -430,6 +430,11 @@ describe("formatRecallResults", () => {
       .toContain("#9 the main conversation (Tomo there, not the owner): Compare the venues.");
   });
 
+  it("names what another project left as that project's coordinator's, neither the assistant's nor the owner's", () => {
+    expect(formatRecallResults([{ role: "assistant", content: "The list is ready.", channel: "app", timestamp: T0, seq: 9, fromProject: { id: "c2", title: "Garden" } }], 20))
+      .toContain('#9 the coordinator of another project, "Garden" (not the owner): The list is ready.');
+  });
+
   it("formats invalid timestamps as unknown-time", () => {
     const text = formatRecallResults([
       { role: "user", content: "hi", channel: "telegram", timestamp: NaN },

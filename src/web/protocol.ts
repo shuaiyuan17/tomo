@@ -234,7 +234,7 @@ export interface WebSubsessionDetail extends WebSubsession {
   /** The owner's own words, quoted at spawn. */
   quote?: string[];
   waitingReason?: string;
-  /** The question with options it waits on, one of the owner's own conversation: `open` (before Tomo put it to the owner too) or `picked`. Answered with `to: "task"`. */
+  /** The question with options it waits on (a group's task never has one): `open` (before the owner was asked too) or `picked`. Answered with `to: "task"`. */
   decision?: WebDecision;
   conversation: WebSubsessionEntry[];
   /** The steps not done, in order: still ahead in an open task, all `left` in a finished one. Absent when none, or cancelled or failed. */

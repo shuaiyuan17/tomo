@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Download, File as FileIcon } from "lucide-react";
 import type { WebShelf, WebShelfItem } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
@@ -233,8 +233,7 @@ export function LinkedFileViewer({ conversation, children }: { conversation?: st
     const mine = ++opening.current;
     void next.check().then((there) => { if (there && opening.current === mine) setShown(next); });
   }, []);
-  useEffect(() => {
-    if (!shown) return;
+  const show = useEffectEvent((shown: LinkedFile) => {
     if (shown.item.kind !== "image") { void file.open(); return; }
     const mine = opening.current;
     void file.read().then((blob) => {
@@ -242,8 +241,10 @@ export function LinkedFileViewer({ conversation, children }: { conversation?: st
       setPicture(URL.createObjectURL(new Blob([blob], { type: SHELF_IMAGE_TYPES[extensionOf(shown.item.name).toLowerCase()] ?? "application/octet-stream" })));
       shown.onFailed(false);
     }).catch(() => { if (opening.current === mine) shown.onFailed(true); });
-  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => close, [conversation]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => { if (shown) show(shown); }, [shown]);
+  const leave = useEffectEvent(close);
+  useEffect(() => { leave(); }, [conversation]);
   return <Viewer value={view}>
     {children}
     <LinkedProject value={shown?.project}>{file.overlay}</LinkedProject>

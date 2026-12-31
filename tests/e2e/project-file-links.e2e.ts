@@ -196,6 +196,8 @@ it("a file opened while its reply is still being written stays open once it is w
     mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", parent_tool_use_id: null, timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: `Here: ${href}` }] } });
     const link = page.getByRole("button", { name: `Open ${name}`, exact: true });
     await browserExpect(writing).toHaveCount(1);
+    // Looked up on the server: until then the button is there, and does nothing.
+    await browserExpect(link).toHaveAttribute("data-opens", /./);
     await link.focus();
     await page.keyboard.press("Enter");
     await browserExpect(shown).toHaveCount(1);
@@ -209,7 +211,7 @@ it("a file opened while its reply is still being written stays open once it is w
     await browserExpect(link).toBeFocused();
   }
   await page.getByRole("button", { name: "Open Notes", exact: true }).click();
-  await browserExpect(preview).toHaveCount(1);
+  await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("Venue notes");
   await page.locator("#sidebar").getByRole("button", { name: "Conversation", exact: true }).evaluate((el: HTMLElement) => el.click());
   await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
   await browserExpect(preview).toHaveCount(0);

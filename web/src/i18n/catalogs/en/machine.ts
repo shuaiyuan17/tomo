@@ -25,7 +25,7 @@ export const machine = {
     cpuHint: "{{percent}} of one core", unavailable: "The process list is not available on this machine right now.",
     tomo: "{{agent}} in all", tomoCount_one: "{{count}} process", tomoCount_other: "{{count}} processes",
     kind: { daemon: "Tomo", web: "Tomo web", claude: "Claude", codex: "Codex", channel: "Messaging", helper: "Started by Tomo" },
-    owner: "Your conversation", group: "Group conversation", otherSession: "Another conversation", task: "{{id}} · {{title}}",
+    owner: "Your conversation", group: "Group conversation", otherSession: "Another conversation", task: "Task", taskTitled: "Task · {{title}}",
   },
   uptime: "Up {{duration}}", uptimeUnknown: "Uptime not available",
   refreshNote: "Updates every few seconds while this page is open. CPU figures are shares of the whole machine.",

@@ -10,7 +10,6 @@ import { api, ApiError, SUBSESSION_GROUPS } from "./api.js";
 import { Text } from "./markdown.js";
 import { LinkedProject, ShelfLinksInline } from "./shelf-link.js";
 import { PullRequestRow } from "./pull-requests.js";
-import { IdPill } from "./id-pill.js";
 import { ModelBadge } from "./model-badge.js";
 import { isShellTask, shellLabel } from "./shell.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
@@ -150,7 +149,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
         {toggle}
       </div>
       <div className="mb-3 px-2.5">
-        <h2 id="subsession-heading" className="m-0 text-prose leading-snug font-semibold text-wrap [overflow-wrap:anywhere] short:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
+        <h2 id="subsession-heading" className="m-0 text-prose leading-snug font-semibold text-wrap [overflow-wrap:anywhere] short:truncate">{shown.title}</h2>
         {/* In a short window the state and the pull requests share a line: the state keeps its word, and the pull requests scroll sideways in what is left. */}
         <div className="short:flex short:items-center short:gap-2"><div className="mt-1 flex min-w-0 items-start gap-1.5 short:max-w-[65%] short:shrink-0">
           <StatusMark status={subsessionMark(state)} {...(running && shown.progress ? { progress: shown.progress } : {})} />
@@ -173,7 +172,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
     {work && <WorkDock {...work} />}
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-meta text-muted-foreground">{t("subsession.gone")}</p>}
     {marking?.error && asks !== undefined && sameAsk(marking.answers, asked) && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-meta text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
-    {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
+    {send && <SubsessionComposer id={id} title={shown.title} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
   </section></ShelfLinksInline></LinkedProject>;
 }
 
@@ -210,7 +209,7 @@ function fitSubsessionComposer(element: HTMLTextAreaElement | null) {
 }
 
 /** A small composer, the DM's in miniature: Enter sends (IME-safe), Shift+Enter breaks the line. */
-function SubsessionComposer({ id, writable, ended, group, onSend }: { id: string; writable: boolean; ended: boolean;
+function SubsessionComposer({ id, title, writable, ended, group, onSend }: { id: string; title: string; writable: boolean; ended: boolean;
   /** A group's task: that group's name. What the owner writes reaches the group's conversation too (the task's conversation is shown there). */
   group?: string; onSend: (text: string) => void }) {
   const { t } = useTranslation("tasks");
@@ -244,13 +243,13 @@ function SubsessionComposer({ id, writable, ended, group, onSend }: { id: string
     {ended && <p role="status" className="m-0 mb-1.5 text-micro text-muted-foreground">{t("subsession.ended")}</p>}
     {!ended && group !== undefined && <p id={`subsession-group-note-${id}`} data-testid="subsession-group-note" className="m-0 mb-1.5 text-micro text-muted-foreground [overflow-wrap:anywhere]">{t("subsession.groupSees", { group })}</p>}
     <form onSubmit={submit} className={COMPOSER_FORM}>
-      <label className="sr-only" htmlFor={`subsession-message-${id}`}>{t("subsession.label", { id })}</label>
+      <label className="sr-only" htmlFor={`subsession-message-${id}`}>{t("subsession.label", { title })}</label>
       <Textarea ref={input} id={`subsession-message-${id}`} data-testid="subsession-input" aria-describedby={!ended && group !== undefined ? `subsession-group-note-${id}` : undefined} value={draft} maxLength={16_000} rows={1} disabled={!writable}
-        placeholder={t("subsession.placeholder", { id })}
+        placeholder={t("subsession.placeholder")}
         className={cn(COMPOSER_FIELD, "max-h-40 pr-2 py-[7px] text-ui leading-[22px] disabled:opacity-70 md:text-ui")}
         onChange={(e) => setDraft(e.target.value)} onCompositionStart={() => ime.current.start()} onCompositionEnd={() => ime.current.end()} onKeyUp={() => ime.current.keyUp()}
         onKeyDown={(e) => { if (ime.current.shouldSubmit({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
-      <Button type="submit" size="icon" aria-label={t("subsession.send", { id })} disabled={!canSend}
+      <Button type="submit" size="icon" aria-label={t("subsession.send", { title })} disabled={!canSend}
         className={cn(COMPOSER_SEND, "[&_svg:not([class*='size-'])]:size-4")}><ArrowUp strokeWidth={2.2} /></Button>
     </form>
   </div>;

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { CalendarClock, ChevronRight, Repeat } from "lucide-react";
 import type { WebCronJob } from "../../src/web/protocol.js";
+import { isTaskSessionKey } from "../../src/sessions/keys.js";
 import { Button } from "@/components/ui/button";
 import { formatUntil, upcomingJobs } from "./scheduled.js";
 import { cn } from "@/lib/utils";
@@ -41,7 +42,7 @@ export const ScheduledSection = memo(function ScheduledSection({ revision, onNav
       const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
       const Icon = oneShot ? CalendarClock : Repeat;
       return <li key={job.id}>
-        <button type="button" data-press="row" onClick={() => go(cronJobHash(job.id))} title={`${job.scheduleLabel}\n${job.sessionKey}`}
+        <button type="button" data-press="row" onClick={() => go(cronJobHash(job.id))} title={isTaskSessionKey(job.sessionKey) ? job.scheduleLabel : `${job.scheduleLabel}\n${job.sessionKey}`}
           className="block w-full cursor-pointer rounded-md px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-offset-0">
           <span className="block text-ui font-medium [overflow-wrap:anywhere]">{job.name}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-meta text-muted-foreground">

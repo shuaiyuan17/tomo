@@ -74,14 +74,14 @@ it("lists the owner's sub-sessions under their state and opens one as a chat in 
   const group = rail().getByTestId("subsessions-working");
   await browserExpect(group.locator("[data-rail-group]")).toHaveText("Working");
   const row = group.locator('[data-subsession-row="s1"]');
-  // Its id is the opened task's to say, not the row's.
+  // Its id is nowhere on the page.
   await browserExpect(row).not.toContainText("s1");
   await browserExpect(row).toContainText("Draft the release notes");
   await browserExpect(row).toContainText("Working");
   // The model its turns run on is not in the list: it is in the row's card (here the configured default), under the title.
   await browserExpect(row).not.toContainText("Sonnet 5");
   await row.getByRole("button").hover();
-  await browserExpect(page.getByTestId("row-card")).toContainText(/^Draft the release notes.*s1 · Sonnet 5 · /);
+  await browserExpect(page.getByTestId("row-card")).toContainText(/^Draft the release notes.*Working · Sonnet 5 · /);
   await page.mouse.move(5, 5);
   await browserExpect(page.getByTestId("row-card")).toHaveCount(0);
   // The group's is in the same list, after the owner's older one, named by its group (one with no name known: by what it is).
@@ -90,7 +90,7 @@ it("lists the owner's sub-sessions under their state and opens one as a chat in 
 
   await row.getByRole("button").click();
   const chat = rail().locator('[data-subsession="s1"]');
-  await browserExpect(chat.getByRole("heading")).toContainText("Draft the release notes");
+  await browserExpect(chat.getByRole("heading")).toHaveText("Draft the release notes");
   // Nothing said yet: the page opens on what the task is now, its brief a press away at the foot; the header says the model.
   await browserExpect(chat.getByTestId("subsession-model")).toHaveText("Sonnet 5");
   await chat.getByRole("button", { name: "Brief" }).click();

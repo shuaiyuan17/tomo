@@ -94,6 +94,13 @@ describe("Cost page helpers", () => {
     expect(turnTitle(turn({ trigger: "Should I create the GitHub repo?" }))).toBe("Should I create the GitHub repo?");
     expect(turnTitle(turn({ category: "scheduled", source: "cron", jobName: "Morning brief" }))).toBe("Morning brief");
     expect(turnTitle(turn({ category: "background", source: "background" }))).toBe("Background work finished");
+    // The words a task's turn starts from are the model's, and name it by its id: its title stands there instead.
+    const relay = turn({ category: "background", source: "task-relay", taskId: "s2", trigger: "Sub-session s2 (Fix the docs) finished" }), tasks = [{ id: "s2", label: "Fix the docs" }];
+    expect(turnTitle(relay, tasks)).toBe("For “Fix the docs”");
+    expect(turnMeta(relay, tasks)).toContain("For “Fix the docs”");
+    expect(turnTitle(relay)).toBe("For sub-sessions");
+    expect(turnTitle(turn({ source: "task", taskId: "s2", trigger: "Task s2: Fix the docs" }))).toBe("Sub-session turn");
+    expect(turnTitle(turn({ source: "task", taskId: "s2", trigger: "Lead with the install page" }))).toBe("Lead with the install page");
     expect(turnMeta(turn({ durationMs: 20_000, tools: 5 }))).toBe("You · Shuai (DM) · 20s · 5 tools");
     expect(turnMeta(turn({ session: { label: "Book club", kind: "group" }, tools: 1, backfilled: true }))).toBe("You · Book club · 1 tool · from the activity log");
   });
@@ -171,7 +178,7 @@ describe("Cost charts", () => {
 });
 
 it("the cloud tasks card says the money is billed, not estimated", () => {
-  const html = renderToStaticMarkup(createElement(CloudCard, { range: "7", cloud: { costUsd: 12.4, list: [{ id: "s2", label: "s2 · Fix the docs", costUsd: 12.4 }] } }));
+  const html = renderToStaticMarkup(createElement(CloudCard, { range: "7", cloud: { costUsd: 12.4, list: [{ id: "s2", label: "Fix the docs", costUsd: 12.4 }] } }));
   expect(html).toContain("$12.40 billed to your API key");
-  expect(html).toContain("s2 · Fix the docs");
+  expect(html).toContain("Fix the docs");
 });

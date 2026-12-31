@@ -12,7 +12,7 @@ export const cost = {
   turn: {
     heartbeat: "Heartbeat", background: "Background work finished", restart: "After a restart", delegate: "Delegated message",
     cron: "Scheduled job", scheduled: "Scheduled turn", other: "Turn",
-    task: "Sub-session turn", relay: "For sub-sessions", relayFor: "For {{id}}",
+    task: "Sub-session turn", relay: "For sub-sessions", relayFor: "For “{{title}}”",
     tools_one: "{{count}} tool", tools_other: "{{count}} tools", backfilled: "from the activity log",
   },
   est: { label: "est.", title: "Estimated at API list prices by the Claude SDK. On a subscription this is not what you pay." },

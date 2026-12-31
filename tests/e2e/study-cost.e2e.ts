@@ -190,7 +190,7 @@ it("Tasks is its own category, and Sub-sessions shows every task's own turns plu
     await tasks.getByRole("button", { name: /^Show \d+ more$/ }).click();
     await browserExpect(rows).toHaveCount(9);
     // (Its relay row was "background" too, so it has no "from the main conversation" part: that is in the unattributed line.)
-    await browserExpect(rows.filter({ hasText: /^s1\d+ turns?\$/ })).toHaveCount(1);
+    await browserExpect(rows.filter({ hasText: /^Task\d+ turns?\$/ })).toHaveCount(1);
     await browserExpect(tasks.getByText(/were for several at once/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.close();

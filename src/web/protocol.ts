@@ -506,7 +506,7 @@ export interface WebCostSession {
 export interface WebCostTask {
   /** `s3`. */
   id: string;
-  /** `s3 · title`. */
+  /** Its title. */
   label: string;
   /** selfCostUsd + relayCostUsd. */
   costUsd: number;

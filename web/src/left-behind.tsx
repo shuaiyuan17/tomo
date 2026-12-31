@@ -17,6 +17,7 @@ import { RawPanel } from "./raw-call.js";
 import { ShelfLinksInline } from "./shelf-link.js";
 import type { ToolRow } from "./subagent.js";
 import { stateLabel, subsessionState } from "./subsessions.js";
+import { taskName } from "./task-name.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** What a turn left behind, under its reply: a row a thing, its name and then the one sentence worth keeping (docs/web-ui.md). */
@@ -60,6 +61,13 @@ function done(activity: ToolActivity, once: boolean, t: T): string | undefined {
   }
 }
 
+/** A call about a task, by the task's name. */
+function AboutTask({ id, call }: { id: string; call: "note" | "cancel" }) {
+  const { t } = useTranslation("activity");
+  const task = taskName(useSubsessionById(id)?.title);
+  return call === "note" ? t("row.noteTo", { task }) : t("row.cancelled", { task });
+}
+
 /** The thing itself. A to-do that is closed or dropped is struck through, once the call says so. */
 function thing(row: ToolRow, env: ActivityEnv, t: T): ReactNode {
   const activity = knownActivity(row);
@@ -70,8 +78,8 @@ function thing(row: ToolRow, env: ActivityEnv, t: T): ReactNode {
       return !!row.result && !row.result.isError && (activity.action === "done" || activity.action === "drop") ? <s className="decoration-muted-foreground/60">{title}</s> : title;
     }
     case "schedule_create": return activity.name;
-    case "task_message": return t("activity:row.noteTo", { id: activity.id });
-    case "task_cancel": return t("activity:row.cancelled", { id: activity.id });
+    case "task_message": return <AboutTask id={activity.id} call="note" />;
+    case "task_cancel": return <AboutTask id={activity.id} call="cancel" />;
     case "send_message": {
       if (activity.mode === "delegate") return activity.toOwner ? t("activity:card.delegateYou") : t("activity:row.delegate", { name: sendName(activity, env) });
       return activity.toOwner ? t("activity:row.toYou") : t("activity:row.to", { name: sendName(activity, env) });
@@ -193,13 +201,12 @@ function saidOf(row: ToolRow, family: RowFamily, state: CallState, t: T): string
 }
 const Said = ({ what, t }: { what: string | undefined; t: T }) => what ? <span className="sr-only">{t("activity:row.said", { what })}</span> : null;
 
-/** The task a call's row is about, when it is listed. One it started lives in the Tasks rail: `goes` leads there. One not listed (any more, or yet) has nowhere to go, and opens as the rest do. */
-function useTaskOf(row: ToolRow, failed: boolean) {
+/** Leads to the task a call started, in the Tasks rail, while that is listed. One not listed (any more, or yet) has nowhere to go, and opens as the rest do. */
+function useStarted(row: ToolRow, failed: boolean): (() => void) | undefined {
   const { openTask } = useActivityEnv();
-  const activity = knownActivity(row), started = activity?.kind === "task_spawn" && !failed;
-  const id = started ? row.result?.outcome?.id : activity?.kind === "task_cancel" ? activity.id : undefined;
-  const task = useSubsessionById(id);
-  return { task, goes: started && id && task && openTask ? () => openTask(id) : undefined };
+  const id = knownActivity(row)?.kind === "task_spawn" && !failed ? row.result?.outcome?.id : undefined;
+  const listed = !!useSubsessionById(id);
+  return id && listed && openTask ? () => openTask(id) : undefined;
 }
 /** Words sent to somebody always show, two lines of them; everything else has one, until it is opened. */
 const wordsClass = (family: RowFamily, failed: boolean, whole: boolean) => cn(failed ? "text-destructive" : "text-muted-foreground",
@@ -208,12 +215,12 @@ const wordsClass = (family: RowFamily, failed: boolean, whole: boolean) => cn(fa
 function useSingle({ family, failed, rows: [row] }: LeftItem, running: boolean, open: boolean): Heading {
   const { t } = useTranslation(["activity", "common"]);
   const env = useActivityEnv();
-  const { task, goes } = useTaskOf(row, failed);
+  const goes = useStarted(row, failed);
   const state = stateOf(row, running), opened = open && !goes;
   // What to know first stays when it opens: it is the row's state, not a part of the text.
   const first = failed ? undefined : caveat(row, state, t);
   const says = failed ? row.result?.reason : sentence(row, state, t), rest = opened && !stays(row, failed) ? undefined : says;
-  return { icon: knownActivity(row)?.kind === "todo_add" ? PlusIcon : ICONS[family], failed, working: state === "running", goes, more: addsMore(row, state, task, t),
+  return { icon: knownActivity(row)?.kind === "todo_add" ? PlusIcon : ICONS[family], failed, working: state === "running", goes, more: addsMore(row, state, t),
     name: <><Said what={saidOf(row, family, state, t)} t={t} />{failed ? failedName(row, env, t) : thing(row, env, t)}</>,
     words: (first || rest) && <>{first}{first && rest ? t("common:format.separator") : null}{rest}</>, wordsClass: wordsClass(family, failed, opened) };
 }

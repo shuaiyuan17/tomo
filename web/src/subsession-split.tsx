@@ -321,10 +321,10 @@ export function SplitPage({ id, task, detail, decision, onChoose, note, asks, ru
             <Offer label={offer?.label} onTake={() => offer?.take()} />
           </div>
           <div role="group" aria-label={t("subsession.split.talk")} data-testid="subsession-talk" className={cn("min-h-0 min-w-0 flex-1 flex-col", wide || talking ? "flex" : "hidden")}>
-            <div ref={talkRef} className={SCROLL} data-testid="subsession-scroll" tabIndex={0} aria-label={t("subsession.conversation", { id })}>
+            <div ref={talkRef} className={SCROLL} data-testid="subsession-scroll" tabIndex={0} aria-label={t("subsession.conversation", { title: task.title })}>
               <ol className="m-0 flex list-none flex-col gap-3 p-0">
                 {detail && lines.length === 0 && sending.length === 0 ? <li className="py-6 text-center text-meta text-muted-foreground">{t("subsession.split.empty")}</li> : null}
-                {lines.map((line) => <li key={line.key} data-story-item={line.key} className="flex min-w-0 flex-col">{line.kind === "entry" ? <Entry id={id} entry={line.entry} /> : <MarkerLine marker={line.marker} onOpen={openMarker} />}</li>)}
+                {lines.map((line) => <li key={line.key} data-story-item={line.key} className="flex min-w-0 flex-col">{line.kind === "entry" ? <Entry entry={line.entry} /> : <MarkerLine marker={line.marker} onOpen={openMarker} />}</li>)}
                 {tail}
               </ol>
             </div>

@@ -30,7 +30,8 @@ describe("the Machine page", () => {
     for (const part of ["42%", "12.6 GB", "Pressure high", "Nearly full", "Archive", "Backups", "31 processes", "Up 15d 23h"]) expect(text).toContain(part);
     const build = host.querySelector('[data-pid="812"]')!.textContent;
     expect(build).toContain("Started by Tomo");
-    expect(build).toContain("s12 · Garden app: bike shed page");
+    expect(build).toContain("Task · Garden app: bike shed page");
+    expect(build).not.toContain("s12");
     expect(host.querySelector('[data-pid="301"]')!.textContent).toBe("WindowServer6.1%188 MB");
     // Each headline figure has its meter, named for what it measures.
     expect(host.querySelector('[role="progressbar"][aria-label="CPU in use"]')!.getAttribute("aria-valuenow")).toBe("41.6");

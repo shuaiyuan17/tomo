@@ -33,8 +33,8 @@ export const tasks = {
     groupUntitled: "Group conversation", inGroup: "In {{group}}", groupSees: "{{group}} will see what you write here.",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
     short: { background: "Background" }, card: { asks: "Yours to do", ago: "{{age}} ago", justNow: "just now", more_one: "{{count}} more step after these", more_other: "{{count}} more steps after these" },
-    conversation: "Conversation with {{id}}",
-    you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
+    conversation: "Conversation with “{{title}}”",
+    you: "You", task: "Task", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
     pullRequest: {
       heading: "Pull requests", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "open", draft: "draft", merged: "merged", closed: "closed" },
@@ -55,7 +55,7 @@ export const tasks = {
       milestone: { started: "Started", waitingOwner: "Waiting for you", finished: "Finished", reopened: "Reopened", cancelled: "Cancelled", failed: "Failed" },
     },
     files_one: "{{count}} file", files_other: "{{count}} files",
-    label: "Message to {{id}}", placeholder: "Message {{id}}…", send: "Send to {{id}}",
+    label: "Message to “{{title}}”", placeholder: "Message this task…", send: "Send to “{{title}}”",
     sending: "Sending…", sent: "Sent", retry: "Try again",
     ended: "This task has ended. It can't be written to any more.", gone: "This task is no longer available.",
     markDone: {

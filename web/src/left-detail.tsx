@@ -4,7 +4,6 @@ import type { ToolActivity } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { knownActivity } from "./activity.js";
 import { useActivityEnv, useSubsessionById } from "./activity-env.js";
-import { IdPill } from "./id-pill.js";
 import { useTranslation } from "./i18n/index.js";
 import { memoryLines, scheduleTarget, sendChannel, todoAlso, todoSays, type CallState } from "./left-facts.js";
 import { Text } from "./markdown.js";
@@ -119,14 +118,7 @@ function SpawnDetail({ row, activity }: { row: ToolRow; activity: Extract<ToolAc
   const id = row.result?.outcome?.id, task = useSubsessionById(id);
   return <>
     <Prose truncated={activity.briefTruncated}>{activity.brief}</Prose>
-    <p className="m-0 flex items-center gap-1.5">{id && <IdPill id={id} />}<ModelBadge model={task?.model ?? activity.model} /></p>
-  </>;
-}
-function CancelDetail({ activity }: { activity: Extract<ToolActivity, { kind: "task_cancel" | "task_done" | "task_needs_owner" }> }) {
-  const title = useSubsessionById(activity.id)?.title;
-  return <>
-    {title && <p className="m-0 text-ui text-foreground [overflow-wrap:anywhere]">{title}</p>}
-    {activity.reason && <Prose quiet>{activity.reason}</Prose>}
+    <p className="m-0 flex"><ModelBadge model={task?.model ?? activity.model} className="ml-0" /></p>
   </>;
 }
 
@@ -137,7 +129,7 @@ function Said({ row, state, path }: { row: ToolRow; state: CallState; path: bool
   switch (activity?.kind) {
     case "task_spawn": return <SpawnDetail row={row} activity={activity} />;
     case "task_message": return <NoteDetail row={row} activity={activity} />;
-    case "task_cancel": return <CancelDetail activity={activity} />;
+    case "task_cancel": return activity.reason && <Prose quiet>{activity.reason}</Prose>;
     case "send_message": return <SendDetail activity={activity} />;
     case "todo_add": case "todo_resolve": {
       const says = state === "error" ? [] : [...todoSays(activity, outcome, state, t), ...todoAlso(activity, outcome, state, t)];

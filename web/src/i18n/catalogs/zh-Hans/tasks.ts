@@ -36,8 +36,8 @@ export const tasks = {
     groupUntitled: "群聊", inGroup: "在「{{group}}」里", groupSees: "群「{{group}}」那边会看到你在这里写的话。",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
     short: { background: "后台" }, card: { asks: "要你做的", ago: "{{age}}前", justNow: "刚刚", more_other: "后面还有 {{count}} 步" },
-    conversation: "和 {{id}} 的对话",
-    you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", numberedReport: "第 {{round}} 份报告",
+    conversation: "和「{{title}}」的对话",
+    you: "你", task: "任务", tag: { ask: "提问", notify: "通知" }, report: "报告", numberedReport: "第 {{round}} 份报告",
     pullRequest: {
       heading: "Pull request", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "进行中", draft: "草稿", merged: "已合并", closed: "已关闭" },
@@ -58,7 +58,7 @@ export const tasks = {
       milestone: { started: "开始", waitingOwner: "等你回复", finished: "完成", reopened: "重新打开", cancelled: "已取消", failed: "失败" },
     },
     files_other: "{{count}} 个文件",
-    label: "发给 {{id}} 的消息", placeholder: "给 {{id}} 发消息…", send: "发给 {{id}}",
+    label: "发给「{{title}}」的消息", placeholder: "给这个任务发消息…", send: "发给「{{title}}」",
     sending: "发送中…", sent: "已发送", retry: "重试",
     ended: "这个任务已经结束，不能再发消息。", gone: "这个任务已经不在了。",
     markDone: {

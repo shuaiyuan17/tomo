@@ -132,7 +132,7 @@ export const chat = {
   },
   takeover: {
     title: "{{agent}} needs you to take over the browser", unverified: "(written by {{agent}}, not verified)",
-    byTask: "Asked by task {{id}}", byTaskTitle: "Asked by task {{id}} · {{title}}", byOwner: "Asked in your chat with {{agent}}",
+    byTask: "Asked by a task", byTaskTitle: "Asked by a task · {{title}}", byOwner: "Asked in your chat with {{agent}}",
     takeOver: "Take over", force: "Start anyway", resume: "Open", decline: "Can't do it", active: "Taken over",
     hint: "You see this one tab live and can click and type in it. Nothing is recorded. Any of {{agent}}'s spaces can be asked about: check the space and who asked before you take over.",
     space: "Space: {{space}}", changed: "The page changed before you took over, so nothing was opened. {{agent}} will ask again if it still needs you.", dismiss: "Dismiss",

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CalendarClock, ChevronDown, Clock, Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
 import type { WebCronJob, WebSession } from "../../src/web/protocol.js";
+import { isTaskSessionKey } from "../../src/sessions/keys.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { CronEditor } from "./cron-editor.js";
 import { useFocusBack } from "./focus-back.js";
 import { formatUntil } from "./scheduled.js";
 import { StatusMark, type MarkStatus } from "./status-mark.js";
+import { useConversationName } from "./task-name.js";
 import { useNow } from "./use-now.js";
 import { listMotion, measureExit, reducedMotion, useAppeared, useExiting, useToggleHeight } from "./motion.js";
 import { Empty, gutter, HeaderActions, iconButton, menuRow, meta, panel, row, RowMenu, Status, type Mutator } from "./study-ui.js";
@@ -105,7 +107,7 @@ export function CronJobRow({ job, actions, highlighted, sessions, motion, editor
   const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
   const Icon = oneShot ? CalendarClock : Repeat;
   // The conversation by the name the rest of the app gives it; the raw key only when the catalog does not list it.
-  const target = sessions?.find((session) => session.id === job.sessionId)?.title;
+  const target = useConversationName(job.sessionKey, sessions?.find((session) => session.id === job.sessionId)?.title);
   const exiting = motion?.includes("motion-exit");
   return <li id={cronRowId(job.id)} tabIndex={-1} aria-current={highlighted ? "true" : undefined} ref={exiting ? measureExit : undefined} inert={exiting || undefined}
     className={cn("scroll-mt-4 rounded-[10px] outline-none", motion)}>
@@ -133,7 +135,7 @@ export function CronJobRow({ job, actions, highlighted, sessions, motion, editor
             {/* A dot stays with what is before it, so no line starts with one. */}
             <span aria-hidden="true">·</span>
             <span className="inline-flex min-w-0 items-baseline gap-x-1.5">
-              {target ? <span data-cron-target title={job.sessionKey}>{target}</span> : <span data-cron-target className="font-mono [overflow-wrap:anywhere]">{job.sessionKey}</span>}
+              <span data-cron-target title={target.raw || isTaskSessionKey(job.sessionKey) ? undefined : job.sessionKey} className={cn(target.raw && "font-mono", "[overflow-wrap:anywhere]")}>{target.name}</span>
               {last && <span aria-hidden="true">·</span>}</span>
           </p>
           {/* The last run only when there was one; one that went wrong in its colour. */}
@@ -235,6 +237,7 @@ export function CronActions({ job, mutator, onDone, onEdit, editing }: { job: We
   useFocusBack(moreButton, !!editing, EDITOR);
   useFocusBack(moreButton, open === "delete", "[role=alertdialog]");
   const shown = open ?? lastAction;
+  const target = useConversationName(job.sessionKey, undefined);
   const action = cn(iconButton, "disabled:pointer-events-none disabled:opacity-50");
   return <>
     {/* The job's own control (pause, resume) stays on the row; Edit and Delete are in its menu, as on every Study list. */}
@@ -257,7 +260,7 @@ export function CronActions({ job, mutator, onDone, onEdit, editing }: { job: We
         </AlertDialogHeader>
         <dl className={cn(panel, "m-0 grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 px-4 py-3 text-ui")}>
           <dt className={meta}>{t("schedule")}</dt><dd className="m-0 font-mono text-meta [overflow-wrap:anywhere]">{job.scheduleLabel}</dd>
-          <dt className={meta}>{t("session")}</dt><dd className="m-0 font-mono text-meta [overflow-wrap:anywhere]">{job.sessionKey}</dd>
+          <dt className={meta}>{t("session")}</dt><dd className={cn("m-0 text-meta [overflow-wrap:anywhere]", target.raw && "font-mono")}>{target.name}</dd>
           <dt className={meta}>{t("message")}</dt><dd className="m-0 line-clamp-3 [overflow-wrap:anywhere]">{job.message}</dd>
         </dl>
         {error !== null && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{t((CRON_ERRORS[error] ?? "cron:error.other") as "cron:error.other")}</AlertDescription></Alert>}

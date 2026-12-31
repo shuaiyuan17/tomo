@@ -27,7 +27,7 @@ export const machine = {
     cpuHint: "相当于单核的 {{percent}}", unavailable: "这台机器暂时拿不到进程列表。",
     tomo: "{{agent}} 合计", tomoCount_other: "{{count}} 个进程",
     kind: { daemon: "Tomo", web: "Tomo 网页", claude: "Claude", codex: "Codex", channel: "消息通道", helper: "Tomo 启动的" },
-    owner: "你的对话", group: "群聊", otherSession: "其他对话", task: "{{id}} · {{title}}",
+    owner: "你的对话", group: "群聊", otherSession: "其他对话", task: "任务", taskTitled: "任务 · {{title}}",
   },
   uptime: "已开机 {{duration}}", uptimeUnknown: "开机时长拿不到",
   refreshNote: "页面开着时每隔几秒更新一次。CPU 数字都是占整台机器的比例。",

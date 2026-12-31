@@ -40,7 +40,7 @@ export const activity = {
     list: "这一轮留下的", said: "{{what}}：", sr: "{{kind}}（{{state}}）",
     kind: { task: "任务", note: "给任务带话", cancel: "取消任务", todo: "待办", schedule: "定时任务", memory: "记忆", send: "消息" },
     many: { task: "任务", note: "带话", cancel: "取消", todo: "待办", schedule: "定时", memory: "记忆", send: "发出" },
-    noteTo: "带话给 {{id}}", cancelled: "取消 {{id}}", to: "发给 {{name}}", toYou: "发给你", delegate: "请 {{name}} 代写",
+    noteTo: "带话给{{task}}", cancelled: "取消{{task}}", to: "发给 {{name}}", toYou: "发给你", delegate: "请 {{name}} 代写",
     notTo: "没发给 {{name}}", notToYou: "没发给你", failed: "没做成：",
     todo: { done: "了结", drop: "撤掉", snooze: "推后", handoff: "交给你" },
     once: "只跑一次", newFile: "新文件", rewritten: "整篇重写", deleted: "删了，留 30 天",

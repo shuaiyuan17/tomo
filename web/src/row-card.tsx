@@ -101,9 +101,9 @@ export function RowCard({ task, tone }: { task: WebSubsession; tone: string }) {
   return <div data-testid="row-card" data-row-card={task.id} className="space-y-3">
     <div>
       <p data-card-title className="m-0 font-serif text-prose leading-snug font-medium [overflow-wrap:anywhere]">{task.title}</p>
-      {/* One line: the group's name gives way first, then the model; state, id and time are whole. */}
+      {/* One line: the group's name gives way first, then the model; the state and the time are whole. */}
       <p data-card-facts className="m-0 mt-1 flex items-baseline text-micro whitespace-pre text-muted-foreground tabular-nums">
-        <span className={cn("shrink-0 font-medium", tone)}>{subsessionStateLabel(task)}</span>{DOT}<span className="shrink-0 font-mono text-micro">{task.id}</span>
+        <span className={cn("shrink-0 font-medium", tone)}>{subsessionStateLabel(task)}</span>
         {model ? <>{DOT}<span className="min-w-0 shrink truncate">{model}</span></> : null}
         {place ? <>{DOT}<span className="min-w-0 shrink-[4] truncate">{place.label}</span></> : null}
         {DOT}<time className="shrink-0" {...(working ? {} : { dateTime: new Date(task.lastActivityAt).toISOString(), title: formatDate(task.lastActivityAt, { dateStyle: "medium", timeStyle: "short" }) })}>

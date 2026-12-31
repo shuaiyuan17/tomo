@@ -251,6 +251,7 @@ export const WEB_EVENTS: Record<string, string> = {
   subsessions: "web-feed",
   compact: "web-feed",
   cron: "web-feed",
+  settings: "web-feed",
   invalidate: "web-feed",
   "rate-limit": "web-feed",
   "permission-requests": "web-feed",

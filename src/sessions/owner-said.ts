@@ -46,6 +46,11 @@ export function ownerSaidLately(messages: readonly SessionMessage[]): OwnerWords
   return [...words(messages.slice(0, reply + 1)).slice(-QUOTE_REACH), ...words(messages.slice(reply + 1))];
 }
 
+/** The owner's own messages from the transcript seq `since` on, oldest first: those of a turn that began there. */
+export function ownerSaidSince(messages: readonly SessionMessage[], since: number): OwnerWords[] {
+  return messages.filter((m) => m.seq !== undefined && m.seq >= since && ownersOwn(m)).map(wordsOf);
+}
+
 const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The line about a pick shows its label with these folded. */
 const sameLabel = (a: string, b: string): boolean => plain(a).replace(/["“”]/g, "'") === plain(b).replace(/["“”]/g, "'");
@@ -59,6 +64,16 @@ function sourceOf(said: readonly OwnerWords[], quote: string): OwnerWords | unde
 /** The first of `quotes` that is in none of `said` (white space aside); an empty quote is in none. */
 export function unsaidQuote(said: readonly OwnerWords[], quotes: readonly string[]): string | undefined {
   return quotes.find((q) => sourceOf(said, q) === undefined);
+}
+
+/** Letters and digits a quote needs to say anything; a character of a script written without spaces counts as two. */
+const QUOTE_WEIGHT = 4;
+const weightOf = (text: string): number =>
+  (text.match(/[\p{L}\p{N}]/gu) ?? []).reduce((sum, c) => sum + (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(c) ? 2 : 1), 0);
+
+/** The first of `quotes` too short to stand for anything ("a" is in most messages). One that is all of a message or a pick stands: a "yes", or a "4" to "how many?". */
+export function slightQuote(said: readonly OwnerWords[], quotes: readonly string[]): string | undefined {
+  return quotes.find((q) => weightOf(q) < QUOTE_WEIGHT && !said.some((m) => sameLabel(m.text, q)));
 }
 
 /**

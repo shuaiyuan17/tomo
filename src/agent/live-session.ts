@@ -383,7 +383,7 @@ export class LiveSession implements RuntimeSession {
   private pushOwnTurn(req: MessageRequest): void {
     const { message, onModelHolds } = req;
     this.pushInput(message, req.replyContext?.requestId, (sent) => {
-      if (onModelHolds && message.uuid) this.modelHolds.handedOff(message.uuid, onModelHolds);
+      this.modelHolds.handedOff(message.uuid, onModelHolds);
       req.onPromptHandedOff?.(sent);
     });
   }

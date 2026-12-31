@@ -393,7 +393,6 @@ async function addMessagingChannels(
   const { AppleSpeechEngine } = await import("../voice/speech.js");
   const { createVoiceTranscriber } = await import("../voice/inbound.js");
   const { createVoiceSettings } = await import("../voice/settings.js");
-  const { createWebSettings } = await import("../settings/web-settings.js");
   const speechEngine = new AppleSpeechEngine({ tomoHome: config.tomoHome });
   const transcribeVoice = createVoiceTranscriber(speechEngine, () => config.voice.language);
   if (process.platform === "darwin") void speechEngine.binary();
@@ -427,7 +426,7 @@ async function addMessagingChannels(
       shelfLinks: shelfLinksFor("imessage"),
     }));
   }
-  return { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, voiceSynth, createVoiceSettings, createWebSettings };
+  return { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, voiceSynth, createVoiceSettings };
 }
 
 /** What the home draws that only later phases can supply: each starts empty and is replaced once its source exists. */
@@ -514,7 +513,7 @@ type WebSupervisorView = Pick<WebSupervisor, "isServing" | "status" | "whenServi
 
 async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; inbound: Inbound; home: Home; quota: Quota }): Promise<WebSupervisorView> {
   const { agent, cfg: { config, mcpConfigFingerprints, mcpMissingEnvVars }, log, inbound, home, quota: { profiles, limitsLog } } = deps;
-  const { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, createVoiceSettings, createWebSettings } = inbound;
+  const { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, createVoiceSettings } = inbound;
   const { WebChannel } = await import("../channels/web.js");
   const { WebSupervisor } = await import("../web/supervisor.js");
   const { runningSubsessions } = await import("../web/subsessions-view.js");
@@ -574,7 +573,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   const supervisor = new WebSupervisor(web, {
     ...config.web, owner: config.owner,
     sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir, tomoHome: config.tomoHome,
-    workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.mcpWeb.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpWeb.mcpOAuthStates(), restart: () => agent.mcpWeb.restart(), settings: recordedSettings(createWebSettings({ applied: (key) => { if (key.startsWith("tasks")) agent.subsessionLimitsChanged(); } }), agent.ownerActions), mcpEdit: recordedMcpEdit((edit) => agent.mcpWeb.editConfig(edit), agent.ownerActions), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.mcpWeb.startLogin(server), complete: (redirect) => agent.mcpWeb.completeLogin(redirect) }, mcpReconnect: (server) => agent.mcpWeb.reconnectOwnerServer(server),
+    workspaceDir: config.workspaceDir, agentName: config.agentName, locale: config.locale, uploadsEnabled: config.saveInboundImages, fileUploadsEnabled: config.saveInboundFiles, cronDbPath: config.dbPath, backupDir: config.backup.dir ?? undefined, todoLimits: config.todos, linkPreviewGroups: config.groupFullAccess, mcpStatus: () => agent.mcpWeb.readMcpStatuses(), mcpLoaded: () => ({ fingerprints: { ...mcpConfigFingerprints }, missingEnv: Object.fromEntries(Object.entries(mcpMissingEnvVars).map(([k, v]) => [k, [...v]])) }), mcpOAuth: () => agent.mcpWeb.mcpOAuthStates(), restart: () => agent.mcpWeb.restart(), settings: recordedSettings(agent.webSettings, agent.ownerActions), mcpEdit: recordedMcpEdit((edit) => agent.mcpWeb.editConfig(edit), agent.ownerActions), groupPolicyPage: agent.groupPolicyPage, mcpLogin: { start: (server) => agent.mcpWeb.startLogin(server), complete: (redirect) => agent.mcpWeb.completeLogin(redirect) }, mcpReconnect: (server) => agent.mcpWeb.reconnectOwnerServer(server),
     skills: () => agent.mcpWeb.readOwnerSkills(), subsessionsViewed: () => agent.subsessionsViewed(),
     diagnostic: (message, level = "info") => log[level](message),
   } satisfies AllDeps<WebSupervisorOptions, "externalOrigin" | "tailnetPairing" | "tailnetOwner" | "assetsDir">);

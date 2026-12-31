@@ -13,6 +13,7 @@ import { webPort } from "../helpers/e2e-web.js";
 import { solidPng } from "../helpers/png.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { uploadsDir } from "../../src/web/uploads.js";
+import type { WebCatalog } from "../../src/web/protocol.js";
 import { webSessionId } from "../../src/web/owner.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -20,6 +21,7 @@ import { watchBus } from "../../src/watch/bus.js";
 /** The conversation beside the Shelf or Home, changed from the name over it: the page stays, and each conversation keeps what is its own. */
 installAgentTestHooks();
 let agent: Agent;
+let channel: WebChannel;
 let supervisor: WebSupervisor;
 let browser: Browser;
 let page: Page;
@@ -34,7 +36,7 @@ beforeEach(async () => {
   mkdirSync(shelf, { recursive: true });
   writeFileSync(join(shelf, "plan.md"), "# Kyoto plan\n");
   agent = new Agent();
-  const channel = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), ownerKey: () => "dm:owner", shelfWorkspace: mockConfig.workspaceDir,
+  channel = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), ownerKey: () => "dm:owner", shelfWorkspace: mockConfig.workspaceDir,
     uploads: { dir: uploadsDir(mockConfig.tomoHome), workspaceDir: mockConfig.workspaceDir, fileDir: mockConfig.workspaceDir } });
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, uploadsEnabled: true, fileUploadsEnabled: true });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
@@ -230,6 +232,62 @@ it("follows a rename, goes to the owner's when the space shown is deleted, and w
   await browserExpect(page).toHaveURL(/#shelf$/);
 });
 
+/** Has the page read the catalog again, as `edit` leaves it. */
+async function catalogRead(edit: (catalog: WebCatalog) => WebCatalog) {
+  await page.unroute("**/api/v1/sessions");
+  await page.route("**/api/v1/sessions", async (route) => { const response = await route.fetch({ headers: { ...route.request().headers(), "sec-fetch-site": "same-origin" } }); await route.fulfill({ response, json: edit(await response.json() as WebCatalog) }); });
+  channel.events.publish({ type: "invalidate" });
+}
+const spaceRow = (title: string) => page.getByRole("region", { name: "Spaces" }).getByRole("button", { name: title, exact: true });
+const without = (catalog: WebCatalog, gone: (title: string) => boolean) => catalog.sessions.filter((s) => s.kind !== "space" || !gone(s.title));
+
+it("spaces that cannot be read for a while are not deleted ones; one deleted after that still gives way to the owner's", async () => {
+  seedSpaces();
+  await open("#shelf");
+  await switchTo("Garden");
+  await catalogRead((catalog) => ({ ...catalog, sessions: without(catalog, () => true), spacesUnreadable: true }));
+  await browserExpect(spaceRow("Garden")).toHaveCount(0);
+  await browserExpect(name()).toHaveText("Choose a conversation");
+  await catalogRead((catalog) => catalog);
+  await browserExpect(spaceRow("Garden")).toBeVisible();
+  await browserExpect(name()).toHaveText("Garden");
+  await catalogRead((catalog) => ({ ...catalog, sessions: without(catalog, (title) => title === "Garden") }));
+  await browserExpect(spaceRow("Garden")).toHaveCount(0);
+  await browserExpect(name()).toHaveText("Conversation");
+  await browserExpect(field()).toHaveAttribute("placeholder", "What's on your mind?");
+});
+
+it("a space just made, not in the catalog yet, is kept until it is", async () => {
+  seedSpaces();
+  await open("#shelf");
+  await page.route("**/api/v1/bootstrap", (route) => route.abort());
+  await catalogRead((catalog) => ({ ...catalog, sessions: without(catalog, (title) => title === "Fresh") }));
+  await page.getByRole("button", { name: "New space" }).click();
+  await page.getByLabel("Name").fill("Fresh");
+  await page.getByRole("button", { name: "Create" }).click();
+  await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+  await browserExpect(page).not.toHaveURL(/#shelf/);
+  await browserExpect(spaceRow("Fresh")).toHaveCount(0);
+  await catalogRead((catalog) => catalog);
+  await browserExpect(spaceRow("Fresh")).toBeVisible();
+  await browserExpect(field()).toHaveAttribute("placeholder", "Write in Fresh");
+});
+
+it("a list longer than the window opens at the current one", async () => {
+  const spaces = agent.webSpaces();
+  for (let i = 1; i <= 24; i++) spaces.create(`Space ${i}`);
+  await open("#shelf", { height: 500 });
+  await switchTo("Space 24");
+  await name().click();
+  await browserExpect(choice("Space 24")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await browserExpect(name()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await browserExpect(choice("Space 24")).toBeFocused();
+  await browserExpect(choice("Space 24")).toBeInViewport({ ratio: 1 });
+});
+
 it("from the keyboard: opens, moves, picks and gives focus back to the name; Escape closes the menu, then the panel", async () => {
   seedSpaces();
   await open("#shelf");
@@ -246,7 +304,7 @@ it("from the keyboard: opens, moves, picks and gives focus back to the name; Esc
   await browserExpect(name()).toHaveAccessibleName("Launch, switch conversation");
   await page.keyboard.press("Enter");
   await browserExpect(choice("Launch, project")).toBeChecked();
-  await browserExpect(choice("Conversation")).toBeFocused();
+  await browserExpect(choice("Launch, project")).toBeFocused();
   await page.keyboard.press("Escape");
   await browserExpect(page.getByRole("menu")).toHaveCount(0);
   await browserExpect(panel()).toBeVisible();

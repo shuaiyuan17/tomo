@@ -55,6 +55,14 @@ describe("the name over the conversation beside a page", () => {
     expect(rows()[2]!.querySelector("[data-status-mark]")).toBeNull();
   });
 
+  it("does not mark the owner's own conversation, as the sidebar does not", async () => {
+    await show([owner, garden], "c1");
+    await act(async () => store.applyDecision({ id: 1, sessionId: "owner", state: "open" } as unknown as WebDecision));
+    await open();
+    expect(rows()).toHaveLength(2);
+    expect(document.querySelector("[role=menu] [data-status-mark]")).toBeNull();
+  });
+
   it("names a group picked in the sidebar and lists it, ticked, while it shows", async () => {
     await show([owner, group, otherGroup, garden], "g1");
     expect(trigger()!.textContent).toBe("Book club");

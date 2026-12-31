@@ -1,9 +1,10 @@
-import { Fragment, useMemo, useRef } from "react";
+import { Fragment, useEffect, useMemo, useRef } from "react";
 import { ChevronDown, MessageCircle, Users } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTranslation } from "./i18n/index.js";
+import { inputModality } from "./input-modality.js";
 import { panelSessions } from "./session-order.js";
 import { SpaceIcon } from "./space-icon.js";
 import { asksOwner, spaceLabel } from "./spaces.js";
@@ -45,7 +46,7 @@ export function ConversationSwitch({ store, session, sessionId, onSelect }: {
         <DropdownMenuRadioGroup aria-label={t("sidebar.picker")} value={sessionId} onValueChange={onSelect}>
           {listed.map((s, i) => <Fragment key={s.id}>
             {s.kind === "space" && i > 0 && listed[i - 1]!.kind !== "space" && <DropdownMenuSeparator />}
-            <Choice store={store} session={s} name={nameOf(s)} />
+            <Choice store={store} session={s} name={nameOf(s)} current={s.id === sessionId} />
           </Fragment>)}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
@@ -53,10 +54,19 @@ export function ConversationSwitch({ store, session, sessionId, onSelect }: {
   </h2>;
 }
 
-function Choice({ store, session, name }: { store: WebStore; session: WebSession; name: string }) {
+function Choice({ store, session, name, current }: { store: WebStore; session: WebSession; name: string; current: boolean }) {
   const { t } = useTranslation();
-  const asks = useWebSelector(store, asksOwner(session.id));
-  return <DropdownMenuRadioItem value={session.id} indicator="check" aria-label={spaceLabel(t, session, asks)} className="rounded-lg py-2 text-ui max-phone:min-h-10">
+  // Spaces only, as in the sidebar.
+  const asks = useWebSelector(store, asksOwner(session.id)) && session.kind === "space";
+  // A long list opens at the current one, a frame on: the menu has its height only once it is placed.
+  const row = useRef<HTMLDivElement>(null);
+  const opensHere = useRef(current);
+  useEffect(() => {
+    if (!opensHere.current) return;
+    const frame = requestAnimationFrame(() => { if (inputModality() === "keyboard") row.current?.focus(); else row.current?.scrollIntoView({ block: "nearest" }); });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return <DropdownMenuRadioItem ref={row} value={session.id} indicator="check" aria-label={spaceLabel(t, session, asks)} className="rounded-lg py-2 text-ui max-phone:min-h-10">
     <span className="flex shrink-0 text-muted-foreground">{session.kind === "space" ? <SpaceIcon icon={session.icon} /> : session.kind === "group" ? <Users strokeWidth={1.75} /> : <MessageCircle strokeWidth={1.75} />}</span>
     <span className="min-w-0 truncate" title={name}>{name}</span>
     {asks && <span className="ml-auto flex shrink-0 pl-2"><StatusMark status="needsYou" /></span>}

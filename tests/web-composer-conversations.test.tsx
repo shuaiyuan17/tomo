@@ -133,6 +133,19 @@ describe("a Shelf file asked about, and another conversation opened before sendi
     expect(posts[1]!.input).toMatchObject({ targetId: "owner", text: "what is missing?", shelf: { path: "plan.md" } });
   });
 
+  it("let go after it came back, it does not come back again", async () => {
+    await show(owner);
+    await ask();
+    await show(space);
+    await show(owner);
+    expect(strip()).toContain("Kyoto plan");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid=ask-strip] button')!.click(); });
+    expect(strip()).toBe("");
+    await show(space);
+    await show(owner);
+    expect(strip()).toBe("");
+  });
+
   it("sent just before the switch, it is not there on return", async () => {
     await show(owner);
     await ask();

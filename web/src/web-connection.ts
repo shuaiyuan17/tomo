@@ -163,7 +163,8 @@ export function connectWebStore(store: ConnectableStore): () => void {
       void api<WebCatalog>("/sessions", { signal: request.signal })
         .then((catalog) => {
           if (request.signal.aborted || !bootstrap || store.getState().bootstrap !== bootstrap) return;
-          setState((old) => ({ ...old, bootstrap: { ...bootstrap, ...catalog } }));
+          // Absent once the spaces can be read again: a merge alone would keep the last failure for good.
+          setState((old) => ({ ...old, bootstrap: { ...bootstrap, ...catalog, spacesUnreadable: catalog.spacesUnreadable } }));
         }).catch(() => {});
     }, 100);
   };

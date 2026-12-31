@@ -48,11 +48,22 @@ const ShelfPage = lazyView(loadShelf, (m) => m.ShelfPage);
 const ScreenWindow = lazyView(loadScreen, (m) => m.ScreenWindow);
 const loadTakeover = chunk(() => import("./takeover-viewer.js"));
 const TakeoverViewer = lazyView(loadTakeover, (m) => m.TakeoverViewer);
-/** So the first opening of each is immediate. One try, and only while the server answers: once a file that a module imports has failed, WebKit fails that module for the page's life, and the view with it. */
 const PRELOAD_AFTER_MS = 1_500;
-const preload = async () => {
-  if (await serverBuild() === "same") for (const load of [loadTasks, loadCommand, loadHome, loadShelf, loadStudy]) load.once().catch(() => {});
-};
+function canPreload() {
+  const network = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return !document.hidden && !network?.saveData && !["slow-2g", "2g", "3g"].includes(network?.effectiveType ?? "");
+}
+
+// WebKit remembers a failed module for the page's life. Probe before speculative imports.
+async function preload(...loads: { loaded(): unknown; once(): Promise<unknown> }[]) {
+  const pending = loads.filter((load) => !load.loaded());
+  if (pending.length && canPreload() && await serverBuild() === "same" && canPreload()) {
+    for (const load of pending) if (!load.loaded()) void load.once().catch(() => {});
+  }
+}
+function anticipate(target: View) {
+  if (target !== "conversation") void preload({ home: loadHome, shelf: loadShelf, study: loadStudy }[target]);
+}
 
 const HomePage = lazyView(loadHome, (m) => m.HomePage);
 const TasksRailContent = lazyView(loadTasks, ([{ TasksPanel }, { ScheduledSection }]) =>
@@ -218,7 +229,7 @@ export function App() {
     const focused = document.activeElement;
     if (tasksModalNow.current && (focused === rail.current || !rail.current?.contains(focused))) rail.current?.querySelector<HTMLElement>("[data-tasks-close]")?.focus();
   }, []);
-  useEffect(() => { const timer = setTimeout(() => void preload(), PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
+  useEffect(() => { const timer = setTimeout(() => void preload(loadTasks, loadCommand), PRELOAD_AFTER_MS); return () => clearTimeout(timer); }, []);
   const subsessionList = useSubsessions(subsessionRevision);
   // Activity cards read a task's live state by id from this store (activity-env.tsx), not through props.
   useEffect(() => { publishSubsessions(subsessionList.tasks, subsessionList.available); }, [subsessionList]);
@@ -380,7 +391,7 @@ export function App() {
     <div data-arrive={arriving} onAnimationEnd={arriving ? onArrived : undefined} className="flex min-h-0 flex-1 min-overlay:overflow-hidden">
       {phone && drawerMotion.mounted && <div aria-hidden="true" data-slot="scrim" onClick={() => closeMenu()} data-state={drawerMotion.shown ? "open" : "closed"}
         className="fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] transition-opacity dark:bg-black/45 duration-(--motion-move) data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0" />}
-      <Sidebar sidebarRef={sidebar} view={view} onNavigate={openPlace} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
+      <Sidebar sidebarRef={sidebar} view={view} onNavigate={openPlace} anticipate={anticipate} drawer={drawer} drawerShown={drawer && drawerMotion.shown} drawerMounted={drawerMotion.mounted} phone={phone} inert={tasksModal || chatModal}
         sessions={sessions} ownerId={ownerId} session={session} onSelect={setSelected} onOpenSpace={openSession} closeDrawer={closeMenu} theme={theme} onTheme={setTheme} store={store} />
       {study && <ConnectedStudy store={store} page={study} onPage={onStudyPage} session={session} reload={revision} inert={modal} focus={studyFocus} bootstrap={bootstrap} live={connection === "live"} onAskTodo={ownerId ? askTodo : undefined} />}
       {home && <ConnectedHome store={store} bootstrap={bootstrap} inert={modal} side={chatMain} />}

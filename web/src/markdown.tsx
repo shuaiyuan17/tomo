@@ -46,6 +46,9 @@ export const Text = memo(function Text({ children, breaks = false, hide }: { chi
   useTranslation();
   const base = breaks ? PLUGINS_WITH_BREAKS : PLUGINS;
   const plugins = useMemo(() => hide ? [...base, remarkHideLinks(new Set(hide.split("\n")))] : base, [base, hide]);
+  // A single unindented line, without Markdown delimiters, entities or GFM autolinks.
+  if (!hide && /^[\p{L}\p{N}][\p{L}\p{N}\p{M} .,!?，。！？、：；“”‘’（）…]*$/u.test(children)
+    && !children.endsWith(" ") && !/^\d+\.|www\./i.test(children)) return <p>{children}</p>;
   return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepShelfLinks}>{children}</Markdown>;
 });
 

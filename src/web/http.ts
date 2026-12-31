@@ -137,7 +137,7 @@ function webServer(deps: HttpDependencies): { server: WebServer; externalOrigin?
     deps, csrf, access, uploadKinds, maxFileBytes, ...(externalOrigin ? { externalOrigin } : {}),
     pairing: new TailnetPairing(deps.tailnetPairing ?? { enabled: false }, externalOrigin),
     homePage: new HomePageFile(deps.assetsDir),
-    compressed: new CompressedAssets(),
+    compressed: new CompressedAssets(deps.assetsDir),
     maxUploadBytes: uploadKinds.files ? Math.max(MAX_UPLOAD_BYTES, maxFileBytes) : MAX_UPLOAD_BYTES,
     uploadMs: deps.limits?.uploadMs ?? UPLOAD_TIMEOUT_MS,
     load: { active: 0, uploading: 0, downloading: 0, inspecting: false },

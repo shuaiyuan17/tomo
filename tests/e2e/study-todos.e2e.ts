@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { animationsDone } from "../helpers/e2e-box.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -155,6 +156,8 @@ it("on a touch screen the row's buttons are there to tap, and a long press opens
   const { page, store, row } = await openTodos({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const done = page.getByRole("button", { name: "Mark Review the release PR as done" });
   await browserExpect(done).toBeVisible();
+  // A fractional translation during entrance can leave a 36px target measuring 35.99998px.
+  await animationsDone(page);
   const box = (await done.boundingBox())!;
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(36);
   await done.tap();

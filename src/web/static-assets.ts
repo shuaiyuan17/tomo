@@ -1,7 +1,9 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { constants as fs } from "node:fs";
+import { open, lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from "node:zlib";
+import { brotliDecompress, brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from "node:zlib";
 
 /**
  * `/assets/*` names carry a content hash, so cached a year; index.html, icons
@@ -42,7 +44,7 @@ export function pickEncoding(header: string | string[] | undefined): Encoding | 
 
 const compressors: Record<Encoding, (bytes: Buffer) => Promise<Buffer>> = {
   br: (bytes) => promisify(brotliCompress)(bytes, { params: {
-    [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT, [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }),
+    [constants.BROTLI_PARAM_QUALITY]: 6, [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT, [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }),
   gzip: (bytes) => promisify(gzip)(bytes, { level: 9 }),
 };
 
@@ -60,6 +62,27 @@ export function compressDynamic(encoding: Encoding, bytes: Buffer): Buffer {
 /** Compressed copies by path, valid while the file's size and mtime are unchanged. */
 export class CompressedAssets {
   private entries = new Map<string, { version: string; encoded: Map<Encoding, Promise<Buffer>> }>();
+
+  constructor(private readonly root?: string) {}
+
+  /** A concurrent rebuild, a localized page or a kept chunk can lack a matching build copy. */
+  private async brotli(bytes: Buffer): Promise<Buffer> {
+    if (this.root) {
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      try {
+        const file = await open(join(this.root, hash + ".br"), fs.O_RDONLY | fs.O_NOFOLLOW | fs.O_NONBLOCK);
+        try {
+          const stat = await file.stat();
+          if (stat.isFile() && stat.size <= WARM_MAX_BYTES) {
+            const packed = await file.readFile();
+            const raw = await promisify(brotliDecompress)(packed, { maxOutputLength: bytes.length });
+            if (raw.equals(bytes)) return packed;
+          }
+        } finally { await file.close(); }
+      } catch { /* Optional build artifact. */ }
+    }
+    return compressors.br(bytes);
+  }
 
   static compressible(ext: string, size: number): boolean {
     return COMPRESSIBLE.has(ext) && size >= MIN_COMPRESS_BYTES;
@@ -90,7 +113,7 @@ export class CompressedAssets {
     let encoded = entry.encoded.get(encoding);
     if (!encoded) {
       const target = entry;
-      encoded = compressors[encoding](bytes);
+      encoded = encoding === "br" ? this.brotli(bytes) : compressors.gzip(bytes);
       target.encoded.set(encoding, encoded);
       // A failure is not cached: the next request compresses again.
       encoded.catch(() => { if (target.encoded.get(encoding) === encoded) target.encoded.delete(encoding); });

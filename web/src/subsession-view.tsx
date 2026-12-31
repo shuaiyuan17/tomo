@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Reveal } from "@/components/ui/collapsible";
 import { api, ApiError, SUBSESSION_GROUPS } from "./api.js";
 import { Text } from "./markdown.js";
-import { ShelfLinksInline } from "./shelf-link.js";
+import { LinkedProject, ShelfLinksInline } from "./shelf-link.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { IdPill } from "./id-pill.js";
 import { ModelBadge } from "./model-badge.js";
@@ -135,7 +135,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
   const [answers, setAnswers] = useState(shown.reportSeq);
   if (shown.reportSeq !== undefined && shown.reportSeq !== answers) setAnswers(shown.reportSeq);
   const report = shown.reportSeq ?? answers;
-  return <ShelfLinksInline value={true}><section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
+  return <LinkedProject value={shown.parent?.kind === "project" ? shown.parent.sessionId : undefined}><ShelfLinksInline value={true}><section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
     <div className="mb-2 flex items-start gap-1.5 pr-2.5">
       <Button variant="quiet" size="sm" onClick={onBack} aria-label={t("back")}
         className="gap-1 px-2">
@@ -171,7 +171,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-meta text-muted-foreground">{t("subsession.gone")}</p>}
     {marking?.error && asks !== undefined && sameAsk(marking.answers, asked) && <p role="status" data-testid="subsession-done-error" className="m-0 mx-2.5 mb-1.5 text-meta text-muted-foreground">{i18n.t(DONE_ERRORS[marking.error])}</p>}
     {send && <SubsessionComposer id={id} writable={writable} ended={!shown.writable} group={shown.group ? subsessionGroupName(shown.group) : undefined} onSend={(text) => deliver({ requestId: crypto.randomUUID(), text, state: "sending" })} />}
-  </section></ShelfLinksInline>;
+  </section></ShelfLinksInline></LinkedProject>;
 }
 
 /** What it runs in the background, in one line on the composer: always in sight, and the page is not pushed down by it. Opens upwards. */

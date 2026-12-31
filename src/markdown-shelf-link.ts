@@ -3,10 +3,10 @@ import { labelEnd } from "micromark-core-commonmark";
 import { factoryTitle } from "micromark-factory-title";
 
 /**
- * Micromark syntax for a link to a Shelf file whose path is written as the file is named
- * (`[Plan](shelf://My plan (1).pdf)`): CommonMark ends a link's address at a space, and the whole
+ * Micromark syntax for a link to a file on the Shelf or in a project's folder whose path is written as the file is named
+ * (`[Plan](shelf://My plan (1).pdf)`, `[Plan](project://My plan (1).pdf)`): CommonMark ends a link's address at a space, and the whole
  * link then shows as words. For the page's parser and the server's alike, so both read the same
- * link. Only `](shelf://` is read here, up to the `)` that closes the link: parentheses in the path
+ * link. Only `](shelf://` and `](project://` are read here, up to the `)` that closes the link: parentheses in the path
  * pair up, a `"title"` may follow. Everything else, code included, is the parser's own. Which files
  * a path may name is not decided here (openShelfFile, shelfLinkTargets).
  */
@@ -16,10 +16,10 @@ type Tokenize = typeof labelEnd.tokenize;
 type State = ReturnType<Tokenize>;
 type Code = Parameters<State>[0];
 
-const SCHEME = "shelf://";
+const SCHEMES = ["shelf://", "project://"];
 const SPACE = 32, QUOTE = 34, APOSTROPHE = 39, OPEN = 40, CLOSE = 41, LABEL_CLOSE = 93, BACKSLASH = 92;
 
-/** The end of the file, a line's end, a tab or a control character: in no Shelf name. */
+/** The end of the file, a line's end, a tab or a control character: in no such name. */
 const endsPath = (code: Code) => code === null || code < SPACE || code === 127;
 
 /** After the path: spaces, a title, the closing parenthesis. */
@@ -52,12 +52,13 @@ const tokenize: Tokenize = function (effects, ok, nok) {
   // Closed ones off the end, as the parser's own link end drops them: never a scan of all that are open.
   while (starts.at(-1)?._balanced) starts.pop();
   const label = starts.at(-1);
+  let scheme = "";
   let matched = 0;
   let depth = 0;
   let previous: Code = null;
 
   const start: State = (code) => {
-    // An image is no Shelf link: left to the parser, it stays as written.
+    // An image is no file link: left to the parser, it stays as written.
     if (!label || label._inactive || label.type !== "labelLink") return nok(code);
     effects.enter("labelEnd");
     effects.enter("labelMarker");
@@ -79,12 +80,13 @@ const tokenize: Tokenize = function (effects, ok, nok) {
     effects.enter("resourceDestinationRaw");
     effects.enter("resourceDestinationString");
     effects.enter("chunkString", { contentType: "string" });
-    return scheme(code);
+    scheme = SCHEMES.find((s) => s.charCodeAt(0) === code) ?? "";
+    return scheme ? inScheme(code) : nok(code);
   };
-  const scheme: State = (code) => {
-    if (code !== SCHEME.charCodeAt(matched)) return nok(code);
+  const inScheme: State = (code) => {
+    if (code !== scheme.charCodeAt(matched)) return nok(code);
     effects.consume(code);
-    return ++matched < SCHEME.length ? scheme : path;
+    return ++matched < scheme.length ? inScheme : path;
   };
   const path: State = (code) => {
     if (endsPath(code)) return nok(code);

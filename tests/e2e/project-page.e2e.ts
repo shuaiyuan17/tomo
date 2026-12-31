@@ -202,12 +202,15 @@ it("what a project and the main conversation sent each other: the same letter on
   await browserExpect.poll(ends).toEqual(["Launch party > Main conversation", "Main conversation > Launch party"]);
 }, 120_000);
 
-it("a letter that is code, or a table, is cut to the height of three lines too, and opens whole", async () => {
+it("a letter that is code, or a table, is cut too and opens whole; one of three lines is shown whole, with nothing to open", async () => {
   mockSdk.responseFn = () => "NO_REPLY";
   agent.webSpaces()!.create("Launch party", undefined, true);
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   const rows = Array.from({ length: 12 }, (_, i) => i + 1), sentence = "The hall holds the date until noon on Friday. ".repeat(12);
-  const LETTERS = [sentence, "One.\n\nTwo.\n\nThree.\n\nFour.", `\`\`\`sh\n${rows.map((n) => `echo step ${n}`).join("\n")}\n\`\`\``, `| Hall | Price |\n| --- | --- |\n${rows.map((n) => `| Hall ${n} | ${n}00 |`).join("\n")}`, `Run this:\n\n\`\`\`\n${rows.map((n) => `step ${n}`).join("\n")}\n\`\`\``];
+  const code = (count: number, language = "") => `\`\`\`${language}\n${rows.slice(0, count).map((n) => `echo step ${n}`).join("\n")}\n\`\`\``;
+  const LONG = [sentence, "One.\n\nTwo.\n\nThree.\n\nFour.", code(12, "sh"), `| Hall | Price |\n| --- | --- |\n${rows.map((n) => `| Hall ${n} | ${n}00 |`).join("\n")}`, `Run this:\n\n${code(12)}`];
+  const SHORT = ["- Hall\n- Garden\n- Rooftop", "Look at:\n- Hall\n- Garden", "> The hall is free.\n\nBook it.\n\nThen tell me.", code(3), code(3, "sh")];
+  const LETTERS = [...LONG, ...SHORT];
   LETTERS.forEach((content, i) => store.append(PROJECT, { role: "assistant", channel: "app", content, timestamp: Date.now() - 60_000 + i, fromMain: true }));
   page = await (await browser.newContext({ viewport: { width: 1280, height: 1600 }, locale: "en-US", deviceScaleFactor: 2, colorScheme: "light" })).newPage();
   await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
@@ -215,16 +218,20 @@ it("a letter that is code, or a table, is cut to the height of three lines too, 
   const letters = page.locator('[data-slot="letter"]');
   await browserExpect(letters).toHaveCount(LETTERS.length);
   const height = async (i: number) => (await letters.nth(i).locator('[data-slot="letter-text"]').boundingBox())!.height;
-  const [plain, spaced] = [await height(0), await height(1)];
-  // Three paragraphs keep the gaps between them: the limit cuts nothing of the third.
-  expect(spaced - plain).toBeCloseTo(12, 0);
+  const button = (i: number, name: string) => letters.nth(i).getByRole("button", { name });
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-page-letters-cut.png` });
-  for (const i of [2, 3, 4]) {
-    expect(await height(i), LETTERS[i]).toBeLessThanOrEqual(spaced + 1);
-    await letters.nth(i).getByRole("button", { name: "Show all" }).click();
-    await expect.poll(() => height(i), { message: LETTERS[i] }).toBeGreaterThan(200);
-    await letters.nth(i).getByRole("button", { name: "Show less" }).click();
-    await expect.poll(() => height(i), { message: LETTERS[i] }).toBeLessThanOrEqual(spaced + 1);
+  for (const [i, text] of LONG.entries()) {
+    const cut = await height(i);
+    expect(cut, text).toBeLessThanOrEqual(128);
+    await button(i, "Show all").click();
+    await expect.poll(() => height(i), { message: text }).toBeGreaterThan(cut + 20);
+    await button(i, "Show less").click();
+    await expect.poll(() => height(i), { message: text }).toBe(cut);
+  }
+  for (const [i, text] of SHORT.entries()) {
+    const words = letters.nth(LONG.length + i).locator('[data-slot="letter-text"]');
+    await browserExpect(button(LONG.length + i, "Show all"), text).toHaveCount(0);
+    expect(await words.evaluate((el) => [el.scrollHeight - el.clientHeight, getComputedStyle(el).maskImage]), text).toEqual([0, "none"]);
   }
 }, 120_000);
 

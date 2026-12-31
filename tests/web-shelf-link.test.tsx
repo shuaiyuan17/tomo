@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WebShelf, WebShelfItem } from "../src/web/protocol.js";
 import { MessageBody } from "../web/src/message-body.js";
 import { Text } from "../web/src/markdown.js";
-import { shelfLinkItem, shelfLinkTargets, ShelfLinksInline } from "../web/src/shelf-link.js";
+import { LinkedFileViewer, LinkedProject, shelfLinkItem, shelfLinkTargets, ShelfLinksInline } from "../web/src/shelf-link.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,6 +46,7 @@ let root: Root;
 let host: HTMLElement;
 let fetched: string[];
 let listing: WebShelf;
+let projectListing: WebShelf;
 let clock = Date.UTC(2026, 11, 1);
 beforeEach(() => {
   // Each test starts past the shared listing's freshness.
@@ -53,9 +54,13 @@ beforeEach(() => {
   vi.setSystemTime(clock += 3_600_000);
   fetched = [];
   listing = LISTING;
+  projectListing = { items: [item("draft.md", "markdown"), item("方案 (1).md", "markdown")], folders: [{ name: "out", count: 1, updatedAt: 1, items: [item("chart.html", "page", "out")] }] };
   vi.stubGlobal("fetch", async (url: string) => {
     fetched.push(url);
     if (url === "/api/v1/shelf") return Response.json(listing);
+    if (url === "/api/v1/spaces/p1/files") return Response.json(projectListing);
+    if (url === "/api/v1/spaces/deleted/files") return Response.json({ error: "project_files_not_found" }, { status: 404 });
+    if (url.startsWith("/api/v1/spaces/p1/files/file?name=")) return new Response("# Draft");
     if (url.startsWith("/api/v1/shelf/file?name=")) return new Response("# Plan");
     return new Response(null, { status: 404 });
   });
@@ -69,8 +74,9 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+const render = (node: ReactNode, page = "s1") => root.render(createElement(LinkedFileViewer, { page, children: node }));
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5)); });
-const show = async (body: string) => { await act(async () => root.render(createElement(MessageBody, { body, sessionId: "s1" }))); await settle(); };
+const show = async (body: string) => { await act(async () => render(createElement(MessageBody, { body, sessionId: "s1" }))); await settle(); };
 const card = () => host.querySelector<HTMLElement>("[data-shelf-link]");
 const preview = () => document.querySelector<HTMLElement>("[data-file-preview]");
 
@@ -132,7 +138,7 @@ describe("a shelf:// link in a message", () => {
   it("while it streams in, it is the text so far and then the card, never a link to part of the path", async () => {
     const link = "[Plan](shelf://方案 (1).pdf)";
     for (let end = "[Plan](".length; end < link.length; end++) {
-      await act(async () => root.render(createElement(MessageBody, { body: link.slice(0, end), sessionId: "s1" })));
+      await act(async () => render(createElement(MessageBody, { body: link.slice(0, end), sessionId: "s1" })));
       expect(host.querySelector("[data-shelf-link], a, em, strong")).toBeNull();
       expect(host.textContent).toBe(link.slice(0, end).trimEnd());
     }
@@ -167,7 +173,7 @@ describe("a shelf:// link in a message", () => {
 
 describe("a shelf:// link where links are inline (an opened task)", () => {
   const showInline = async (body: string) => {
-    await act(async () => root.render(createElement(ShelfLinksInline, { value: true }, createElement(Text, { children: body }))));
+    await act(async () => render(createElement(ShelfLinksInline, { value: true }, createElement(Text, { children: body }))));
     await settle();
   };
   it("is one button in the sentence, without a type line or a download button, and opens the same preview", async () => {
@@ -201,5 +207,91 @@ describe("a shelf:// link where links are inline (an opened task)", () => {
     expect(card()?.dataset.shelfLink).toBe("missing");
     expect(card()?.textContent).toContain("Not on the Shelf");
     expect(host.querySelector("button")).toBeNull();
+  });
+});
+
+describe("a project:// link", () => {
+  const showIn = async (project: string | undefined, body: string, inline = false) => {
+    await act(async () => render(createElement(LinkedProject, { value: project }, createElement(ShelfLinksInline, { value: inline }, createElement(MessageBody, { body, sessionId: "s1" })))));
+    await settle();
+  };
+  it("on its project's page opens that project's file in place, from its folder and never the Shelf", async () => {
+    await showIn("p1", "Look: [the draft](project://draft.md), [chart](project://out/chart.html), [plan](project://方案 (1).md)");
+    const cards = [...host.querySelectorAll<HTMLElement>("[data-shelf-link]")];
+    expect(cards.map((c) => c.dataset.shelfLink)).toEqual(["found", "found", "found"]);
+    const open = host.querySelector<HTMLButtonElement>('[aria-label="Open the draft"]')!;
+    await act(async () => open.click());
+    await settle();
+    expect(preview()?.querySelector("[data-preview-markdown] h1")?.textContent).toBe("Draft");
+    expect(fetched).toContain("/api/v1/spaces/p1/files/file?name=draft.md");
+    expect(fetched.filter((url) => url.startsWith("/api/v1/shelf"))).toEqual([]);
+  });
+  it("anywhere else is its words, and nothing is asked of the server", async () => {
+    await showIn(undefined, "Look: [the **draft**](project://draft.md) and [](project://out/chart.html).");
+    expect(host.textContent).toBe("Look: the draft and chart.html.");
+    expect(host.querySelector("[data-shelf-link], a, button")).toBeNull();
+    expect(fetched).toEqual([]);
+  });
+  it("a file gone, a path out of the folder, or a deleted project's is not found, in words", async () => {
+    await showIn("p1", "[old](project://gone.md) [up](project://../c2/draft.md) [deep](project://project-files/c1/draft.md)");
+    expect([...host.querySelectorAll<HTMLElement>("[data-shelf-link]")].map((c) => c.dataset.shelfLink)).toEqual(["missing", "missing", "missing"]);
+    expect(host.textContent).toContain("File not found");
+    expect(host.querySelector("button")).toBeNull();
+    await showIn("deleted", "[old](project://draft.md)");
+    expect(card()?.dataset.shelfLink).toBe("missing");
+  });
+  it("a file written since the listing was last read is found", async () => {
+    await showIn("p1", "[a](project://draft.md)");
+    projectListing = { ...projectListing, items: [...projectListing.items, item("new.md", "markdown")] };
+    vi.setSystemTime(clock += 5);
+    await showIn("p1", "[a](project://draft.md), then [b](project://new.md)");
+    expect([...host.querySelectorAll<HTMLElement>("[data-shelf-link]")].map((c) => c.dataset.shelfLink)).toEqual(["found", "found"]);
+  });
+  it("is a chip where links are inline, as a Shelf link is", async () => {
+    await showIn("p1", "See [the draft](project://draft.md).", true);
+    expect(card()?.tagName).toBe("BUTTON");
+    expect(card()?.getAttribute("aria-label")).toBe("Open the draft");
+  });
+  it("in plain text or code is left as written", async () => {
+    await showIn("p1", "project://draft.md and project-files/c1/draft.md and `[x](project://draft.md)`");
+    expect(card()).toBeNull();
+    expect(host.textContent).toContain("project://draft.md and project-files/c1/draft.md and [x](project://draft.md)");
+  });
+});
+
+describe("an open file, when what is under it changes", () => {
+  const message = (key: string, body: string) => createElement("div", { key, id: "conversation", tabIndex: -1 }, createElement(MessageBody, { body, sessionId: "s1" }));
+  const draw = async (node: ReactNode, conversation?: string) => { await act(async () => render(node, conversation)); await settle(); };
+  const button = () => host.querySelector<HTMLButtonElement>('[aria-label="Open Notes from the Shelf"]')!;
+  const isOpen = () => preview()?.dataset.state === "open";
+  const openNotes = async () => {
+    await draw(message("live", "[Notes](shelf://notes.md)"));
+    button().focus();
+    await act(async () => button().click());
+    await settle();
+    expect(isOpen()).toBe(true);
+  };
+  const escape = async () => { await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }); await settle(); };
+  it("stays when the reply is drawn anew, and closing it gives focus to the same link there", async () => {
+    await openNotes();
+    const before = button();
+    await draw(message("recorded", "[Notes](shelf://notes.md)"));
+    expect(button()).not.toBe(before);
+    expect(isOpen()).toBe(true);
+    await escape();
+    expect(isOpen()).toBe(false);
+    expect(document.activeElement).toBe(button());
+  });
+  it("opens when the reply is drawn anew between the click and the answer", async () => {
+    await draw(message("live", "[Notes](shelf://notes.md)"));
+    await act(async () => { button().click(); render(message("recorded", "[Notes](shelf://notes.md)")); });
+    await settle();
+    expect(isOpen()).toBe(true);
+  });
+  it("closes with its conversation, and focus goes to the one now shown", async () => {
+    await openNotes();
+    await draw(message("other", "Hello."), "s2");
+    expect(isOpen()).toBe(false);
+    expect((document.activeElement as HTMLElement).id).toBe("conversation");
   });
 });

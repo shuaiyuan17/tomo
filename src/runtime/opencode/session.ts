@@ -314,7 +314,7 @@ export class OpencodeSession implements RuntimeSession {
     if (turn.handedOff) return;
     turn.handedOff = true;
     try {
-      turn.options.onModelHolds?.(true);
+      turn.options.onModelHolds?.(true, true);
       turn.options.onPromptHandedOff?.();
     } catch (err) {
       log.warn({ err, session: this.deps.key }, "onPromptHandedOff threw");
@@ -325,7 +325,7 @@ export class OpencodeSession implements RuntimeSession {
   private endTurn(turn: Turn): void {
     if (this.current !== turn) return;
     this.current = null;
-    turn.options.onModelHolds?.(false);
+    turn.options.onModelHolds?.(false, false);
     turn.recovery?.abort();
     this.clearActivityTimeout();
     for (const wake of this.idleWaiters.splice(0)) wake();

@@ -25,6 +25,8 @@ import { AttachmentUnreadableError, PartialSendError, isDefiniteFailure } from "
  */
 
 const SCHEME = "shelf://";
+/** A link to a file of the project whose page it is on (web/src/shelf-link.tsx). No chat is a project's page: words only. */
+const PROJECT_SCHEME = "project://";
 
 export interface ShelfAttachment {
   /** The private copy to send. */
@@ -80,7 +82,7 @@ function copyShelfFile(options: PlanOptions & { sent: (realPath: string) => bool
 }
 
 function nameOf(url: string): string {
-  let path = url.slice(SCHEME.length);
+  let path = url.slice(url.indexOf("://") + 3);
   try { path = decodeURIComponent(path); } catch { /* as written */ }
   return path.split("/").pop() || path;
 }
@@ -88,11 +90,11 @@ function nameOf(url: string): string {
 /**
  * The words and files for `text` sent to a chat: an attached item is
  * "📎 words", any other only its words (its file name when the link has
- * none). Undefined when the text holds no Shelf link.
+ * none). A link to a project's file is always its words. Undefined when the text holds neither.
  */
 export function planShelfLinks(text: string, options: PlanOptions): ShelfLinkPlan | undefined {
-  if (!text.includes(SCHEME)) return undefined;
-  const links = markdownRegions(text)?.links.filter((link) => link.url.startsWith(SCHEME));
+  if (!text.includes(SCHEME) && !text.includes(PROJECT_SCHEME)) return undefined;
+  const links = markdownRegions(text)?.links.filter((link) => link.url.startsWith(SCHEME) || link.url.startsWith(PROJECT_SCHEME));
   if (!links?.length) return undefined;
   const files: ShelfAttachment[] = [];
   const copies: string[] = [];
@@ -100,7 +102,7 @@ export function planShelfLinks(text: string, options: PlanOptions): ShelfLinkPla
   let from = 0;
   for (const link of links) {
     const sent = (realPath: string) => (options.sent?.(realPath) ?? false) || files.some((f) => f.realPath === realPath);
-    const found = options.attach ? copyShelfFile({ ...options, sent }, link.url, copies) : undefined;
+    const found = options.attach && link.url.startsWith(SCHEME) ? copyShelfFile({ ...options, sent }, link.url, copies) : undefined;
     const file = found === "sent" ? undefined : found;
     if (file) files.push(file);
     const words = link.text.trim() || (file?.name ?? nameOf(link.url));

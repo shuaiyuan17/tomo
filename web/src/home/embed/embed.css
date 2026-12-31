@@ -6,6 +6,6 @@
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 body { position: fixed; inset: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 /* The web UI's light backdrop (styles.css .home-backdrop-light) on its paper; pinned by tests/web-home-embed.test.ts. */
-body.light { background: radial-gradient(ellipse 70% 62% at 50% 54%, #d9c8ad 0%, #e6d9c4 48%, #f4efe6 100%); }
+body.light { background: radial-gradient(ellipse 70% 62% at 50% 54%, #d9c8ad 0%, #e6d9c4 48%, #f8f5ef 100%); }
 #room { position: absolute; inset: 0; touch-action: none; }
 #canvas { display: block; width: 100%; height: 100%; touch-action: none; }

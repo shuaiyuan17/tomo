@@ -312,7 +312,7 @@ describe("stop, interrupt and steer", () => {
     await tick();
     expect(o.prompts().map((prompt) => prompt.text)).toEqual(["first"]);
     expect(handedOff).toHaveBeenCalledTimes(1);
-    expect(holds.mock.calls).toEqual([[true]]);
+    expect(holds.mock.calls).toEqual([[true, true]]);
     const declined = vi.fn();
     await expect(o.session.steer({ text: "second", onModelHolds: declined })).rejects.toBeInstanceOf(SteerDeclinedError);
     expect(declined).not.toHaveBeenCalled();
@@ -321,7 +321,7 @@ describe("stop, interrupt and steer", () => {
     o.emit("session.execution.started");
     o.emit("session.execution.succeeded");
     await idle;
-    expect(holds.mock.calls).toEqual([[true], [false]]);
+    expect(holds.mock.calls).toEqual([[true, true], [false, false]]);
     // The owner's browser input goes through the queue, never around it.
     await expect(o.session.steer({ text: "web", join: { replyContext: { turnId: "t2", channel: "web" } } })).rejects.toBeInstanceOf(SteerDeclinedError);
     expect(o.prompts()).toHaveLength(1);

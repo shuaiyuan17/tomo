@@ -41,9 +41,10 @@ function applySnapshotState(old: WebState, value: WebSnapshot, extra?: Partial<W
     suggestions: value.suggestions ?? {},
     rateLimit: value.rateLimit,
     connection: "live",
-    // A (re)connect may have missed cron, subsession, or home events while the stream was down.
+    // A (re)connect may have missed cron, subsession, settings, or home events while the stream was down.
     cronRevision: old.cronRevision + 1,
     subsessionRevision: old.subsessionRevision + 1,
+    settingsRevision: old.settingsRevision + 1,
     home: { ...old.home, revision: old.home.revision + 1 },
   };
 }
@@ -53,9 +54,19 @@ function dropTransientTurn(turns: Record<string, TurnStatus>, sessionId: string)
   return turns[sessionId] && isTransient(turns[sessionId].status) ? without(turns, sessionId) : turns;
 }
 
+/** Events with no payload: what they name changed, and whoever shows it reads it again. */
+const REVISION_OF = { cron: "cronRevision", subsessions: "subsessionRevision", settings: "settingsRevision" } as const;
+type RevisionEvent = Extract<WebEvent, { type: keyof typeof REVISION_OF }>;
+const isRevisionEvent = (event: WebEvent): event is RevisionEvent => Object.hasOwn(REVISION_OF, event.type);
+
 // One case per event type; `never` below makes a new type a compile error until it is handled here.
 function applyEvent(event: WebEvent, store: ConnectableStore, refresh: () => void): void {
   const { setState, emitToolEvent } = store;
+  if (isRevisionEvent(event)) {
+    const revision = REVISION_OF[event.type];
+    setState((old) => ({ ...old, [revision]: old[revision] + 1 }));
+    return;
+  }
   switch (event.type) {
     case "block":
       setState((old) => ({
@@ -99,8 +110,6 @@ function applyEvent(event: WebEvent, store: ConnectableStore, refresh: () => voi
       if (!["queued", "running"].includes(event.request.state)) refresh();
       break;
     case "invalidate": refresh(); break;
-    case "cron": setState((old) => ({ ...old, cronRevision: old.cronRevision + 1 })); break;
-    case "subsessions": setState((old) => ({ ...old, subsessionRevision: old.subsessionRevision + 1 })); break;
     case "home": setState((old) => ({ ...old, home: { ...old.home, revision: old.home.revision + 1 } })); break;
     case "home-status": {
       const status = localizeHomeStatus(event.status, Date.now());
@@ -163,7 +172,8 @@ export function connectWebStore(store: ConnectableStore): () => void {
       void api<WebCatalog>("/sessions", { signal: request.signal })
         .then((catalog) => {
           if (request.signal.aborted || !bootstrap || store.getState().bootstrap !== bootstrap) return;
-          setState((old) => ({ ...old, bootstrap: { ...bootstrap, ...catalog } }));
+          // Absent once the spaces can be read again: a merge alone would keep the last failure for good.
+          setState((old) => ({ ...old, bootstrap: { ...bootstrap, ...catalog, spacesUnreadable: catalog.spacesUnreadable } }));
         }).catch(() => {});
     }, 100);
   };

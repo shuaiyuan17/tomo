@@ -23,7 +23,7 @@ export const common = {
     label: "Conversation details", workspace: "Workspace", conversations: "Your conversations", session: "Session",
     readOnly: "Read-only", groupNote: "Shared history. Messages can be sent from the group's messaging channel.",
     groupTitle: "{{title}} · read-only", noSession: "No session available", choose: "Choose a conversation", mainSession: "Main session",
-    picker: "Conversations", mainTag: "main", readOnlyTag: "read-only", spaceTag: "space",
+    picker: "Conversations", switchFrom: "{{title}}, switch conversation", mainTag: "main", readOnlyTag: "read-only", spaceTag: "space",
   },
   spaces: {
     heading: "Spaces", new: "New space", empty: "Make a space for a kind of work you come back to.",

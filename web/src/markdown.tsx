@@ -5,7 +5,7 @@ import remarkBreaks from "remark-breaks";
 import { CodeBlock, codeBlockInfo } from "./code-block.js";
 import { LINK_PROPS, safeHref } from "./links.js";
 import { nodes, syntax } from "./markdown-syntax.js";
-import { isShelfHref, ShelfLink } from "./shelf-link.js";
+import { isProjectHref, isShelfHref, ProjectLink, ShelfLink } from "./shelf-link.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** remark-gfm's parsing half: its serializers would ship on the chat's critical path and never run. */
@@ -20,8 +20,8 @@ function textOf(node: unknown): string {
   return typeof n.value === "string" ? n.value : (n.children ?? []).map(textOf).join("");
 }
 
-/** react-markdown's default drops unknown schemes, `shelf:` included. */
-const keepShelfLinks = (url: string) => isShelfHref(url) ? url : defaultUrlTransform(url);
+/** react-markdown's default drops unknown schemes, `shelf:` and `project:` included. */
+const keepFileLinks = (url: string) => isShelfHref(url) || isProjectHref(url) ? url : defaultUrlTransform(url);
 
 const PLUGINS = [remarkGfm];
 const PLUGINS_WITH_BREAKS = [remarkGfm, remarkBreaks];
@@ -30,6 +30,7 @@ const markdownComponents: Components = {
   // deliberate click and cannot take control of the local window.
   img: ({ alt }) => <span className="text-ui text-muted-foreground">{alt ? i18n.t("chat:markdown.image", { alt }) : i18n.t("chat:markdown.imageNotLoaded")}</span>,
   a: ({ href, children, node }) => isShelfHref(href) ? <ShelfLink key={href} href={href} label={textOf(node ?? {})} />
+    : isProjectHref(href) ? <ProjectLink key={href} href={href} label={textOf(node ?? {})} />
     : safeHref(href) ? <a href={href} {...LINK_PROPS}>{children}</a> : <span>{children}</span>,
   input: ({ checked }) => <input type="checkbox" checked={checked ?? false} disabled aria-label={checked ? i18n.t("chat:markdown.done") : i18n.t("chat:markdown.open")} />,
   pre: ({ node, children }) => <CodeBlock {...codeBlockInfo(node)}>{children}</CodeBlock>,
@@ -49,7 +50,7 @@ export const Text = memo(function Text({ children, breaks = false, hide }: { chi
   // A single unindented line, without Markdown delimiters, entities or GFM autolinks.
   if (!hide && /^[\p{L}\p{N}][\p{L}\p{N}\p{M} .,!?，。！？、：；“”‘’（）…]*$/u.test(children)
     && !children.endsWith(" ") && !/^\d+\.|www\./i.test(children)) return <p>{children}</p>;
-  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepShelfLinks}>{children}</Markdown>;
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepFileLinks}>{children}</Markdown>;
 });
 
 /** What may follow a hidden link on its line: closing punctuation and space (not a bracket: its opening half would stay). */
@@ -238,5 +239,5 @@ function markLines(tree: Root, marks: readonly MemoryLineMark[], offset: number)
 export const MemoryText = memo(function MemoryText({ children, lines, offset = 0 }: { children: string; lines?: readonly MemoryLineMark[]; offset?: number }) {
   useTranslation();
   const plugins = lines?.length ? [...MEMORY_PLUGINS, () => (tree: Root) => { markLines(tree, lines, offset); }] : MEMORY_PLUGINS;
-  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepShelfLinks}>{children}</Markdown>;
+  return <Markdown remarkPlugins={plugins} skipHtml components={markdownComponents} urlTransform={keepFileLinks}>{children}</Markdown>;
 });

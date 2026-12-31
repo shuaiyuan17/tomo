@@ -51,6 +51,8 @@ export class Agent {
 
   /** The web's group permissions page (agent/group-policy-web.ts). */
   readonly groupPolicyPage = this.parts.groupPolicyPage;
+  /** The web Study's Settings (settings/web-settings.ts). */
+  readonly webSettings = this.parts.webSettings;
   /** The owner's spaces (src/spaces/): their titles and instructions. */
   readonly spaces = this.parts.spaces;
   /** What the owner did by hand in the app, for their session's next turn (src/owner-actions/). */
@@ -185,8 +187,6 @@ export class Agent {
     this.parts.contextNudger.dueDailyRollup = run;
   }
 
-  /** A limit on tasks (`subsessions.max*`) was changed in the running config. */
-  subsessionLimitsChanged(): void { this.parts.subsessionWiring.limitsChanged(); }
   /** A browser just read the sub-sessions. */
   subsessionsViewed(): void { this.parts.subsessionWiring.viewed(); }
   /** Be told whenever the sub-session table changes; returns the unsubscribe. */

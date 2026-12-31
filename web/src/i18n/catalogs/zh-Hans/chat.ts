@@ -51,6 +51,7 @@ export const chat = {
     documents_other: "{{count}} 个文档", files_other: "{{count}} 个文件",
   },
   shelfLink: { open: "打开书架里的 {{name}}", missing: "书架上找不到", missingLabel: "{{name}}，书架上找不到" },
+  projectLink: { open: "打开 {{name}}", missing: "找不到这个文件", missingLabel: "{{name}}，找不到这个文件" },
   reply: { reacting: "回应", replying: "回复" },
   day: { today: "今天", yesterday: "昨天" },
   scroll: {

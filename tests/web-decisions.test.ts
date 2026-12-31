@@ -163,7 +163,7 @@ describe("the first answer stands", () => {
   });
 });
 
-it("takes no pick for a question of a group or a project: the page answers for the owner's own conversation alone", async () => {
+it("takes no pick for a question of a group or of a space that is not there", async () => {
   const store = new OwnerQuestionStore(mockConfig.dbPath);
   const sent = prompts().length;
   for (const conversation of ["telegram:-100271", "space:c1"]) {

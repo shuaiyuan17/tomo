@@ -18,7 +18,7 @@ import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
 import { choicesForModel, type Choices } from "../../owner-questions/options.js";
-import { isDmSessionKey, isGroupSessionKey } from "../../sessions/keys.js";
+import { isGroupSessionKey } from "../../sessions/keys.js";
 import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
 import { NotifyWakeLimiter } from "./notify-wake.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
@@ -113,7 +113,7 @@ export class TaskSpeech {
       // A group's question stays words: its members can read it, and only the owner's chat takes an answer.
       if (waiting && choices && !isGroupSessionKey(record.parentKey)) this.deps.questions?.taskAsked(record.parentKey, record.id, at, question, choices);
       return t.outcome.ok;
-    }, choices && isDmSessionKey(record.parentKey) ? question : undefined);
+    }, choices && !isGroupSessionKey(record.parentKey) ? question : undefined);
     if (result.ok && waiting) this.host.safely(() => after?.(), "take back the question an ask replaced");
     if (!result.ok) return result;
     if (!waiting) {

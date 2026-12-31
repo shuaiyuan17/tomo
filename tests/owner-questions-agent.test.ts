@@ -378,7 +378,7 @@ describe("a task's question when the task is moved (task_move)", () => {
     agent.webSpaces()!.create("Launch", undefined, true);
   }
 
-  it.each(["a digit", "a button"] as const)("into a project is taken back where it was shown: %s there picks nothing, and the project gets it in words", async (how) => {
+  it.each(["a digit", "a button"] as const)("into a project is taken back where it was shown: %s there picks nothing, and the project can put it as it stands", async (how) => {
     await withProject();
     const task = await waitingTask();
     const moved = await askThenMove(task, PROJECT);
@@ -386,8 +386,10 @@ describe("a task's question when the task is moved (task_move)", () => {
     const { id } = decision();
     expect(parent(task)).toBe(PROJECT);
     // The page's buttons fold with it.
-    expect(stateOf("Which venue?")).toBe("ended");
+    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["replaced", "open"]);
     expect(decision()).toMatchObject({ id, state: "withdrawn" });
+    // Its own page takes the answer at once, before the project has put it to the owner.
+    expect(web.subsession(task, { projects: true })).toMatchObject({ decision: { question: "Which venue?", state: "open", sessionId: webSessionId(PROJECT) } });
     if (how === "a digit") {
       await say("1");
       expect(prompts(DM).at(-1)).not.toContain("The owner picked");
@@ -395,34 +397,34 @@ describe("a task's question when the task is moved (task_move)", () => {
       expect(click(id, 0)).toMatchObject({ state: "withdrawn" });
     }
     expect(picks()).toEqual([]);
-    expect(states()).toHaveLength(1);
-    // The project asks on its page, in words: ask_owner is not its tool.
+    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["replaced", "open"]);
     await waitFor(() => expect(prompts(PROJECT).join("\n")).toContain("Which venue?\n\nOptions:\n1. \"Pay the deposit\"\n2. \"Hold off\""));
-    expect(prompts(PROJECT).join("\n")).not.toContain("ask_owner");
-    expect(agent.subsessions!.get(task)!.status).toBe("waiting");
+    expect(prompts(PROJECT).join("\n")).toContain(`ask_owner with task "${task}" asks it as it stands`);
+    expect(await call(PROJECT, "ask_owner", { task })).toMatchObject({ isError: false });
+    expect(click(decision().id, 1)).toMatchObject({ state: "picked", picked: [1] });
+    await waitFor(() => expect(prompts(PROJECT).at(-1)).toContain(`It was asked for sub-session ${task}`));
+    expect(states()).toHaveLength(2);
   });
 
   it.each(["a digit", "a button"] as const)("out of a project is void there and asked again by the main conversation as it stands: %s picks it", async (how) => {
     await withProject();
     const task = await waitingTask(PROJECT);
-    // Kept with the project's name, and never shown: a project has no ask_owner, and the main conversation's does not reach its task.
+    // Kept with the project's name, and not shown yet; the main conversation's ask_owner does not reach its task.
     expect(states()).toMatchObject([{ state: "open" }]);
-    expect(toolsOf(PROJECT).map((t) => t.name)).not.toContain("ask_owner");
     expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: true, text: expect.stringContaining("is no sub-session of yours") });
     expect(web.decisionsFor()).toEqual([]);
-    // So no digit picks it: the "pass the answer on first" refusal is the main conversation's own tasks' only.
     await say("1");
     expect(picks()).toEqual([]);
     expect(states()).toMatchObject([{ state: "open" }]);
     expect((await move(task, "main")).isError).toBe(false);
-    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["ended"]);
+    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["replaced", "open"]);
     await waitFor(() => expect(prompts(DM).join("\n") + peekPendingNotes(agent, DM).join("\n")).toContain(`ask_owner with task "${task}" asks it as it stands`));
     expect(await call(DM, "ask_owner", { task })).toMatchObject({ isError: false });
     expect(shown()).toEqual(["Task “Find a venue”:\nWhich venue?\n1. Pay the deposit\n2. Hold off\nReply with a number, or just say."]);
     if (how === "a digit") await say("2");
     else expect(click(decision().id, 1)).toMatchObject({ state: "picked", picked: [1] });
     await waitFor(() => expect(prompts(DM).at(-1)).toContain(`It was asked for sub-session ${task}`));
-    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["ended", "picked"]);
+    expect(states().map((q) => q.withdrawn ?? q.state)).toEqual(["replaced", "picked"]);
     expect(picks()).toEqual(["Hold off"]);
     expect(agent.subsessions!.relay(task, "Hold off.").ok).toBe(true);
   });
@@ -457,7 +459,7 @@ describe("a task's question when the task is moved (task_move)", () => {
     expect(states()).toHaveLength(1);
   });
 
-  it("still unread in a project goes along as one note, worded for the main conversation: ask_owner asks it as it stands", async () => {
+  it("still unread in a project goes along as one note: ask_owner there asks it as it stands", async () => {
     await withProject();
     // The project's turn never ends: what its task hands it stays unread.
     answer = (_p, key) => (key === PROJECT ? new Promise<string>(() => {}) : undefined);
@@ -468,7 +470,7 @@ describe("a task's question when the task is moved (task_move)", () => {
     answer = keep;
     const unread = peekPendingNotes(agent, PROJECT).filter((n) => n.includes("asks you (task_ask)"));
     expect(unread).toHaveLength(1);
-    expect(unread[0]).not.toContain("ask_owner");
+    expect(unread[0]).toContain(`ask_owner with task "${task}" asks it as it stands`);
     expect((await move(task, "main")).isError).toBe(false);
     const seen = () => prompts(DM).join("\n") + peekPendingNotes(agent, DM).join("\n");
     await waitFor(() => expect(seen()).toContain(`ask_owner with task "${task}" asks it as it stands`));
@@ -491,13 +493,38 @@ describe("a task's question when the task is moved (task_move)", () => {
     await withProject();
     const task = await waitingTask();
     expect((await askThenMove(task, PROJECT)).isError).toBe(false);
-    const open = () => sharedTomoDb(mockConfig.dbPath).run("UPDATE owner_questions SET state = 'open', withdrawn = NULL");
+    const db = sharedTomoDb(mockConfig.dbPath);
+    db.run("UPDATE owner_questions SET state = 'withdrawn', withdrawn = 'ended' WHERE id = 2");
+    const open = () => db.run("UPDATE owner_questions SET state = 'open', withdrawn = NULL WHERE id = 1");
+    const left = () => { const [q] = states(); return q!.withdrawn ?? q!.state; };
     open();
     await say("1");
-    expect(stateOf("Which venue?")).toBe("ended");
+    expect(left()).toBe("ended");
     open();
-    expect(click(decision().id, 0)).toMatchObject({ state: "withdrawn" });
+    expect(click(1, 0)).toMatchObject({ state: "withdrawn" });
     expect(picks()).toEqual([]);
+  });
+
+  it("out of a project waits for a pick made there: the main conversation is told who passes it on, and the owner's words to the task take it along", async () => {
+    await withProject();
+    const task = await waitingTask(PROJECT);
+    expect(await call(PROJECT, "ask_owner", { task })).toMatchObject({ isError: false });
+    const { id } = decision();
+    expect(click(id, 0)).toMatchObject({ state: "picked", sessionId: webSessionId(PROJECT) });
+    const refused = await move(task, "main");
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('They picked it in the project "Launch", which passes it on to the task') });
+    expect(refused.text).not.toContain("task_message");
+    expect(parent(task)).toBe(PROJECT);
+    expect(states()).toMatchObject([{ state: "picked" }]);
+
+    answer = (p, key) => (key === `task:${task}` && p.includes("The owner wrote") ? call(key, "task_finish", { report: "Booked." }).then(() => "") : undefined);
+    expect(web.messageSubsession(task, { requestId: "00000000-0000-4000-8000-000000000801", text: "Hurry, please" }, { projects: true })).toMatchObject({ status: "delivered" });
+    await waitFor(() => expect(agent.subsessions!.get(task)!.status).toBe("finished"));
+    expect(prompts(`task:${task}`).join("\n")).toMatch(/The owner picked option 1, "Pay the deposit"[^]*Hurry, please/);
+    await waitFor(() => expect(agentInternals(agent).liveSessionManager.hasTurnInFlight?.(`task:${task}`) ?? false).toBe(false));
+    expect(await move(task, "main")).toMatchObject({ isError: false });
+    expect(parent(task)).toBe(DM);
+    expect(states()).toHaveLength(1);
   });
 
   it("is not moved when the question cannot be taken back: nothing changes", async () => {
@@ -511,6 +538,118 @@ describe("a task's question when the task is moved (task_move)", () => {
     expect(stateOf("Which venue?")).toBe("open");
     await say("2");
     expect(picks()).toEqual(["Hold off"]);
+  });
+});
+
+describe("a project's question", () => {
+  const targetId = webSessionId(PROJECT);
+  let n = 0;
+  const requestId = () => `00000000-0000-4000-8000-${String(5_000 + ++n).padStart(12, "0")}`;
+  const click = (id: number, option: number) => web.answerDecision(id, { requestId: requestId(), option }).decision;
+  const write = (text: string) => web.receive({ requestId: requestId(), text, targetId });
+  const page = () => agentInternals(agent).sessions.get(PROJECT).messages;
+  const askThere = (over: Record<string, unknown> = {}) => call(PROJECT, "ask_owner", { question: "Which slogan?", options: PLACES, ...over });
+  const decisions = () => web.decisionsFor().map((d) => ({ question: d.question, state: d.state, sessionId: d.sessionId }));
+  async function withProject(): Promise<void> {
+    await boot();
+    agent.webSpaces()!.create("Launch", undefined, true);
+  }
+
+  it("is put on its own page alone, and a click there is told to the project alone", async () => {
+    await withProject();
+    const asked = await askThere();
+    expect(asked, asked.text).toMatchObject({ isError: false });
+    expect(page().at(-1)).toMatchObject({ role: "assistant", asks: 1, content: expect.stringContaining("Which slogan?\n1. The barn: seats sixty\n2. The hall") });
+    expect(decisions()).toEqual([{ question: "Which slogan?", state: "open", sessionId: targetId }]);
+    expect(click(1, 1)).toMatchObject({ state: "picked", picked: [1], answeredOn: "web" });
+    await waitFor(() => expect(prompts(PROJECT).join("\n")).toContain('[The owner picked option 2, "The hall"'));
+    expect(page().find((m) => m.picked)).toMatchObject({ role: "user", picked: { labels: ["The hall"] } });
+    // The main conversation and the owner's chat never hear of it.
+    expect(chat.sent).toEqual([]);
+    expect(records()).toEqual([]);
+    expect(prompts(DM)).toEqual([]);
+    expect(peekPendingNotes(agent, DM)).toEqual([]);
+  });
+
+  it("takes a digit written on its page, and none from the owner's chat or main conversation", async () => {
+    await withProject();
+    await askThere();
+    await say("1");
+    await web.receive({ requestId: requestId(), text: "1" });
+    expect(decisions()).toMatchObject([{ state: "open" }]);
+    expect(picks()).toEqual([]);
+    await ask("Which place?");
+    await write("2");
+    await waitFor(() => expect(prompts(PROJECT).join("\n")).toContain('[The owner picked option 2, "The hall", as their answer to the question "Which slogan?"'));
+    expect(stateOf("Which slogan?")).toBe("picked");
+    expect(stateOf("Which place?")).toBe("open");
+  });
+
+  it("is the last one there that takes a digit, and only while it is open; words answer it", async () => {
+    await withProject();
+    await askThere();
+    await askThere({ question: "Which day?" });
+    expect(stateOf("Which slogan?")).toBe("replaced");
+    await write("neither, ask again");
+    expect(stateOf("Which day?")).toBe("typed");
+    await write("1");
+    expect(states().filter((q) => q.state === "picked")).toEqual([]);
+  });
+
+  it("is picked as the owner's word in that project, and nowhere else", async () => {
+    await withProject();
+    await askThere();
+    click(1, 1);
+    await waitFor(() => expect(prompts(PROJECT)).toHaveLength(1));
+    expect(agent.subsessions!.spawn(PROJECT, { title: "Print", brief: "b", quote: ["The hall"] })).toMatchObject({ ok: true });
+    for (const quote of ["The barn", "seats sixty", "Which slogan?"]) expect(agent.subsessions!.spawn(PROJECT, { title: "Print", brief: "b", quote: [quote] }), quote).toMatchObject({ ok: false });
+    await onOwnersTurn("go on", "go on", async () => {
+      for (const [name, args] of [["send_message", { target: PROJECT, message: "Go." }], ["project_create", { title: "Print" }]] as const) {
+        expect(await call(DM, name, { ...args, quote: ["The hall"] }), name).toMatchObject({ isError: true });
+      }
+    });
+    agent.webSpaces()!.create("Other", undefined, true);
+    expect(agent.subsessions!.spawn("space:c2", { title: "Print", brief: "b", quote: ["The hall"] })).toMatchObject({ ok: false });
+  });
+
+  it("asked for its task waits in the task list, and a pick on the task's page ends both, with the project told", async () => {
+    await withProject();
+    const task = await waitingTask(PROJECT);
+    const scope = { projects: true };
+    const listed = () => web.subsessionList(undefined, scope).tasks.find((t) => t.id === task)!;
+    // Its page takes the answer from the start; the list says nothing until the owner is asked.
+    expect(web.subsession(task, scope)).toMatchObject({ decision: { state: "open", sessionId: targetId } });
+    expect(listed()).not.toHaveProperty("waitingOn");
+    expect(await call(PROJECT, "ask_owner", { task })).toMatchObject({ isError: false });
+    expect(listed()).toMatchObject({ waitingOn: "owner" });
+    answer = (p, key) => (key === `task:${task}` && p.includes("The owner picked") ? call(key, "task_finish", { report: "Paid." }).then(() => "") : undefined);
+    const { id } = web.decisionsFor().at(-1)!;
+    expect(web.answerDecision(id, { requestId: requestId(), option: 0, to: "task" }).decision).toMatchObject({ id, state: "picked", picked: [0], sessionId: targetId });
+    expect(decisions()).toMatchObject([{ state: "picked" }]);
+    await waitFor(() => expect(prompts(PROJECT).join("\n")).toContain("don't pass the pick on"));
+    expect(prompts(PROJECT).join("\n")).not.toContain("[The owner picked option");
+    await waitFor(() => expect(agent.subsessions!.get(task)!.status).toBe("finished"));
+    expect(page().filter((m) => m.picked)).toEqual([]);
+    expect(prompts(DM)).toEqual([]);
+  });
+
+  it("is refused when its page cannot be written, and none is left to answer", async () => {
+    await withProject();
+    const { sessions } = agentInternals(agent);
+    vi.spyOn(sessions, "append").mockImplementationOnce(() => { throw new Error("ENOSPC"); });
+    expect(await askThere()).toMatchObject({ isError: true, text: expect.stringContaining("could not be recorded") });
+    expect(stateOf("Which slogan?")).toBe("unsent");
+    expect(chat.sent).toEqual([]);
+  });
+
+  it("takes no pick once the project is deleted, and a space that is no project cannot ask", async () => {
+    await withProject();
+    await askThere();
+    agent.webSpaces()!.remove("c1");
+    expect(() => click(1, 0)).toThrow();
+    expect(stateOf("Which slogan?")).toBe("open");
+    agent.webSpaces()!.create("Notes");
+    expect(toolsOf("space:c2").map((t) => t.name)).not.toContain("ask_owner");
   });
 });
 

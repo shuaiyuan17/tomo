@@ -96,7 +96,7 @@ export class DeliveryRouting {
     sessionKey: string,
     content: string,
     channelName: string,
-    correlation?: { requestId?: string; turnId?: string; mediaRef?: string; said?: SaidBlock[] },
+    correlation?: { requestId?: string; turnId?: string; mediaRef?: string; said?: SaidBlock[]; asks?: number },
   ): void {
     try {
       this.deps.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });

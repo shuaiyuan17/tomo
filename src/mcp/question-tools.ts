@@ -2,6 +2,7 @@ import { z } from "zod";
 import { noteSendAttempt } from "../agent/send-attempts.js";
 import { DETAIL_MAX, LABEL_MAX, OPTIONS_MAX, OPTIONS_MIN, QUESTION_MAX, readChoices } from "../owner-questions/options.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import type { OwnerQuestions } from "../agent/owner-questions.js";
 import type { CallerScope } from "./caller-scope.js";
 import { defineTool, textResult } from "./define-tool.js";
 
@@ -16,13 +17,23 @@ export const choiceFields = {
   recommended: z.number().int().optional().describe("The number of the option you recommend, counting from 1."),
 };
 
-/** The owner's main conversation only; no group session has it, and a turn a group has a part in is refused. */
+/** The owner's main conversation's; no group session has it, and a turn a group has a part in is refused. */
 export function buildQuestionTools(scope: CallerScope): RuntimeTool[] {
   if (!scope.ownerSession) return [];
-  return [defineTool(
+  return [askOwnerTool(scope.questions, scope.key, "in their chat, which they answer with a number or in their own words", () => !scope.turns.isOwnAudienceTurn(scope.key))];
+}
+
+/** A project's: asked on that project's page and nowhere else. Every turn of a project is the owner's alone. */
+export function projectQuestionTool(questions: Pick<OwnerQuestions, "ask">, projectKey: string): RuntimeTool {
+  return askOwnerTool(questions, projectKey, "on this project's page (their phone is told), where they pick one or answer in their own words", () => false);
+}
+
+/** `where`: how the owner of `key`'s conversation is asked and answers. `barred`: may the turn in flight not ask? */
+function askOwnerTool(questions: Pick<OwnerQuestions, "ask">, key: string, where: string, barred: () => boolean): RuntimeTool {
+  return defineTool(
     "ask_owner",
     [
-      "Put a question with 2 to 4 options to the owner in their chat, which they answer with a number or in their own words. Use it when you need them to choose; for an open question just write it.",
+      `Put a question with 2 to 4 options to the owner ${where}. Use it when you need them to choose; for an open question just write it.`,
       "",
       "It returns at once and does not wait: end the turn, and don't repeat the question or its options in your reply (NO_REPLY when nothing else needs saying). The answer comes as a message of the owner's: a line saying which option they picked, or what they wrote. Asking again replaces your last question.",
       "",
@@ -36,11 +47,11 @@ export function buildQuestionTools(scope: CallerScope): RuntimeTool[] {
       task: z.string().optional().describe("The sub-session it is asked for, e.g. `s3`. It must be waiting on a question of its own."),
     },
     async ({ question, options, recommended, task }) => {
-      if (!scope.turns.isOwnAudienceTurn(scope.key)) return textResult(ASK_OWNER_REFUSAL, true);
+      if (barred()) return textResult(ASK_OWNER_REFUSAL, true);
       const read = options === undefined ? undefined : readChoices(options, recommended);
       if (read && !read.ok) return textResult(`ask_owner failed: ${read.error} Nothing was asked.`, true);
-      noteSendAttempt(scope.key);
-      const result = await scope.questions.ask(scope.key, {
+      noteSendAttempt(key);
+      const result = await questions.ask(key, {
         ...(question?.trim() ? { question } : {}),
         ...(read ? { choices: read.choices } : {}),
         ...(task?.trim() ? { task: task.trim() } : {}),
@@ -49,5 +60,5 @@ export function buildQuestionTools(scope: CallerScope): RuntimeTool[] {
       return textResult(`Asked. End the turn; the answer comes as the owner's message.${result.note ? ` ${result.note}` : ""}`);
     },
     { alwaysLoad: true, searchHint: "ask owner question options choose decision poll" },
-  )];
+  );
 }

@@ -619,7 +619,7 @@ export class WebChannel implements Channel {
    */
   answerDecision(id: number, input: WebDecisionAnswer): WebDecisionResult {
     if (input.to === "task") return this.answerOnTaskPage(id, input);
-    const { ownerId } = this.admittedTarget({});
+    this.admittedTarget({});
     const { requestId, option } = input;
     const digest = choiceDigest(id, option);
     const previous = this.receipts.get(requestId);
@@ -628,17 +628,18 @@ export class WebChannel implements Channel {
     const label = decision.options[option]?.label;
     if (label === undefined) throw new WebError(400, "invalid_answer");
     if (previous || decision.state !== "open") return { decision };
+    const { space } = this.admittedTarget({ targetId: decision.sessionId });
     this.makeRoom(0);
-    const request: WebRequest = { requestId, state: "queued", sessionId: ownerId, timestamp: this.now(), responseTurnId: requestId, picked: true };
-    const receipt: Receipt = { digest, request, settled: false };
+    const request: WebRequest = { requestId, state: "queued", sessionId: decision.sessionId, timestamp: this.now(), responseTurnId: requestId, picked: true };
+    const receipt: Receipt = { digest, request, settled: false, ...(space ? { chat: space } : {}) };
     this.receipts.set(requestId, receipt);
-    try { this.journal?.recordReceived(requestId, digest, label, request.timestamp!); } catch (err) {
+    try { this.journal?.recordReceived(requestId, digest, label, request.timestamp!, [], [], undefined, {}, space); } catch (err) {
       log.warn({ err, requestId }, "A pick could not be recorded; refused");
       this.receipts.delete(requestId);
       throw new WebError(503, "persist_failed");
     }
     let outcome: "taken" | "over" | "refused" | "unknown" = "unknown";
-    try { outcome = this.questions!.choose(this, choiceMessage(input, label), id, option); } catch (err) { log.warn({ err, id }, "A pick could not be taken"); }
+    try { outcome = this.questions!.choose(this, choiceMessage(input, label, space), id, option); } catch (err) { log.warn({ err, id }, "A pick could not be taken"); }
     if (outcome === "taken") {
       this.events.publish({ type: "request", request: { ...request } });
       return { decision: this.decision(id) };

@@ -6,7 +6,6 @@
 import { log } from "../../logger.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { truncate } from "../../truncate.js";
-import { isDmSessionKey } from "../../sessions/keys.js";
 import { askNoteName, formatMessageNote, messageNoteName, messageNoteNameOf, reportNoteNameOf } from "./notes.js";
 import { holdInput, inputQueueFull } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
@@ -64,8 +63,7 @@ export class TaskMove {
     const ask = record.askViaMain;
     // A record from before questions were named has none: its question is taken as read, and put again under a name of its own.
     const askName = ask && (ask.note ?? messageNoteName(record.id, "ask", ask.text, lastInputSeq(record)));
-    // ask_owner is the main conversation's: only there can the options kept with the question be shown as they stand.
-    const askable = ask !== undefined && isDmSessionKey(to) && this.deps.questions?.taskHasOptions(record.id, ask.at) === true;
+    const askable = ask !== undefined && this.deps.questions?.taskHasOptions(record.id, ask.at) === true;
     const askNote = (): string => formatMessageNote(record, "ask", ask!.text, askName!, false, this.host.localFiles(record), askable);
     const mine = (note: string): boolean => {
       const name = reportNoteNameOf(note) ?? messageNoteNameOf(note);
@@ -90,8 +88,8 @@ export class TaskMove {
       };
     }, () => {
       // The options it put to the owner are taken back where it was, in this write: an answer that came first stands, one that comes after finds nothing to pick.
-      // A pick is of a question that was shown, and only the main conversation shows one (ask_owner), for a task of its own: the task is here, and task_message reaches it.
-      if (ask && this.deps.questions?.taskMoved(record.id, ask.at) === "picked") {
+      // A pick made there is in the hands of the conversation the task is in, which alone reaches the task.
+      if (ask && this.deps.questions?.taskMoved(record.id, ask.at, to) === "picked") {
         answered = true;
         throw new Error("the owner picked an option that is not passed on yet");
       }
@@ -109,7 +107,12 @@ export class TaskMove {
       });
       if (!updated) throw new Error("the task is gone");
     });
-    if (answered) return { ok: false, error: `the owner picked an option as their answer to ${record.id}'s question, and it still waits for it. Pass the answer on first (task_message ${record.id}), then move it. Nothing changed.` };
+    if (answered) {
+      const passOn = from === ownerKey
+        ? `Pass the answer on first (task_message ${record.id}), then move it.`
+        : `They picked it in ${this.named(from, ownerKey)}, which passes it on to the task: move it once ${record.id} is at work again. If that does not come, a message the owner writes to the task themselves takes the pick along.`;
+      return { ok: false, error: `the owner picked an option as their answer to ${record.id}'s question, and it still waits for it. ${passOn} Nothing changed.` };
+    }
     if (moved === undefined || !updated) return { ok: false, error: "the move could not be saved; nothing changed. Try again later." };
     log.info({ id: record.id, from, to, notes: moved.length }, "Sub-session moved");
     const done = updated;

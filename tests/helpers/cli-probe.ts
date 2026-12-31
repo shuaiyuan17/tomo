@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
@@ -410,7 +410,9 @@ export function openCli(api: FakeMessagesApi, options: Partial<Options> & { dirs
       env: rest.env ?? probeEnv(dirs, api),
       spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
         spawnedCommand = command;
-        const spawned = trackChild(spawn(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "pipe"] }));
+        const spawned = trackChild(rest.spawnClaudeCodeProcess
+          ? rest.spawnClaudeCodeProcess({ command, args, cwd, env, signal }) as ChildProcessWithoutNullStreams
+          : spawn(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "pipe"] }));
         // Read and dropped: a full stderr pipe would stall the CLI.
         spawned.stderr.on("data", () => {});
         child = spawned;

@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
 import { ENV_ALLOWLIST_PREFIX, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
@@ -66,5 +69,20 @@ describe("the shell of a tool call", { timeout: 60_000 }, () => {
     const { output, isError } = await bash("telegram:-100271", "echo SHELL-RAN");
     expect(isError, output).toBe(true);
     expect(output).not.toContain("SHELL-RAN");
+  });
+
+  it("a task's: at a lower priority like the CLI itself, and gone with it when the session is closed mid-command", async () => {
+    const api = await fakeApi();
+    const s = openTomoSession(api, "task:s1");
+    const note = join(config.workspaceDir, "pids.txt");
+    s.send("go");
+    await api.answer({ calls: [{ name: "Bash", input: { command: `sleep 300 & echo "$$ $!" > "${note}"; wait`, description: "probe" } }] });
+    await vi.waitFor(() => expect(existsSync(note) && readFileSync(note, "utf8")).toMatch(/\d+ \d+\n/), { timeout: 20_000 });
+    const tree = [s.child().pid!, ...readFileSync(note, "utf8").trim().split(" ").map(Number)];
+    const shown = (pid: number) => { try { return execFileSync("ps", ["-o", "pri=,ni=", "-p", String(pid)], { encoding: "utf8" }).trim().split(/\s+/).map(Number); } catch { return undefined; } };
+    // As in lower-priority.test.ts: the macOS clamp caps `pri` at 20, `nice` shows as it is.
+    expect(tree.map((pid) => shown(pid)).map((at) => at && (process.platform === "darwin" ? at[0]! <= 20 : at[1]! >= 10))).toEqual([true, true, true]);
+    s.q.close();
+    await vi.waitFor(() => expect(tree.map((pid) => shown(pid))).toEqual([undefined, undefined, undefined]), { timeout: 15_000 });
   });
 });

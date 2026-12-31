@@ -12,6 +12,7 @@ import { z } from "zod";
 import { log } from "../../logger.js";
 import { normalizeTimeoutMs } from "../turn-timeouts.js";
 import { childEnv } from "../../child-env.js";
+import { atLowerPriority } from "../lower-priority.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 /** A line longer than this from the agent ends the connection (a runaway or a wrong program). */
@@ -193,11 +194,13 @@ export class AcpConnection {
     child.on("exit", (code, signal) => this.onExit(signal ? `ended by ${signal}` : `exited with code ${code}`));
   }
 
-  /** Start the agent in its own process group. */
+  /** Start the agent in its own process group, at a lower priority: only tasks run one. */
   static start(spec: AcpSpawnSpec, handlers: AcpHandlers, promptIdleMs?: number): AcpConnection {
-    const child = spawn(spec.command, spec.args, {
+    const env = { ...(spec.inherit ? spec.inherit(childEnv()) : childEnv()), ...spec.env };
+    const { command, args } = atLowerPriority({ command: spec.command, args: spec.args, env, cwd: spec.cwd });
+    const child = spawn(command, args, {
       cwd: spec.cwd,
-      env: { ...(spec.inherit ? spec.inherit(childEnv()) : childEnv()), ...spec.env },
+      env,
       stdio: ["pipe", "pipe", "pipe"],
       detached: true,
     });

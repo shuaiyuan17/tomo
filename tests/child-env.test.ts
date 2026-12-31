@@ -126,6 +126,8 @@ describe("every place the daemon starts a process", () => {
     "web/supervisor.ts": /env: \{ PATH: process\.env\.PATH, HOME: process\.env\.HOME, USERPROFILE: process\.env\.USERPROFILE, LANG: process\.env\.LANG, TZ: process\.env\.TZ, TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" \}/,
     // restartWorkerInvocation's, checked above.
     "agent/restart-coordinator.ts": /env: worker\.env,/,
+    // The session's own (buildSdkEnv's, checked above), and the launcher's trial run.
+    "agent/lower-priority.ts": /env: (?:options\.env|inheritedEnv\(\)),/,
   };
 
   it("finds them", () => {

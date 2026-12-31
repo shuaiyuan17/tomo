@@ -12,6 +12,7 @@ import { pluginHookSource } from "./bash-sandbox.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
+import { loadAware, spawnAtLowerPriority } from "./lower-priority.js";
 import { FILE_WRITE_TOOLS } from "./permission-paths.js";
 import { seesAllMemory } from "../workspace/memory-index.js";
 import { resolveGroupPolicy, type BarredGroupAccessFor } from "../permissions/group-policy.js";
@@ -394,6 +395,7 @@ export function sdkOptions(
     ...buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) })),
     ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
+    ...(unattended && loadAware() ? { spawnClaudeCodeProcess: spawnAtLowerPriority } : {}),
     // Steering needs the CLI to re-emit consumed user messages as isReplay
     // events: that is how LiveSession tells whether a steered message merged
     // into the in-flight turn or spilled to a follow-up turn. The CLI flag

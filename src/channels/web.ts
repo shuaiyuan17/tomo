@@ -24,7 +24,7 @@ import { OUTGOING_FILE_TYPE, OutgoingMediaError, type OutgoingMediaStore } from 
 import { claimUploads, recoverClaims } from "../web/uploads.js";
 import { buildImageAttachment } from "./attachments.js";
 import { voiceTranscriptMarkers, WEB_VOICE_MESSAGE_BUDGET_MS, type VoiceTranscriber } from "../voice/inbound.js";
-import { FALLBACK_MIME, sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
+import { displayAttachmentFilename, FALLBACK_MIME, type SavedFileNotice } from "./fileStore.js";
 import { cloneFile, storeLocalFile, type CloneFile } from "./inbound-storage.js";
 import type { ImageAttachment } from "./types.js";
 import type { JournalEntry, Resolution, WebRequestJournal } from "../web/request-journal.js";
@@ -748,7 +748,7 @@ export class WebChannel implements Channel {
           // Filing was asked for and failed: refuse, keep the uploads staged.
           if (stored.status === "no-space") throw new WebError(507, "no_space");
           if (stored.status !== "saved") throw new WebError(503, "persist_failed");
-          notices.push({ filename: sanitizeAttachmentFilename(ref.name, mimeType), mimeType, byteSize: stored.byteSize, mimeUnknown, savedPath: stored.savedPath, status: "saved" });
+          notices.push({ filename: displayAttachmentFilename(ref.name, mimeType), mimeType, byteSize: stored.byteSize, mimeUnknown, savedPath: stored.savedPath, status: "saved" });
           continue;
         }
         const { id, bytes, type } = upload;

@@ -11,7 +11,7 @@ import { formatDocumentMarker, isSupportedDocumentMime } from "./documentStore.j
 import { log } from "../logger.js";
 import { scrubSecretValues } from "../redact.js";
 import { formatReactionMarker, splitText } from "./text-utils.js";
-import { FALLBACK_MIME, formatFileMarker, formatMimeToken, sanitizeAttachmentFilename } from "./fileStore.js";
+import { FALLBACK_MIME, formatFileMarker, formatMimeToken, displayAttachmentFilename } from "./fileStore.js";
 import type { InboundStoragePolicy } from "./inbound-storage.js";
 import { voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
 import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
@@ -110,7 +110,7 @@ function formatUnsupportedDocumentNotice(
   fileName: string | undefined,
   mimeType: string | undefined,
 ): string {
-  const name = fileName ? sanitizeAttachmentFilename(fileName, mimeType) : "unnamed";
+  const name = fileName ? displayAttachmentFilename(fileName, mimeType) : "unnamed";
   const mime = mimeType ? formatMimeToken(mimeType) : "no mime";
   return `[Sent an unsupported document: ${name} (${mime})]`;
 }
@@ -290,7 +290,7 @@ export class TelegramChannel implements Channel {
       const caption = this.cleanMention(ctx.message.caption ?? "");
       const savedPaths = document?.savedPath ? [document.savedPath] : [];
       const marker = tooBig
-        ? formatFileMarker([{ filename: sanitizeAttachmentFilename(doc.file_name, doc.mime_type), mimeType: doc.mime_type!, byteSize: doc.file_size, limitBytes: TELEGRAM_DOWNLOAD_LIMIT_BYTES, status: "source-limit" }])
+        ? formatFileMarker([{ filename: displayAttachmentFilename(doc.file_name, doc.mime_type), mimeType: doc.mime_type!, byteSize: doc.file_size, limitBytes: TELEGRAM_DOWNLOAD_LIMIT_BYTES, status: "source-limit" }])
         : formatDocumentMarker(1, savedPaths) + (admitted && !document ? ` ${NOT_DOWNLOADED}` : "");
       const text = caption ? `${marker} ${caption}` : marker;
 

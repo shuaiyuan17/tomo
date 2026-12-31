@@ -7,7 +7,7 @@ import { buildDocumentAttachment, buildImageAttachment } from "./attachments.js"
 import {
   FALLBACK_MIME,
   formatFileMarker,
-  sanitizeAttachmentFilename,
+  displayAttachmentFilename,
   type SavedFileNotice,
 } from "./fileStore.js";
 import { DEFAULT_STORAGE_POLICY, SMALL_FILE_BYTES, storeLocalFile, type CloneFile, type InboundStoragePolicy } from "./inbound-storage.js";
@@ -795,7 +795,7 @@ export class ImsgAttachmentIntake {
       if (byteSize > limitBytes) {
         // Too large for the model, not too large to keep: filed by path like any other file.
         const name = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
-        const notice = { filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize };
+        const notice = { filename: displayAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize };
         const stored = this.fileStoreBaseDir ? await this.keepFile(filePath, loadMime, name, load.chatGuid, this.fileStoreBaseDir, load.options) : null;
         if (stored?.status === "needs-copy") return { kind: "deferred" };
         log.warn({ path: filePath, byteSize, max: limitBytes, stored: stored?.status }, "Inbound attachment over size cap; not loaded");
@@ -880,7 +880,7 @@ export class ImsgAttachmentIntake {
     // Declared size still tells a 2 KB key from a 2 GB video.
     const declared = [att.total_bytes, att.byte_size].find((size) => typeof size === "number");
     return {
-      filename: sanitizeAttachmentFilename(this.fileName(att), mimeType),
+      filename: displayAttachmentFilename(this.fileName(att), mimeType),
       // Flagged unknown, so "octet-stream" is not read as an identification.
       mimeType: mimeType || FALLBACK_MIME,
       mimeUnknown: !mimeType,

@@ -78,9 +78,10 @@ export function splitAttachments(content: string): MessagePart[] {
       parts.push({ kind: "attachment", label: i18n.t("chat:file.documents", { count: count(noun) }), names: paths.map((path) => documentName(fileName(path))),
         ...(paths.length ? { files: paths.map((path) => ({ name: documentName(fileName(path)), path })) } : {}) });
     } else {
-      // fileStore's notice: "<name> (<type>, <size>) saved to …"; the name is sanitised to [A-Za-z0-9._-].
-      const files = [...rest.matchAll(/(?:^:\s*|;\s*)([A-Za-z0-9._-]+) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$))?/g)]
-        .flatMap(([, name, size, path]) => name === undefined || size === undefined ? [] : [{ name, size: size.trim(), ...(path ? { path } : {}) }]);
+      // fileStore's notice: "<name> (<type>, <size>) saved to …" or "… NOT …". The name (displayAttachmentFilename) holds no
+      // ";", "/" or square bracket, but may hold spaces and parentheses: it ends at the last "(type, size)" before the status.
+      const files = [...rest.matchAll(/(?:^:\s*|;\s*)([^;]+?) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)| NOT )/g)]
+        .flatMap(([, name, size, path]) => name === undefined || size === undefined ? [] : [{ name: shownTitle(name), size: size.trim(), ...(path ? { path } : {}) }]);
       const names = files.length ? files.map((file) => file.name)
         : [...rest.matchAll(/(?:^:\s*|;\s*)([^;—]+?)\s+—/g)].map((m) => m[1]?.trim() ?? "").filter(Boolean);
       parts.push({ kind: "attachment", label: i18n.t("chat:file.files", { count: count(noun) }), names, ...(files.length ? { files } : {}) });

@@ -40,7 +40,7 @@ type FileNoticeStatus =
 
 /** No `data` field: it would put arbitrary binary back into the context. */
 export interface SavedFileNotice {
-  /** Sanitized display name (see {@link sanitizeAttachmentFilename}). */
+  /** The name as people read it (see {@link displayAttachmentFilename}); the stored file's own name is in `savedPath`. */
   filename: string;
   /** Sender-controlled: rendered only through {@link formatMimeToken}. */
   mimeType: string;
@@ -112,10 +112,11 @@ export function formatBytes(bytes: number | undefined): string {
 }
 
 /**
- * Hostile input: everything up to the last separator goes (traversal and
- * absolute paths with it), anything outside `[A-Za-z0-9._-]` is replaced and
- * leading dots stripped. Shown in the notice, so no bracket or newline can
- * forge a marker; kept because it says what the file is.
+ * The name a stored file gets on disk. Hostile input: everything up to the
+ * last separator goes (traversal and absolute paths with it), anything outside
+ * `[A-Za-z0-9._-]` is replaced and leading dots stripped. ASCII on purpose:
+ * the path is parsed back out of markers, matched by the web's file gates and
+ * typed into shells. What people read is {@link displayAttachmentFilename}.
  */
 const MAX_ATTACHMENT_NAME_LENGTH = 120;
 
@@ -136,6 +137,70 @@ export function sanitizeAttachmentFilename(
   // The fallback is capped too: its extension comes from the sender's MIME.
   if (!cleaned || /^[._-]*$/.test(cleaned)) return fallback.slice(0, MAX_ATTACHMENT_NAME_LENGTH);
   return cleaned;
+}
+
+/** A browser saves a download under the shown name: one path component, 255 bytes on every common filesystem. */
+const MAX_DISPLAY_NAME_BYTES = 255;
+/** Longest extension (the dot counted, in code points) a cut name keeps. */
+const MAX_KEPT_EXTENSION = 17;
+// Cc: NUL, C0 and C1 controls, line breaks with them. U+2028/2029 break lines too.
+const CONTROL_CHARACTERS_RE = /[\p{Cc}\u2028\u2029]/gu;
+// Zero-width and direction marks (U+200B-200F, U+061C), bidi embeddings and
+// overrides (U+202A-202E), word joiner, invisible operators and bidi isolates
+// (U+2060-2069), BOM: none is seen, and U+202E shows "exe.pdf" for "fdp.exe".
+const INVISIBLE_CHARACTERS_RE = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+// With the `u` flag a surrogate matches only when it is not half of a pair.
+const LONE_SURROGATE_RE = /[\uD800-\uDFFF]/gu;
+const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
+
+/** The longest prefix of whole code points within both limits. */
+function cutToLimits(points: readonly string[], maxPoints: number, maxBytes: number): string {
+  let out = "";
+  let bytes = 0;
+  for (const point of points.slice(0, Math.max(0, maxPoints))) {
+    bytes += utf8Length(point);
+    if (bytes > maxBytes) break;
+    out += point;
+  }
+  return out;
+}
+
+/**
+ * The name people and the agent read: in the notice, on the web card, as the
+ * download's name. Never a path on Tomo's disk (that is
+ * {@link sanitizeAttachmentFilename}), so it keeps the sender's letters, in
+ * NFC (macOS hands names over decomposed). Hostile input: controls and
+ * invisible direction marks go, then everything up to the last separator;
+ * brackets become fullwidth and no ";" stays, so it can neither close the
+ * marker nor start a second notice in it; leading dots are stripped. At most
+ * 120 code points and 255 UTF-8 bytes, cut between code points with the
+ * extension kept.
+ */
+export function displayAttachmentFilename(
+  filename: string | undefined,
+  mimeType: string | undefined,
+): string {
+  const fallback = `file.${documentMimeToExt(mimeType)}`.slice(0, MAX_ATTACHMENT_NAME_LENGTH);
+  const visible = (filename ?? "")
+    .replace(LONE_SURROGATE_RE, "")
+    .normalize("NFC")
+    .replace(CONTROL_CHARACTERS_RE, "")
+    .replace(INVISIBLE_CHARACTERS_RE, "");
+  // After the invisible ones are gone, so none can hide a separator's neighbour.
+  const base = visible.split(/[\\/]/).pop() ?? "";
+  const cleaned = neutralizeMarkerDelimiters(base)
+    .replace(/;/g, "；")
+    .replace(/\s+/gu, " ")
+    .replace(/^[.\s]+/u, "")
+    .trim();
+  if (!cleaned || /^[._\- ]*$/.test(cleaned)) return fallback;
+  const points = Array.from(cleaned);
+  if (points.length <= MAX_ATTACHMENT_NAME_LENGTH && utf8Length(cleaned) <= MAX_DISPLAY_NAME_BYTES) return cleaned;
+  const dot = points.lastIndexOf(".");
+  const ext = dot > 0 && points.length - dot <= MAX_KEPT_EXTENSION ? points.slice(dot).join("") : "";
+  const stem = ext ? points.slice(0, dot) : points;
+  const cut = cutToLimits(stem, MAX_ATTACHMENT_NAME_LENGTH - Array.from(ext).length, MAX_DISPLAY_NAME_BYTES - utf8Length(ext)).trimEnd();
+  return cut ? cut + ext : fallback;
 }
 
 /** `{baseDir}/memory/incoming-files/YYYY-MM-DD/HHMMSS_{session}_{name}`. */

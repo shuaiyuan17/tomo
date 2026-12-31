@@ -29,7 +29,7 @@ export async function inboundFile({ server: { load }, deps, res, url, params }: 
   if (load.downloading >= 8) throw new WebError(429, "request_limit");
   const file = await deps.data.attachmentFile(sessionId, path);
   res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.size, "cache-control": "no-store", "x-content-type-options": "nosniff",
-    "content-disposition": `attachment; filename="${file.name}"`, "content-security-policy": "sandbox; default-src 'none'" });
+    "content-disposition": contentDisposition(file.name), "content-security-policy": "sandbox; default-src 'none'" });
   // Closes the file too when the reader goes away half-way.
   load.downloading++; load.active--;
   try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { load.downloading--; load.active++; }

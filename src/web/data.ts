@@ -19,6 +19,7 @@ import { isRecord } from "../is-record.js";
 import { groupSpending } from "../permissions/group-policy.js";
 import { webSessionId, webUploadKey } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
+import { displayAttachmentFilename } from "../channels/fileStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "./outgoing-media.js";
@@ -224,6 +225,25 @@ export function attachmentPaths(content: string): string[] {
   return out;
 }
 
+/**
+ * What the sender called each file a message's file markers name, by its
+ * stored path: the stored name is ASCII, so only the notice still says it.
+ * The name may hold spaces and parentheses, never ";" or "/": it ends at the
+ * "(type, size)" before " saved to". Says nothing of which paths may be
+ * opened: that is {@link attachmentPaths} and the gates. A typed marker can
+ * imitate one, so the name is cleaned again as a sender's is.
+ */
+export function attachmentNames(content: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
+  for (const match of lead.matchAll(/\[Sent (?:a file|\d+ files)(: [^\]]*)\]/g)) {
+    for (const [, name, path] of match[1]?.matchAll(/(?:^:\s*|;\s*)([^;]+?) \([^()]*\) saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)/g) ?? []) {
+      if (name !== undefined && path !== undefined && out.size < MAX_MESSAGE_FILES) out.set(path, displayAttachmentFilename(name, undefined));
+    }
+  }
+  return out;
+}
+
 /** `HHMMSS_<session>_<rest>`, the session part whole, case-insensitive. */
 export function isAttachmentFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
   const rest = /^\d{6}_(.+)$/.exec(filename.toLowerCase())?.[1];
@@ -232,6 +252,12 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
     const segment = `${imageSessionSegment(key).toLowerCase()}_`;
     return rest.startsWith(segment) && /^[a-z0-9._-]+$/.test(rest.slice(segment.length));
   });
+}
+
+/** Adds the files a message's markers name that were filed under `filedAs`, and what the sender called each. */
+function admitFiles(content: string, filedAs: readonly string[], files: Set<string>, names: Map<string, string>): void {
+  for (const path of attachmentPaths(content)) if (isAttachmentFiledFor(basename(path), filedAs)) files.add(path);
+  for (const [path, name] of attachmentNames(content)) if (files.has(path)) names.set(path, name);
 }
 
 /**
@@ -571,6 +597,8 @@ export class WebData {
   private media = new Map<string, Set<string>>();
   /** The same for inbound files and documents (attachmentFile). */
   private files = new Map<string, Set<string>>();
+  /** What the sender called a file `files` lists, by session and stored path (attachmentNames). Absent: the stored name is all there is. */
+  private fileNames = new Map<string, Map<string, string>>();
 
   /**
    * Only if the session is visible, a served history page named the path, its
@@ -804,7 +832,7 @@ export class WebData {
    * `stream`. `pdf`: also a `.pdf` name and `%PDF-` bytes.
    */
   async attachmentFile(id: string, path: string, options: { pdf?: boolean } = {}): Promise<{ stream: Readable; size: number; name: string }> {
-    const { file, size, name } = await this.openAttachment(id, path);
+    const { file, size, name, shown } = await this.openAttachment(id, path);
     let opened: FileHandle | undefined = file;
     try {
       if (options.pdf) {
@@ -815,21 +843,21 @@ export class WebData {
       // No more than the size that is announced, should the file be growing.
       const stream = size ? file.createReadStream({ end: size - 1 }) : Readable.from([]);
       if (size) opened = undefined; // The stream's now.
-      return { stream, size, name };
+      return { stream, size, name: shown };
     } catch (error) { throw error instanceof WebError ? error : new WebError(404, "file_not_found"); }
     finally { await opened?.close(); }
   }
 
   /** attachmentFile's gates and a video extension, for the page's `<video>`. */
   async attachmentVideo(id: string, path: string): Promise<OpenVideo> {
-    const { file, size, name } = await this.openAttachment(id, path);
+    const { file, size, name, shown } = await this.openAttachment(id, path);
     const type = shelfVideoType(name);
     if (!type) { await file.close(); throw new WebError(404, "file_not_found"); }
-    return { name, type, size, read: (start, end) => file.createReadStream({ start, end }), close: () => file.close() };
+    return { name: shown, type, size, read: (start, end) => file.createReadStream({ start, end }), close: () => file.close() };
   }
 
   /** attachmentFile's file, checked and left open; the caller closes it. */
-  private async openAttachment(id: string, path: string): Promise<{ file: FileHandle; size: number; name: string }> {
+  private async openAttachment(id: string, path: string): Promise<{ file: FileHandle; size: number; name: string; shown: string }> {
     const refuse = () => new WebError(404, "file_not_found");
     if (!this.catalog().keys.has(id) || !this.files.get(id)?.has(path) || !this.options.workspaceDir) throw refuse();
     let file: FileHandle | undefined;
@@ -854,7 +882,9 @@ export class WebData {
       if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
       const opened = file;
       file = undefined; // The caller's now.
-      return { file: opened, size: stat.size, name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
+      // `name`: the stored one, which the type checks read. `shown`: what the sender called it, for the download.
+      const name = basename(real).replace(/[^A-Za-z0-9._-]/g, "_");
+      return { file: opened, size: stat.size, name, shown: this.fileNames.get(id)?.get(path) ?? name };
     } catch (error) { throw error instanceof WebError ? error : refuse(); }
     finally { await file?.close(); }
   }
@@ -955,6 +985,7 @@ export class WebData {
       // count, and only files filed under this session's own chats.
       const allowed = this.media.get(id) ?? new Set<string>();
       const files = this.files.get(id) ?? new Set<string>();
+      const fileNames = this.fileNames.get(id) ?? new Map<string, string>();
       const filedAs = imageSessionKeys(key, this.options.owner, owner);
       const pictured = new Map<string, string[]>();
       // A picture the agent sent: its MEDIA:/STICKER: tag becomes the id it
@@ -971,21 +1002,22 @@ export class WebData {
         // web message names nothing else.
         const filed = message.channel === "web" ? uploadKeysOf(key, owner) : filedAs;
         const pictures = imagePaths(message.content).filter((path) => isImageFiledFor(basename(path), filed));
-        for (const path of attachmentPaths(message.content)) if (isAttachmentFiledFor(basename(path), filed)) files.add(path);
+        admitFiles(message.content, filed, files, fileNames);
         // A group summoned into the owner's conversation: its line's markers follow the head, and name
         // files filed under that group's chat, which the record names (summoned-group-line.ts).
         if (owner && message.group && message.groupChat) {
           const group = imageSessionKeys(message.groupChat, undefined, false);
           pictures.push(...imagePaths(message.group.text).filter((path) => isImageFiledFor(basename(path), group)));
-          for (const path of attachmentPaths(message.group.text)) if (isAttachmentFiledFor(basename(path), group)) files.add(path);
+          admitFiles(message.group.text, group, files, fileNames);
         }
         for (const path of pictures) allowed.add(path);
         if (pictures.length) pictured.set(message.id, pictures);
       }
       if (allowed.size > 4096) allowed.clear();
-      if (files.size > 4096) files.clear();
+      if (files.size > 4096) { files.clear(); fileNames.clear(); }
       this.media.set(id, allowed);
       this.files.set(id, files);
+      this.fileNames.set(id, fileNames);
       // Only from here on may this wait: another page of the session, read meanwhile, adds to the same sets.
       const asked = await askedOn(page.messages, decisions);
       const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, asks, ...record }): Promise<HistoryMessage> => { // The group's key stays here.

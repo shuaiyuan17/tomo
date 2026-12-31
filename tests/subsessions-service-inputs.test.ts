@@ -414,6 +414,22 @@ describe("SubsessionService: inputs are never lost", () => {
     });
   });
 
+  it("a record that says only by its reason that it waits on background work is woken after a restart", async () => {
+    const h0 = harness({}, working((turn, hh) => { hh.background.add(turn.key); }));
+    h0.service.start();
+    const t = spawn(h0);
+    await flush();
+    h0.store.update(t.id, (r) => { delete r.waitingWithBackgroundWork; });
+    expect(h0.store.get(t.id)).toMatchObject({ status: "waiting", waitingReason: BACKGROUND_WAIT_REASON });
+    h0.service.stop();
+    const h1 = subsessionHarness({ path, onTurn: working((turn, hh) => hh.service.finish(turn.key, "ok")), disk: h0.disk, sdk: h0.sdk, registry: h0.registry });
+    h1.service.start();
+    await flush();
+    expect(h1.turns).toHaveLength(1);
+    expect(h1.turns[0].prompt).toContain("no longer running");
+    h1.service.stop();
+  });
+
   describe("waiting on a check-back while its own background work runs", () => {
     const timers = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const;
     /** Turn 1 schedules a check-back and leaves background work running; later turns only work. */
@@ -492,6 +508,49 @@ describe("SubsessionService: inputs are never lost", () => {
       await flush();
       expect(h1.turns).toHaveLength(0);
       h1.service.stop();
+    });
+
+    it("sleeps until its check-back after a restart it asked for itself", async () => {
+      vi.useFakeTimers({ toFake: [...timers] });
+      try {
+        const park = parkWithBoth();
+        const h0 = harness({}, (turn, hh) => { hh.service.onRestartClaimed(turn.key); return park(turn, hh); });
+        h0.service.start();
+        const t = spawn(h0);
+        await flush();
+        expect(h0.store.get(t.id)).toMatchObject({ ...waitingOnBoth, restartRequested: true });
+        const h1 = restarted(h0, t.sessionKey);
+        h1.service.start();
+        await flush();
+        vi.advanceTimersByTime(2 * EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h1.turns).toHaveLength(0);
+        expect(h1.service.onCronFire(t.sessionKey, "look at CI")).toBe(true);
+        await flush();
+        expect(h1.turns).toHaveLength(1);
+        expect(h1.turns[0].prompt).toContain("look at CI");
+        h1.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is woken as missing its check-back when that is gone while the work still runs", async () => {
+      vi.useFakeTimers({ toFake: [...timers] });
+      try {
+        const h = harness({}, parkWithBoth());
+        h.service.start();
+        const t = spawn(h);
+        await flush();
+        h.cron.set(t.sessionKey, 0);
+        vi.advanceTimersByTime(EXTERNAL_WAIT_CHECK_MS);
+        await flush();
+        expect(h.turns).toHaveLength(2);
+        expect(h.turns[1].prompt).toContain("check-back is missing");
+        h.service.stop();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("is never marked on a backend that knows of no background work", async () => {

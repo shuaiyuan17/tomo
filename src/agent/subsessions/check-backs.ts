@@ -20,8 +20,14 @@ const WAITING_FOR_OWNER = "waiting for the owner";
 export const BACKGROUND_WAIT_MAX_MS = 60 * 60_000;
 /** The waiting reason of a task waiting on its own background work (its report wakes it). */
 export const BACKGROUND_WAIT_REASON = "waiting for its background work to report back";
-/** Its own background work ran when it began to wait, whatever the reason given (a record without the mark says so by its reason only). */
-const waitsWithBackgroundWork = (r: SubsessionRecord): boolean => r.waitingReason === BACKGROUND_WAIT_REASON || r.waitingWithBackgroundWork === true;
+/**
+ * Its own background work ran when it began to wait, whatever the reason given
+ * (a record without the mark says so by its reason only). The mark does not
+ * count on a task that asked for a restart itself: woken by that restart, it
+ * could restart Tomo in a loop, so it sleeps until its check-back.
+ */
+const waitsWithBackgroundWork = (r: SubsessionRecord): boolean =>
+  r.waitingReason === BACKGROUND_WAIT_REASON || (r.waitingWithBackgroundWork === true && !r.restartRequested);
 /** A task parked while the cron store could not be read: how soon it is looked at again. */
 export const CRON_RECHECK_MS = 60_000;
 

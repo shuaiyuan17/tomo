@@ -186,12 +186,14 @@ function goodRotation(): RotationFacts {
       files: ["dm.jsonl"],
     },
     currentMonth: "2026-12",
+    recoveryMonth: "2026-12",
   };
 }
 
 describe("checkRotation", () => {
   it("passes an intact rotation", () => {
     expect(checkRotation(goodRotation())).toEqual([]);
+    expect(checkRotation({ ...goodRotation(), recoveryMonth: "2027-01" })).toEqual([]);
   });
 
   it("names a lost, duplicated or misfiled record, a lost unparseable line, an out-of-order file, leftovers", () => {

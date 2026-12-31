@@ -274,6 +274,8 @@ export interface RotationFacts {
   };
   /** The month the clock is in: records of earlier months belong in archives. */
   currentMonth: string;
+  /** The month at the recovery's rotation, two hours on: the next one, when the run started in a month's last hours. */
+  recoveryMonth: string;
 }
 
 /** Stable codes for every way a transcript rotation broke its invariants. */
@@ -297,8 +299,9 @@ export function checkRotation(facts: RotationFacts): string[] {
     if (files.length === 0) add(`lost:${seq}`);
     if (files.length > 1) add(`dup:${seq}`);
     const month = new Date(Number(l.rec.timestamp)).toISOString().slice(0, 7);
-    const home = month < facts.currentMonth ? month : "active";
-    if (files.length > 0 && !files.includes(home)) add(`misfiled:${seq}`);
+    // A month that ended before the recovery may be archived by it, or still wait for the next rotation.
+    const homes = month < facts.currentMonth ? [month] : month < facts.recoveryMonth ? [month, "active"] : ["active"];
+    if (files.length > 0 && !files.some((f) => homes.includes(f))) add(`misfiled:${seq}`);
   }
   const rawActive = active.lines.filter((l) => !l.rec).map((l) => l.text);
   before.filter((l) => !l.rec).forEach((l, n) => { if (!rawActive.includes(l.text)) add(`lost-raw:${n}`); });

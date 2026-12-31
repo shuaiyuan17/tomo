@@ -3,9 +3,9 @@
  * sessions get it, that the whole tree does, and that the process is otherwise
  * the one that would have run (pid, signals, exit code, stdio, errors).
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readdirSync, readFileSync, realpathSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,9 +20,9 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 import { installAgentTestHooks, resetConfig } from "./helpers/agent-harness.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { AcpConnection } from "../src/agent/acp/client.js";
-import { atLowerPriority, spawnAtLowerPriority, type Launcher } from "../src/agent/lower-priority.js";
+import { resolveClaudeExecutable } from "../src/agent/claude-login.js";
+import { atLowerPriority, lowerPriorityCli, type Launcher } from "../src/agent/lower-priority.js";
 import { sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
-import { log } from "../src/logger.js";
 import { sandboxRunsHere } from "./helpers/sandbox-exec.js";
 
 installAgentTestHooks();
@@ -36,8 +36,10 @@ afterEach(() => {
 
 const { env } = process;
 const node = process.execPath;
-const lowered = (command: string, args: string[]) => {
-  const child = spawnAtLowerPriority({ command, args, env, signal: new AbortController().signal });
+const cwd = process.cwd();
+const lowered = (command: string, args: string[], childEnv: NodeJS.ProcessEnv = env) => {
+  const run = atLowerPriority({ command, args, env: childEnv, cwd });
+  const child = spawn(run.command, run.args, { env: childEnv, stdio: ["pipe", "pipe", "ignore"] });
   children.push(child.pid!);
   return child;
 };
@@ -61,12 +63,19 @@ const pids = async (stream: NodeJS.ReadableStream) => String((await once(stream,
 
 describe("which sessions run at a lower priority", () => {
   const server = { type: "sdk", name: "tomo-internal", instance: {} } as McpSdkServerConfigWithInstance;
-  const spawner = (context: Partial<SessionContext>) => sdkOptions(server, undefined, undefined, context as SessionContext).spawnClaudeCodeProcess;
+  const started = (context: Partial<SessionContext>) => {
+    const { pathToClaudeCodeExecutable, executableArgs } = sdkOptions(server, undefined, undefined, context as SessionContext);
+    return { pathToClaudeCodeExecutable, executableArgs };
+  };
+  const asEver = { pathToClaudeCodeExecutable: undefined, executableArgs: undefined };
   const subsession = (groupScope: boolean) => ({ staticPrompt: "task", groupScope, ...(groupScope ? { groupKey: "telegram:-100123" } : {}) }) as never;
 
-  it("a task does, a project's and a group's too", () => {
-    expect(spawner({ sessionKey: "task:s1", subsession: subsession(false) })).toBe(spawnAtLowerPriority);
-    expect(spawner({ sessionKey: "task:s2", subsession: subsession(true) })).toBe(spawnAtLowerPriority);
+  it("a task does, a project's and a group's too: the CLI the SDK would have taken, behind the launcher", () => {
+    const { command, args } = atLowerPriority({ command: resolveClaudeExecutable({}), args: [], env, cwd });
+    expect(args.length).toBeGreaterThan(1);
+    const behindLauncher = { pathToClaudeCodeExecutable: command, executableArgs: args };
+    expect(started({ sessionKey: "task:s1", subsession: subsession(false) })).toEqual(behindLauncher);
+    expect(started({ sessionKey: "task:s2", subsession: subsession(true) })).toEqual(behindLauncher);
   });
 
   it("the owner's conversation, a group's, a space and a project's coordinator do not", () => {
@@ -75,13 +84,17 @@ describe("which sessions run at a lower priority", () => {
       { sessionKey: "telegram:-100123", group: { isPassive: false } },
       { sessionKey: "space:c1" },
       { sessionKey: "space:c2", space: { project: true } as never },
-    ]) expect(spawner(context), context.sessionKey).toBeUndefined();
+    ]) expect(started(context), context.sessionKey).toEqual(asEver);
   });
 
   it("TOMO_LOAD_AWARE=0 turns it off, for a session and for an agent CLI", () => {
     vi.stubEnv("TOMO_LOAD_AWARE", "0");
-    expect("spawnClaudeCodeProcess" in sdkOptions(server, undefined, undefined, { sessionKey: "task:s1", subsession: subsession(false) } as SessionContext)).toBe(false);
-    expect(atLowerPriority({ command: node, args: ["x"], env })).toEqual({ command: node, args: ["x"] });
+    expect(started({ sessionKey: "task:s1", subsession: subsession(false) })).toEqual(asEver);
+    expect(atLowerPriority({ command: node, args: ["x"], env, cwd })).toEqual({ command: node, args: ["x"] });
+  });
+
+  it("a CLI known only by name is left to the SDK", () => {
+    expect(lowerPriorityCli(env, cwd, "sh")).toEqual({});
   });
 
   // OpenCode's sessions run in the daemon and a cloud task on another machine:
@@ -120,11 +133,11 @@ describe("a process at a lower priority", () => {
     expect(await exit).toEqual([null, signal]);
   });
 
-  it("is not held up by a full stderr, and leaves why it failed in the log", async () => {
-    vi.mocked(log.warn).mockClear();
-    const child = lowered(node, ["-e", "require('node:fs').writeSync(2,'x'.repeat(1<<20)+'the reason');process.stdout.write('done');process.exitCode=3"]);
-    expect(await text(child.stdout)).toBe("done");
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith({ code: 3, stderr: expect.stringMatching(/^x{100,}the reason$/) }, expect.any(String)));
+  it("needs no launcher on the PATH of the process itself", async () => {
+    const child = lowered(node, ["-e", TREE.replace("'sleep'", "'/bin/sleep'")], { PATH: "/nowhere" });
+    const [self, started] = await pids(child.stdout);
+    children.push(started);
+    expect([isLowered(self), isLowered(started)]).toEqual([true, true]);
   });
 
   it("still runs inside the group sandbox it is given", async () => {
@@ -137,6 +150,42 @@ describe("a process at a lower priority", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a CLI that ends with an error", () => {
+  const user = { type: "user", message: { role: "user", content: "hi" }, parent_tool_use_id: null } as const;
+  /** The error a session of the real SDK gives for a CLI that runs `script`. */
+  async function failure(script: string, wrap: boolean): Promise<string> {
+    const { query } = await vi.importActual<typeof import("@anthropic-ai/claude-agent-sdk")>("@anthropic-ai/claude-agent-sdk");
+    const dir = mkdtempSync(join(tmpdir(), "tomo-lower-cli-"));
+    const cli = join(dir, "claude");
+    writeFileSync(cli, `#!${node}\n${script}`);
+    chmodSync(cli, 0o755);
+    try {
+      const options = wrap ? lowerPriorityCli(env, dir, cli) : { pathToClaudeCodeExecutable: cli };
+      expect(options.pathToClaudeCodeExecutable === cli).toBe(!wrap);
+      // Input that stays open, as a session's does.
+      const prompt = (async function* () { yield user; await new Promise(() => {}); })();
+      await query({ prompt, options: { ...options, cwd: dir, env } }).next();
+      return "no error";
+    } catch (err) {
+      return String(err);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("still says why, word for word what it says at the usual priority", async () => {
+    const script = "require('node:fs').writeSync(2,'API Error: prompt is too long');process.exit(3)";
+    const why = await failure(script, true);
+    expect(why).toContain("exited with code 3");
+    expect(why).toContain("prompt is too long");
+    expect(why).toBe(await failure(script, false));
+  });
+
+  it("is not held up by more stderr than a pipe holds", async () => {
+    expect(await failure("require('node:fs').writeSync(2,'x'.repeat(1<<20)+'the reason');process.exit(3)", true)).toContain("the reason");
   });
 });
 
@@ -174,16 +223,33 @@ describe("where the priority cannot be lowered", () => {
     ["a launcher that starts nothing", [node, "-e", "process.exit(1)"]],
     ["a platform without one", null],
   ])("%s: the command runs as it is", (_name, launcher) => {
-    expect(atLowerPriority({ ...asIs, env }, launcher)).toEqual(asIs);
+    expect(atLowerPriority({ ...asIs, env, cwd }, launcher)).toEqual(asIs);
   });
 
   it("finds a command by its path, by the child's PATH and from the child's folder", () => {
     const wrapped = (command: string, opts: { PATH?: string; cwd?: string } = {}) =>
-      atLowerPriority({ command, args: [], env: { PATH: opts.PATH }, cwd: opts.cwd }).command !== command;
+      atLowerPriority({ command, args: [], env: { PATH: opts.PATH }, cwd: opts.cwd ?? cwd }).command !== command;
     expect(wrapped("/bin/sh")).toBe(true);
     expect(wrapped("sh", { PATH: "/nowhere:/bin" })).toBe(true);
     expect(wrapped("sh", { PATH: "/nowhere" })).toBe(false);
     expect(wrapped("./sh", { cwd: "/bin" })).toBe(true);
     expect(wrapped("./sh", { cwd: "/" })).toBe(false);
+  });
+  it("takes the launcher from the daemon's PATH, and starts the very file it tried", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "tomo-launcher-")));
+    try {
+      const file = join(dir, "lower");
+      const tried = join(dir, "tried");
+      writeFileSync(file, `#!/bin/sh\necho "$0 $*" >> "${tried}"\n`);
+      chmodSync(file, 0o755);
+      const run = (PATH?: string) => atLowerPriority({ ...asIs, env: { PATH }, cwd }, ["lower", "-n"]);
+      expect(run(dir)).toEqual(asIs);
+      vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+      const { command, args } = run("/nowhere");
+      expect([command, ...args]).toEqual([file, "-n", node, "-e", "0"]);
+      expect(readFileSync(tried, "utf8")).toBe(`${file} -n true\n`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

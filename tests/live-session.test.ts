@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { ModelHolds } from "../src/agent/model-holds.js";
 import type { LiveSessionSettings } from "../src/agent/live-session.js";
 import type { McpAuthRefreshOutcome } from "../src/agent/mcp-auth-refresh.js";
 import type { ReplyContext } from "../src/agent/turn-request.js";
@@ -1100,6 +1101,58 @@ describe("LiveSession steering", () => {
       harness.pushEvent(echo("ok", 1));
       await new Promise((resolve) => setTimeout(resolve, 5));
       expect(seen).not.toContain("a held");
+    });
+
+    it("says whether the run began with the message: a turn of its own and a steer that missed the turn, not one steered into a run", async () => {
+      const { session, harness, echo } = setup();
+      const seen: string[] = [];
+      const tell = (name: string) => ({ onModelHolds: (holds: boolean, startedRun: boolean) => { if (holds) seen.push(`${name} ${startedRun ? "started" : "joined"}`); } });
+      // Nobody is told of the first: a scheduled job's.
+      const turns = [session.send({ text: "job" })];
+      await waitFor(() => harness.inputs.length === 1);
+      turns.push(session.steer({ text: "in", ...tell("in") }));
+      await waitFor(() => harness.inputs.length === 2);
+      harness.pushEvent(echo("in", 1));
+      await waitFor(() => seen.length === 1);
+      turns.push(session.steer({ text: "late", ...tell("late") }), session.steer({ text: "later", ...tell("later") }));
+      await waitFor(() => harness.inputs.length === 4);
+      harness.pushEvent(assistantEvent("one"));
+      harness.pushEvent(resultEvent());
+      await turns[0];
+      harness.pushEvent(echo("late", 2));
+      harness.pushEvent(echo("later", 3));
+      harness.pushEvent(assistantEvent("two"));
+      harness.pushEvent(resultEvent());
+      await Promise.all(turns);
+      turns.push(session.send({ text: "own", ...tell("own") }));
+      await waitFor(() => harness.inputs.length === 5);
+      // Another run's result, then its own echo.
+      harness.pushEvent({ ...resultEvent(), num_turns: 0, origin: { kind: "task-notification" } });
+      harness.pushEvent(echo("own", 4));
+      harness.pushEvent(assistantEvent("three"));
+      harness.pushEvent(resultEvent());
+      await Promise.all(turns);
+      expect(seen).toEqual(["in joined", "late started", "later joined", "own started", "own started"]);
+    });
+
+    it("a message handed off while the CLI runs a turn of its own did not start that one", () => {
+      const holds = new ModelHolds();
+      const seen: boolean[][] = [];
+      holds.observe({ type: "assistant", parent_tool_use_id: null });
+      holds.handedOff("u1", (...said) => { seen.push(said); });
+      holds.observe({ type: "result" });
+      holds.observe({ type: "assistant", parent_tool_use_id: null });
+      holds.observe({ type: "user", isReplay: true, uuid: "u1" });
+      expect(seen).toEqual([[true, false], [false, false], [true, true]]);
+      // A subagent's events are no run of the session's.
+      holds.observe({ type: "result" });
+      holds.observe({ type: "assistant", parent_tool_use_id: "toolu_1" });
+      holds.handedOff("u2", (...said) => { seen.push(said); });
+      expect(seen.at(-1)).toEqual([true, true]);
+      // A session that failed runs nothing.
+      holds.endAll();
+      holds.handedOff("u3", (...said) => { seen.push(said); });
+      expect(seen.slice(-2)).toEqual([[false, false], [true, true]]);
     });
 
     it("is over as the result arrives, though a block of the reply is still being delivered", async () => {

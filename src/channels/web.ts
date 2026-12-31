@@ -1213,6 +1213,11 @@ export class WebChannel implements Channel {
     return { task: result.task };
   }
 
+  /** A setting was changed outside the page. */
+  settingsChanged(): void {
+    if (!this.tornDown) this.publishQuietly({ type: "settings" });
+  }
+
   /** The sub-session table changed: tell the browser (coalesced, SUBSESSION_EVENT_MS). */
   publishSubsessionsChanged(): void {
     if (this.tornDown || this.subsessionTimer) return;

@@ -45,6 +45,8 @@ export interface WebState {
   cronRevision: number;
   /** Also bumped on every (re)connect; the rail re-reads /subsessions. */
   subsessionRevision: number;
+  /** Bumped when Tomo changed a setting, and on every (re)connect; the Study's Config page re-reads. */
+  settingsRevision: number;
   home: HomeEvents;
 }
 
@@ -83,6 +85,7 @@ function initialState(): WebState {
     catchUp: 0,
     cronRevision: 0,
     subsessionRevision: 0,
+    settingsRevision: 0,
     home: { revision: 0 },
   };
 }

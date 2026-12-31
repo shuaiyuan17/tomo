@@ -74,7 +74,7 @@ export const COLUMN_TURNS: Record<Audience, ColumnTurn | null> = {
 /** `ownerWrote`: a message of the owner's came with each of the column's turns (a turn nobody sent has none to come with). */
 export async function asTurn<T>(agent: AgentInstance, column: ColumnTurn, fn: () => Promise<T>, ownerWrote = false): Promise<T> {
   const ids = column.turns.map((audiences) => registry(agent).begin(column.key, audiences, column.origin ? [column.origin] : undefined));
-  if (ownerWrote) for (const id of ids) registry(agent).noteOwnerMessage(id, true);
+  if (ownerWrote) for (const id of ids) registry(agent).noteOwnerMessage(id, true, 0);
   try {
     return await fn();
   } finally {

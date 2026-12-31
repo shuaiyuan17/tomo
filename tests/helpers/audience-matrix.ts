@@ -141,6 +141,8 @@ const TOOL_ROWS: MatrixRow[] = [
   ...["memory_check_list", "memory_check_resolve"].map((name) => tool(name, OWNER_TURN_ONLY)),
   ...["project_list", "project_read"].map((name) => tool(name, OWNER_TURN_ONLY)),
   tool("ask_owner", OWNER_TURN_ONLY),
+  // The list. A change is held to the owner's own message: tests/settings-tool.test.ts.
+  tool("settings", OWNER_TURN_ONLY),
   // Only on the owner's own message: a turn nobody sent makes no project and moves no task.
   ...["project_create", "task_move"].map((name) => tool(name, CREDENTIAL_REQUEST)),
   ...["task_spawn", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),

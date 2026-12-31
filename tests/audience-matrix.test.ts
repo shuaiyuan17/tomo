@@ -36,6 +36,7 @@ import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
 import { ASK_OWNER_REFUSAL } from "../src/mcp/question-tools.js";
 import { PROJECT_CREATE_REFUSAL, PROJECT_TOOL_REFUSAL, TASK_MOVE_REFUSAL } from "../src/mcp/project-tools.js";
+import { SETTINGS_READ_REFUSAL } from "../src/mcp/settings-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
 import { AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, PRIVATE_SOURCES, SEND_TARGET_KINDS, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
@@ -87,6 +88,7 @@ const TOOL_PROBES: Record<string, { args: Record<string, unknown>; refused: RegE
   recall_conversation: { args: { query: "anything" }, refused: escape(RECALL_FOREIGN_AUDIENCE_REFUSAL) },
   request_credential: { args: { name: "probe-token", purpose: "a probe" }, refused: anyOf(CREDENTIAL_SCOPE_REFUSAL, "nobody is there to answer") },
   home_check: { args: {}, refused: escape(HOME_TOOL_REFUSAL) },
+  settings: { args: {}, refused: escape(SETTINGS_READ_REFUSAL) },
   memory_check_list: { args: {}, refused: escape(MEMORY_CHECK_TOOL_REFUSAL) },
   memory_check_resolve: { args: { id: 1, outcome: "fixed" }, refused: escape(MEMORY_CHECK_TOOL_REFUSAL) },
   // The owner wrote in every column's turn: what is judged here is who else has a part in it. (That their words are checked: tests/project-cross.test.ts.)

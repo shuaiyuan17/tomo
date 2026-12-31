@@ -18,6 +18,7 @@ import { useAgentName } from "./agent-name.js";
 import { chunk } from "./chunk.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
 import { useTranslation } from "./i18n/index.js";
+import { StatusMark } from "./status-mark.js";
 import { lazyView } from "./lazy-view.js";
 import { useResource } from "./study-data.js";
 import { modelLabel } from "./tasks.js";
@@ -80,6 +81,8 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
   // Read when a menu opens, so the menu names the model and its list opens filled.
   const [menuOpen, setMenuOpen] = useState(false);
   const revision = useWebSelector(store, (s) => s.revision);
+  /** A question on its page waits for the owner. */
+  const asks = useWebSelector(store, (s) => Object.values(s.decisions).some((d) => d.sessionId === space.id && d.state === "open"));
   const [model, refetchModel] = useResource<WebModelView>(menuOpen || editing === "model" ? `/models?session=${encodeURIComponent(space.id)}` : null, revision);
   const onMenu = (open: boolean) => { setMenuOpen(open); if (open) loadSpaceModel.once().catch(() => {}); };
   const items: MenuItem[] = [
@@ -98,11 +101,14 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
         <PopoverAnchor asChild>
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
-              <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
+              <Button variant="ghost" data-press="row" className={cn(row, asks && current ? "pr-14 max-phone:pr-9" : "pr-9")} aria-current={current ? "page" : undefined} aria-label={space.project ? asks ? t("spaces.projectAsks", { title: space.title }) : t("spaces.projectNamed", { title: space.title }) : undefined} onClick={() => onOpen(space.id)}>
                 {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-selected" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
               </Button>
             </ContextMenuTrigger>
+            {/* At the row's end, where the row's button takes its place while that shows; beside it on the row on screen, which always shows it. */}
+            {asks && <span data-testid="space-asks" className={cn("pointer-events-none absolute top-1/2 right-2 z-[2] -translate-y-1/2",
+              current ? "right-8 max-phone:right-2" : "fade-100 transition-[--fade] group-hover/space:fade-0 group-has-[[aria-haspopup]:focus-visible]/space:fade-0 group-has-[[aria-haspopup][data-state=open]]/space:fade-0 max-phone:fade-100!")}><StatusMark status="needsYou" /></span>}
             <DropdownMenu modal={false} onOpenChange={onMenu}>
               <DropdownMenuTrigger asChild>
                 <Button variant="quiet" size="icon" aria-label={t("spaces.actions", { title: space.title })}

@@ -186,9 +186,10 @@ export class ProactiveSendService {
    * A project's `post`: `rawText` into that project's own feed, the only
    * place its coordinator writes. The record is the delivery (agent/space-feed.ts),
    * so a record that cannot be written is a failed post. Under the outlet
-   * rules of a direct send; a MEDIA file is the page's copy of it.
+   * rules of a direct send; a MEDIA file is the page's copy of it. A question
+   * with options asked there goes the same way.
    */
-  async postToFeed(spaceKey: string, rawText: string): Promise<SendResult> {
+  async postToFeed(spaceKey: string, rawText: string, options?: Pick<DirectSendOptions, "onTarget" | "question">): Promise<SendResult> {
     const finalised = prepareToolText(rawText);
     if (finalised.kind === "scaffold-only") return { ok: false, error: `Nothing was posted: the text was all ${HARNESS_FRAMING}. Write the message itself.` };
     if (finalised.kind === "silent") return { ok: true, note: "Note: the message was NO_REPLY, so nothing was posted." };
@@ -207,10 +208,11 @@ export class ProactiveSendService {
       (ok ? filed : refused).push(basename(path));
     }
     if (!cleanText && filed.length === 0) return { ok: false, error: `Nothing was posted: the message had no text and its file could not be attached (${NOT_ATTACHED}).` };
+    if (options?.onTarget?.(target.channel.name, target.chatId) === false) return CALLED_OFF;
     // What the phone is told of: the words, or for files alone their names.
     await target.channel.send({ chatId: target.chatId, text: !cleanText ? filed.join(", ") : fabricated.length > 0 ? markFabricatedText(cleanText) : cleanText });
     try {
-      feed.appendAssistantRecord(spaceKey, `[proactive] ${finalised.text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : []));
+      feed.appendAssistantRecord(spaceKey, `[proactive] ${finalised.text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : options?.question !== undefined ? [{ asks: options.question }] : []));
     } catch (err) {
       log.warn({ err, spaceKey }, "Post: the message could not be recorded");
       return { ok: false, error: `Nothing was posted: the message could not be recorded (${shortErrorMessage(err)}).` };

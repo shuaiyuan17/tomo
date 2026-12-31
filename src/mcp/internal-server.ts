@@ -29,7 +29,7 @@ import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools, postTool } from "./message-tools.js";
 import { callIdOf, callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
 import { buildProjectTools, mainNotifyTool } from "./project-tools.js";
-import { buildQuestionTools } from "./question-tools.js";
+import { buildQuestionTools, projectQuestionTool } from "./question-tools.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
@@ -146,6 +146,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
   const ownSpaceDir = spaceMemoryDir(id);
   return [
     postTool(ports.send, callerSessionKey),
+    projectQuestionTool(ports.questions, callerSessionKey),
     mainNotifyTool(ports.projectNotes, callerSessionKey),
     ...buildCronTools(undefined, callerSessionKey),
     ...buildMemoryTools({

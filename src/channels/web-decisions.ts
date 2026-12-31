@@ -19,9 +19,9 @@ export interface WebQuestionAccess {
   onChange(listener: (view: OwnerQuestionView) => void): void;
 }
 
-/** The owner's message a click is; the question's own label stands in for what they said until the pick is worded (agent/owner-questions.ts). */
-export function choiceMessage({ requestId, client }: WebDecisionAnswer, label: string): IncomingMessage {
-  return { id: requestId, chatId: WEB_CHAT_ID, senderName: "Owner", text: label, timestamp: Date.now(), isGroup: false, ...(client ? { client } : {}) };
+/** The owner's message a click is; the question's own label stands in for what they said until the pick is worded (agent/owner-questions.ts). `space`: the key of the project it was asked in. */
+export function choiceMessage({ requestId, client }: WebDecisionAnswer, label: string, space?: string): IncomingMessage {
+  return { id: requestId, chatId: space ?? WEB_CHAT_ID, senderName: "Owner", text: label, timestamp: Date.now(), isGroup: false, ...(client ? { client } : {}) };
 }
 
 /** `sessionId`: the browser's id for its conversation. */

@@ -6,7 +6,7 @@ import { ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { pickedAnswer, pickedIndex, pickedLine, questionForOwner, type Choices, type QuestionOption } from "../owner-questions/options.js";
 import { OwnerQuestionStore, type OwnerQuestion, type QuestionState, type WithdrawReason } from "../owner-questions/store.js";
-import { matchesChannelBinding } from "../sessions/keys.js";
+import { isSpaceSessionKey, matchesChannelBinding } from "../sessions/keys.js";
 import type { SubsessionRecord } from "./subsessions/types.js";
 import { prepareToolText } from "./block-render.js";
 import { DOORBELL_CHANNEL_NAME } from "./doorbell.js";
@@ -20,7 +20,7 @@ interface TaskQuestion { id: string; askedAt: number; title: string; text: strin
 
 interface OwnerQuestionsDeps {
   openStore(changed: (id: number) => void): OwnerQuestionStore;
-  send: Pick<ProactiveSendService, "sendToSession">;
+  send: Pick<ProactiveSendService, "sendToSession" | "postToFeed">;
   /** What the task waits on, when it is a task of `conversation` (any, when absent) that waits on a question. Throws when the table cannot be read. */
   taskQuestion(id: string, conversation?: string): TaskQuestion | undefined;
   /** What the task is called, whatever became of it. */
@@ -48,7 +48,7 @@ export interface OwnerQuestionView {
 }
 
 /** `line`: the pick in the task's words; `label`: in the owner's. */
-interface TaskChoice { task: string; label: string; line: string; pick: () => void }
+interface TaskChoice { /** Whose task it is, by session key. */ conversation: string; task: string; label: string; line: string; pick: () => void }
 
 interface AskInput {
   question?: string;
@@ -179,12 +179,15 @@ export class OwnerQuestions {
 
   private async show(id: number, conversation: string, text: string): Promise<AskResult> {
     try {
-      const sent = await this.deps.send.sendToSession("owner", text, conversation, {
-        plainText: true,
+      const options = {
         question: id,
         // Before the send: an answer can arrive while the provider still holds the call. Refused when it was withdrawn meanwhile.
-        onTarget: (channel, chatId) => this.store.showing(id, channel, chatId),
-      });
+        onTarget: (channel: string, chatId: string) => this.store.showing(id, channel, chatId),
+      };
+      // A project asks on its own page and in no chat.
+      const sent = isSpaceSessionKey(conversation)
+        ? await this.deps.send.postToFeed(conversation, text, options)
+        : await this.deps.send.sendToSession("owner", text, conversation, { plainText: true, ...options });
       if (!sent.ok) return this.unsent(id, sent.error);
       try { this.store.sent(id, sent.messageIds ?? []); } catch (err) {
         log.warn({ err, id }, "A question reached the owner but could not be marked as sent; a reply threaded onto it will not count as a pick, and a restart voids it");
@@ -273,16 +276,17 @@ export class OwnerQuestions {
    * The owner chose option `index` on the page of the task that asks: what to
    * tell that task, with `pick` for the write that does (it throws when the
    * pick does not stand, so neither is kept without the other). `over`: the
-   * question was settled before. Throws when it cannot be read.
+   * question was settled before. `shows`: may the page show this
+   * conversation's tasks? Throws when it cannot be read.
    */
-  choiceForTask(id: number, index: number, conversation: string): TaskChoice | "unknown" | "no_option" | "over" {
+  choiceForTask(id: number, index: number, shows: (conversation: string) => boolean): TaskChoice | "unknown" | "no_option" | "over" {
     const question = this.store.get(id);
-    if (!question?.task || question.conversation !== conversation) return "unknown";
+    if (!question?.task || !shows(question.conversation)) return "unknown";
     const option = question.choices.options[index];
     if (!option) return "no_option";
     if (question.state !== "open" || this.taskMovedOn(question)) return "over";
     return {
-      task: question.task.id, label: option.label, line: pickedLine(pickedAnswer(id, question.question, question.choices, index)),
+      conversation: question.conversation, task: question.task.id, label: option.label, line: pickedLine(pickedAnswer(id, question.question, question.choices, index)),
       pick: () => { if (!this.store.pick(id, index, "web")) throw new Error("the question was settled first"); },
     };
   }
@@ -401,13 +405,14 @@ export class OwnerQuestions {
   /**
    * The task answers to another conversation from now on (task_move), in the
    * write that moves it: the question it asked at `askedAt` is over where it
-   * was, shown or not, and the conversation it goes to puts it again. Returns
-   * how it stood before; `picked`: the owner chose, and the task still waits
-   * for that answer. Throws when it cannot be read or written.
+   * was, shown or not, and open again under `to`, not shown yet, for that
+   * conversation to put and the task's page to take. Returns how it stood
+   * before; `picked`: the owner chose, and the task still waits for that
+   * answer. Throws when it cannot be read or written.
    */
-  taskMoved(id: string, askedAt: number): QuestionState | undefined {
+  taskMoved(id: string, askedAt: number, to: string): QuestionState | undefined {
     const question = this.store.ofTask(id, askedAt);
-    if (question?.state === "open") this.store.withdraw(question.id, "ended");
+    if (question?.state === "open") this.store.open({ ...question, conversation: to });
     return question?.state;
   }
 

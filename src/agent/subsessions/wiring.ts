@@ -200,9 +200,9 @@ export class SubsessionWiring {
         : service.modelOf(record) ?? config.model;
       return { background: service.backgroundRunning(record), model: resolveModelName(chosen) ?? chosen };
     };
-    // Of the owner's own conversation only: a group's or a project's question is its session's to answer.
+    // The owner's own tasks and their projects': a group's question is its session's to answer.
     const questionOf = (record: SubsessionRecord): Pick<SubsessionLive, "question"> => {
-      if (record.status !== "waiting" || !record.askViaMain || record.parentKey !== this.deps.router.ownerSessionKey()) return {};
+      if (record.status !== "waiting" || !record.askViaMain || isGroupSessionKey(record.parentKey)) return {};
       const asked = this.deps.questions.onTaskPage(record.id, record.askViaMain.at);
       return asked ? { question: { decision: decisionView(asked.view, webSessionId(record.parentKey)), asksOwner: asked.asksOwner } } : {};
     };
@@ -279,17 +279,17 @@ export class SubsessionWiring {
         if (!scope) return { ok: false, reason: "no_question" };
         try {
           const { questions } = this.deps;
-          const choice = questions.choiceForTask(id, option, scope);
+          const choice = questions.choiceForTask(id, option, (key) => key === scope || projectOf(key) !== undefined);
           if (choice === "unknown") return { ok: false, reason: "no_question" };
           if (choice === "no_option") return { ok: false, reason: "no_option" };
           if (choice !== "over") {
-            const { task, label, line, pick } = choice;
-            const result = service.ownerMessage(scope, task, label, { messageId: `web:${requestId}`, source: "panel", line, also: pick });
+            const { conversation, task, label, line, pick } = choice;
+            const result = service.ownerMessage(conversation, task, label, { messageId: `web:${requestId}`, source: "panel", line, also: pick });
             if (!result.ok) return { ok: false, reason: result.reason };
             log.info({ channel: "web", task, option: option + 1 }, "The owner picked an option on a sub-session's page");
           }
           const now = questions.taskQuestionView(id);
-          return now ? { ok: true, decision: decisionView(now, webSessionId(scope)) } : { ok: false, reason: "no_question" };
+          return now ? { ok: true, decision: decisionView(now, webSessionId(now.conversation)) } : { ok: false, reason: "no_question" };
         } catch (err) {
           log.warn({ err, id }, "A pick on a sub-session's page could not be taken");
           return { ok: false, reason: "unreadable" };

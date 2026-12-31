@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type Locator, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -43,10 +43,11 @@ beforeEach(async () => {
   resetConfig({ identities: [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }],
     subsessions: { ...mockConfig.subsessions, enabled: true }, web: { enabled: true }, tomoHome: mockConfig.tomoHome } as never);
   agent = new Agent();
-  channel = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), subsessions: agent.webSubsessions(), ownerKey: () => DM });
+  channel = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), subsessions: agent.webSubsessions(), ownerKey: () => DM, questions: agent.webQuestions() });
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, subsessionsViewed: () => agent.subsessionsViewed() });
   telegram = new MockChannel("telegram");
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(telegram);
+  agent.onSubsessionsChanged(() => channel.publishSubsessionsChanged());
   await agent.start();
   await channel.start();
   browser = await chromium.launch();
@@ -144,4 +145,86 @@ it("shows what the main conversation left a project as a quiet line on the open 
   await browserExpect(zh.locator('[data-slot="main-line-source"]')).toHaveText("来自主会话");
   await browserExpect(zh.locator('[data-slot="main-line"]').getByRole("button", { name: "展开全文" })).toBeVisible();
   if (SHOTS) await zh.screenshot({ path: `${SHOTS}/project-page-wide-light-collapsed-zh.png` });
+}, 120_000);
+
+it("a question on a project's page: the project's row carries the mark while it waits, wherever the owner is, and a click there answers it", async () => {
+  mockSdk.responseFn = () => "NO_REPLY";
+  agent.webSpaces()!.create("Launch party", undefined, true);
+  agent.webSpaces()!.create("Garden", undefined, true);
+  const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
+  const open = async (options: BrowserContextOptions) => {
+    const opened = await (await browser.newContext({ locale: "en-US", deviceScaleFactor: 2, reducedMotion: "reduce", colorScheme: "light", ...options })).newPage();
+    await opened.goto(url);
+    await opened.locator('[data-connection="live"]').waitFor({ state: "attached" });
+    return opened;
+  };
+  page = await open({ viewport: { width: 1280, height: 800 } });
+  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: "dark", locale: "zh-CN" });
+  const shot = async (on: Page, name: string) => { if (SHOTS) await on.screenshot({ path: `${SHOTS}/${name}.png` }); };
+  const mark = page.getByTestId("space-asks");
+  const row = (name: string) => page.getByRole("button", { name, exact: true });
+  await browserExpect(row("Launch party, project")).toBeVisible();
+  await browserExpect(mark).toHaveCount(0);
+  await shot(page, "1-nothing-waits");
+
+  const question = "Which slogan goes on the invitation?";
+  const options = [{ label: "Doors open", detail: "Short, and it fits the small card." }, { label: "Come as you are" }, { label: "Write me two more" }];
+  const tool = (createTomoInternalMcpServer(agent.toolPorts, PROJECT) as unknown as { tools: SdkTool[] }).tools.find((t) => t.name === "ask_owner")!;
+  expect(await tool.handler({ question, options, recommended: 1 }, OWN_THREAD_CALL)).not.toMatchObject({ isError: true });
+  // No reload, and on the asking project alone.
+  await browserExpect(row("Launch party, project, waiting for you")).toBeVisible();
+  await browserExpect(row("Garden, project")).toBeVisible();
+  await browserExpect(mark).toHaveCount(1);
+  const right = async (el: Locator) => { const b = (await el.boundingBox())!; return b.x + b.width; };
+  expect(await right(row("Launch party, project, waiting for you")) - await right(mark)).toBeLessThan(12);
+  await shot(page, "2-waits");
+  // The row's own button takes the mark's place under the pointer.
+  await row("Launch party, project, waiting for you").hover();
+  await browserExpect(mark).toHaveCSS("opacity", "0");
+  await shot(page, "3-waits-pointer-on-row");
+
+  await row("Launch party, project, waiting for you").click();
+  const asked = page.getByRole("group", { name: question });
+  await browserExpect(asked.getByRole("button")).toHaveCount(3);
+  // On the row on screen both show, side by side.
+  await browserExpect(mark).toHaveCSS("opacity", "1");
+  const actions = page.getByRole("button", { name: "Launch party: more" });
+  expect(await right(mark)).toBeLessThanOrEqual((await actions.boundingBox())!.x + 1);
+  await page.mouse.move(900, 600);
+  await shot(page, "4-on-the-project-page");
+
+  await phone.getByRole("button", { name: /^菜单/ }).click();
+  await browserExpect(phone.getByRole("button", { name: "Launch party，项目，等你回复" })).toBeVisible();
+  await browserExpect(phone.getByTestId("space-asks")).toHaveCSS("opacity", "1");
+  await browserExpect.poll(async () => (await phone.locator("#sidebar").boundingBox())!.x).toBe(0);
+  await shot(phone, "5-phone-drawer");
+  await phone.getByRole("button", { name: "Launch party，项目，等你回复" }).click();
+  await browserExpect(phone.getByRole("group", { name: question }).getByRole("button")).toHaveCount(3);
+  await shot(phone, "6-phone-project-page");
+
+  await asked.getByRole("button", { name: "Come as you are" }).click();
+  await browserExpect(asked).toHaveAttribute("data-state", "picked");
+  await browserExpect(phone.getByRole("group", { name: question })).toHaveAttribute("data-state", "picked");
+  await browserExpect(mark).toHaveCount(0);
+  await browserExpect(row("Launch party, project")).toBeVisible();
+  await browserExpect.poll(() => mockSdk.promptsBySession.filter((p) => p.sessionKey === PROJECT).map((p) => p.text).join("\n")).toContain("[The owner picked option 2");
+  expect(telegram.sent).toEqual([]);
+  await shot(page, "7-answered");
+
+  // A project's task: its page takes the pick, and the list says it waits once the project asked.
+  const service = agent.subsessions!;
+  expect(service.spawn(PROJECT, { title: "Print the invitations", brief: "Print them." }).ok).toBe(true);
+  await vi.waitFor(() => expect(service.get("s1")?.lastTurnAt).toBeDefined(), 10_000);
+  expect(await service.ask("task:s1", "Which paper?", { options: [{ label: "Matte", detail: "Arrives on Tuesday." }, { label: "Glossy" }], recommended: 0 })).toMatchObject({ ok: true });
+  expect(await tool.handler({ task: "s1" }, OWN_THREAD_CALL)).not.toMatchObject({ isError: true });
+  const task = page.locator('[data-subsession-row="s1"]');
+  if (!await task.isVisible()) await page.getByRole("button", { name: /^Tasks/ }).click();
+  await browserExpect(task).toHaveAttribute("data-asks", "true");
+  await task.getByRole("button").first().click();
+  const onTask = page.getByTestId("subsession-question");
+  await browserExpect(onTask.getByRole("button")).toHaveCount(2);
+  await shot(page, "8-project-task-page");
+  await onTask.getByRole("button", { name: "Matte" }).click();
+  await browserExpect.poll(() => mockSdk.promptsBySession.filter((p) => p.sessionKey === "task:s1").map((p) => p.text).join("\n")).toContain("[The owner picked option 1");
+  await browserExpect(mark).toHaveCount(0);
 }, 120_000);

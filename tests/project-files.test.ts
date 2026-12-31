@@ -53,6 +53,8 @@ describe("where a project and its tasks are told the folder is", () => {
     expect(project.staticPrompt).toContain("Files: project-files/c1/ (in the workspace, where your shell starts) is this project's folder of files, and your tasks read and write it too.");
     // What the owner should look at comes in the message, not as the name of a file to go and find.
     expect(project.staticPrompt).toContain("send the picture or recording itself in your message, each on a line of its own as MEDIA:/absolute/path");
+    expect(project.staticPrompt).toContain("goes on their Shelf, the folder shelf/ in the workspace");
+    expect(project.staticPrompt).toContain("[name](shelf://<path inside the shelf>)");
     expect(project.staticPrompt).toContain("It is not memory");
     expect(statSync(folder("c1")).mode & 0o777).toBe(0o700);
     const space = spaceContextFor(store, workspace, "space:c2")!;

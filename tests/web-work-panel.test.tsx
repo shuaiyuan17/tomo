@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { conversationWork } from "../web/src/tasks.js";
+import { WorkLine } from "../web/src/work-line.js";
 import { WorkPanel } from "../web/src/work-panel.js";
 import type { WebStore } from "../web/src/use-web.js";
 import { i18n } from "../web/src/i18n/index.js";
@@ -64,4 +65,14 @@ it("an opened subagent that has left the board still lists what it started", asy
   await draw([child]);
   expect(host.querySelector("#subagent-heading")!.textContent).toContain("Agent a1");
   expect(started()).toEqual(["c1"]);
+});
+
+it("a line held open past the last one's end says how that one ended, wherever it is in the list", async () => {
+  const now = Date.now();
+  const failedLast = task("a1", { startedAt: now - 9_000, state: "failed", endedAt: now });
+  const doneBefore = task("a2", { startedAt: now - 5_000, state: "completed", endedAt: now - 1_000 });
+  for (const tasks of [[failedLast, doneBefore], [doneBefore, failedLast]]) {
+    await act(async () => root.render(<WorkLine work={conversationWork(tasks, "web-1")} open />));
+    expect(host.querySelector("button")!.textContent).toContain("Failed");
+  }
 });

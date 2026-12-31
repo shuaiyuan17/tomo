@@ -19,7 +19,7 @@ const workLabel = ({ running, foreground }: TaskWork): string =>
 export function WorkLine({ work, open, className, ...props }: { work: TaskWork; open: boolean } & ComponentProps<"button">) {
   const { running, latest, rows } = work;
   // Held open past the last one's end, it says how that ended.
-  const last = running === 0 ? rows.flatMap((row) => row.folded ?? [row.task]).reduce<WebTask["state"]>((_, task) => task.state, "ended") : undefined;
+  const last = running === 0 ? rows.flatMap((row) => row.folded ?? [row.task]).reduce<WebTask | undefined>((a, b) => (a && (a.endedAt ?? 0) > (b.endedAt ?? 0) ? a : b), undefined)?.state ?? "ended" : undefined;
   return <button type="button" data-press="row" {...props}
     className={cn("group flex cursor-pointer items-center gap-2 rounded-lg px-1 text-left text-meta text-muted-foreground transition-colors hover:text-foreground", className)}>
     <StatusMark status={last ? taskMark(last) : "running"} />

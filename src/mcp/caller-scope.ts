@@ -27,7 +27,7 @@ export interface TomoToolPorts {
   /** What a session's turn may reach. */
   access: Pick<SessionAccess, "barredGroupAccess" | "fullAccessGroup" | "groupTaskScope" | "isPrivateMemoryBarred" | "mayAskOwner" | "taskToolsDenied">;
   /** Who the turns in flight on a session are for. */
-  turns: Pick<TurnScope, "hasOwnerMessage" | "isOwnAudienceTurn" | "liveGroups" | "ownToolRefusal" | "scopedCallerKey" | "takeMainThreadCall" | "turnOrigin">;
+  turns: Pick<TurnScope, "hasOwnerMessage" | "isOwnAudienceTurn" | "liveGroups" | "ownerStartedAt" | "ownToolRefusal" | "scopedCallerKey" | "takeMainThreadCall" | "turnOrigin">;
   /** The owner's own turn on their DM on the full prompt: the one that searches group chats and reads memory check findings. */
   ownerFullPromptTurn: (key: string) => boolean;
   /** The ledger origin of a write on this session that is not a message's turn (`TurnScope.memoryOriginFor`, judged with the session's background work). */
@@ -89,6 +89,13 @@ export interface CallerScope extends TomoToolPorts {
   groupOf: (bar: PrivateMemoryBar) => string | undefined;
   /** The owner's own DM, this call made by the session's own thread on a turn a message of the owner's is part of, no group in it. Asked once per call (`extra`: the tool handler's). */
   onOwnersMessage: (extra: unknown) => boolean;
+  /**
+   * As `onOwnersMessage`, and stricter: `startedAt`, the transcript seq of the
+   * owner's message the turn began with; "joined" when they wrote into a turn
+   * something else started. Undefined where `onOwnersMessage` is false. Asked
+   * once per call, instead of it.
+   */
+  ownersTurn: (extra: unknown) => { startedAt: number } | "joined" | undefined;
   /** The owner's own DM, this call made by the session's own thread on a turn no group has a part in, whatever started it. Asked once per call. */
   onOwnThread: (extra: unknown) => boolean;
   /** Judged by the turn's group, also on the owner's session; undefined when no single group can be asked. */
@@ -138,6 +145,12 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
     barFor,
     groupOf,
     onOwnersMessage: (extra) => onOwnThread(extra) && turns.hasOwnerMessage(key),
+    ownersTurn: (extra) => {
+      if (!onOwnThread(extra)) return undefined;
+      const startedAt = turns.ownerStartedAt(key);
+      if (startedAt !== undefined) return { startedAt };
+      return turns.hasOwnerMessage(key) ? "joined" : undefined;
+    },
     onOwnThread,
     askOwner: askingAs(askingGroup),
     askOwnerToSpawn: askingAs(() => askingGroup() ?? (barFor() ? turns.liveGroups(key) : undefined)),

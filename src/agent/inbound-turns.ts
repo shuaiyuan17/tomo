@@ -527,7 +527,7 @@ export class InboundTurns {
         if (req.audiences?.some((a) => isGroupSessionKey(a))) this.deps.deferredTurns.ran(req.key);
       },
       // Not while the turn is registered: it is so before the model has its messages, and until its reply is delivered, when the next run may be a group's.
-      ...(req.fromOwner ? { onModelHolds: (holds: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds) } : {}),
+      ...(req.fromOwner ? { onModelHolds: (holds: boolean, startedRun: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined) } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
         onStopped: req.inboxHooks.stopped,

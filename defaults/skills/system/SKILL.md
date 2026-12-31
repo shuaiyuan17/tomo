@@ -68,7 +68,7 @@ The `tomo cron list / add / remove` CLI is still here for human debugging (audit
 
 **To change a setting, use `mcp__tomo-internal__settings` first** (in the owner's own conversation; load it via tool search, "settings"). Without arguments it lists the everyday settings, what each takes and when a change applies: how many background tasks run, where proactive messages go, language, steering, city and more. With `key`, `value` and `quote` it changes one when the owner asks, checks it, and says whether it is in force or waits for a restart. No file edit, and no restart unless it says so.
 
-- A setting it marks `page_only` is the owner's to change in the web UI (Study, Config, Settings). Tell them where; do not edit the file to get round it.
+- A setting it marks `page_only`, or a value in `page_only_values`, is the owner's to change in the web UI (Study, Config, Settings). Tell them where; do not edit the file to get round it.
 - Only for what the tool does not list: `tomo config`, or an edit of the file, when the owner asked for it. Such an edit takes effect after `tomo restart`.
 - `/model <name>` changes the current session's model without a restart.
 

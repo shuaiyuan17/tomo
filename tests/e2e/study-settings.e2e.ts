@@ -115,7 +115,7 @@ it("an open Config page shows what Tomo's settings tool changed, without a reloa
   await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/config`);
   const row = page.locator("[data-setting=tasksRunning]");
   await browserExpect(row.getByRole("textbox")).toHaveValue("2");
-  expect(agent.toolPorts.settings.change("dm:owner", "tasksRunning", 4, ["run four tasks at once"])).toMatchObject({ ok: true, to: 4 });
+  expect(agent.toolPorts.settings.change({ in: "dm:owner", since: 0, quote: ["run four tasks at once"] }, "tasksRunning", 4)).toMatchObject({ ok: true, to: 4 });
   await browserExpect(row.getByRole("textbox")).toHaveValue("4");
 });
 

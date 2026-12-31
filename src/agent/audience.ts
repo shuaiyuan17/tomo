@@ -125,7 +125,7 @@ export class TurnAudienceRegistry {
    */
   private memoryRuns = new Map<string, Map<number, string>>();
   /** The turns whose message of the owner's the model run in flight holds ({@link noteOwnerMessage}). */
-  private ownerMessages = new Set<number>();
+  private ownerMessages = new Map<number, { startedAt?: number }>();
   /** Turns nobody sent (a cron job, a heartbeat, continuity), per session: while one runs, the session's turns have no sole sender. */
   private unsent = new Map<string, Set<number>>();
   private nextId = 1;
@@ -208,16 +208,24 @@ export class TurnAudienceRegistry {
    * The model run in flight holds a message the owner sent, by its channel's
    * sender id, that came with live turn `id`; `holds` false: that run is over,
    * though the turn stays live until its reply is delivered. Apart from `senders`, which is empty for
-   * a batch with one message whose sender has no id.
+   * a batch with one message whose sender has no id. `startedAt`: the run
+   * began with that turn's messages, the first of them at this transcript
+   * seq; absent for one steered into a run something else had started.
    */
-  noteOwnerMessage(id: number, holds: boolean): void {
+  noteOwnerMessage(id: number, holds: boolean, startedAt?: number): void {
     if (!holds) this.ownerMessages.delete(id);
-    else if (this.isLive(id)) this.ownerMessages.add(id);
+    else if (this.isLive(id)) this.ownerMessages.set(id, startedAt === undefined ? {} : { startedAt });
   }
 
   /** Does the model run in flight on this session hold a message the owner sent? Says nothing of who else wrote in it. */
   hasOwnerMessage(sessionKey: string): boolean {
     return this.liveTurnIds(sessionKey).some((id) => this.ownerMessages.has(id));
+  }
+
+  /** The transcript seq of the owner's message the model run in flight on this session began with; undefined when something else started it. */
+  ownerStartedAt(sessionKey: string): number | undefined {
+    const seqs = this.liveTurnIds(sessionKey).flatMap((id) => this.ownerMessages.get(id)?.startedAt ?? []);
+    return seqs.length > 0 ? Math.min(...seqs) : undefined;
   }
 
   /** A turn nobody sent runs on this session until {@link endUnsent}: {@link soleSender} names nobody meanwhile. */

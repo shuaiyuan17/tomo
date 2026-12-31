@@ -888,7 +888,7 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<InterruptedWakesDeps>);
 
   // What Tomo's own tools are built from (mcp/internal-server.ts), and the web views.
-  const { webSettings, tomoSettings } = createSettingsParts({ sessions, getChannel, limitsChanged: () => subsessionWiring.limitsChanged() });
+  const { webSettings, tomoSettings } = createSettingsParts({ sessions, getChannel, tasksOn: subsessions !== undefined, limitsChanged: () => subsessionWiring.limitsChanged() });
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
     subsessions, permissionBroker, credentialBroker, projects: projectMessages, projectNotes, questions: ownerQuestions,

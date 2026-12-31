@@ -1827,7 +1827,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Tomo's everyday settings, the web UI's Settings page: how many background tasks run, where messages Tomo starts go, language, city and the like. With no arguments, lists each with its value, what it takes and when a change applies.\n\nWith `key`, `value` and `quote`, changes one, when the owner asks for it in their own message on this turn. A `page_only` one is theirs to change on that page. When a change waits for a restart, say so; do not restart for it.",
+      "description": "Tomo's everyday settings, the web UI's Settings page: how many background tasks run, where messages Tomo starts go, language, city and the like. With no arguments, lists each with its value, what it takes and when a change applies.\n\nWith `key`, `value` and `quote`, changes one, when the owner asks for it in the message that started this turn, or one they sent since. What `page_only` marks, a setting or one of its values, is theirs to change on that page. When a change waits for a restart, say so; do not restart for it.",
       "alwaysLoad": "[unset]",
       "searchHint": "change setting config limit tasks language city proactive steering",
       "annotations": "[unset]",
@@ -1849,7 +1849,7 @@
             ]
           },
           "quote": {
-            "description": "The owner's own words asking for it, verbatim. Checked.",
+            "description": "The owner's own words asking for it, verbatim, from the message that started this turn or one they sent since. At least 4 letters or digits (a Chinese, Japanese or Korean character counts as 2), unless it is the whole message. Checked.",
             "maxItems": 5,
             "type": "array",
             "items": {

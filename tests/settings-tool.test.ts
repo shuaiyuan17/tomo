@@ -9,8 +9,9 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { Agent, MockChannel, agentEnv, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { registry } from "./helpers/group-session.js";
 import { WebChannel } from "../src/channels/web.js";
+import { callerScope } from "../src/mcp/caller-scope.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
-import { SETTINGS_CHANGE_REFUSAL, SETTINGS_READ_REFUSAL } from "../src/mcp/settings-tools.js";
+import { SETTINGS_CHANGE_REFUSAL, SETTINGS_JOINED_REFUSAL, SETTINGS_READ_REFUSAL } from "../src/mcp/settings-tools.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
 import type { ListedSetting } from "../src/settings/tomo-settings.js";
 import { spacesDir } from "../src/spaces/store.js";
@@ -31,6 +32,9 @@ const PAGE_ONLY = ["model", "effort", "showThinking", "notifyOwnerOnSuppressedEr
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean };
 type SdkTool = { name: string; handler: (args: Record<string, unknown>, extra: unknown) => Promise<ToolResult> };
 type Said = { text: string; isError: boolean };
+
+const getLiveSession = (of: Agent, key: string) =>
+  (agentInternals(of).liveSessionManager as unknown as { liveSessions: Map<string, { isBusy(): boolean; pendingSteers: unknown[] }> }).liveSessions.get(key)!;
 
 let agent: Agent;
 let telegram: MockChannel;
@@ -90,6 +94,11 @@ async function onTurnOf<T>(message: Parameters<typeof makeMsg>[0], act: () => Pr
 }
 const onOwnersTurn = <T>(act: () => Promise<T>, text = ASK) => onTurnOf({ chatId: "12345", senderId: "12345", text, rawText: text }, act);
 
+/** The mock names no session for a message steered in. */
+const isOurs = (key: string | undefined) => key === undefined || key === DM;
+/** The model reads a steered message once the CLI has echoed it. */
+const read = () => waitFor(() => expect(registry(agent).hasOwnerMessage(DM)).toBe(true));
+
 describe("who has it", () => {
   it("the owner's main conversation alone: no group, full access or not, no space, project or task", async () => {
     expect(agent.subsessions!.spawn(DM, { title: "t", brief: "b" }).ok).toBe(true);
@@ -118,12 +127,50 @@ describe("who has it", () => {
   it("nor does a turn the owner's message shares with a summoned group's", async () => {
     const turns = registry(agent);
     const id = turns.begin(DM, ["dm", GROUP]);
-    turns.noteOwnerMessage(id, true);
+    turns.noteOwnerMessage(id, true, 0);
     try {
       expect(await call({})).toEqual({ text: SETTINGS_READ_REFUSAL, isError: true });
       expect(await more()).toEqual({ text: SETTINGS_CHANGE_REFUSAL, isError: true });
     } finally { turns.end(DM, id); }
     expect(file()).toEqual(UNTOUCHED);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a scheduled job's", () => agent.handleCronMessage("NIGHTLY digest", DM)],
+    ["a heartbeat's", () => agent.handleContinuity("NIGHTLY free time")],
+    ["a task's report's", async () => {
+      expect(agent.subsessions!.spawn(DM, { title: "t", brief: "b" }).ok).toBe(true);
+      expect(agent.subsessions!.finish("task:s1", "NIGHTLY report")).toMatchObject({ ok: true });
+    }],
+  ])("the owner's message steered into a turn of %s changes nothing, though it may do what else their word may, and one of its own does", async (_name, start) => {
+    mockSdk.steerEcho = true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started = false;
+    let steered: Promise<[Said, boolean]> | undefined;
+    let own: Promise<Said> | undefined;
+    answer = (prompt, key) => {
+      if (!isOurs(key)) return undefined;
+      if (prompt.includes("NIGHTLY")) { started = true; return gate.then(() => "NO_REPLY"); }
+      if (prompt.includes("again")) return (own = more()).then(() => "ok");
+      if (!prompt.includes(ASK)) return "ok";
+      steered = read().then(() => more()).then((said) => [said, callerScope(agent.toolPorts, DM).onOwnersMessage(OWN_THREAD_CALL)]);
+      return steered.then(() => "ok");
+    };
+    void start();
+    await waitFor(() => expect(started).toBe(true));
+    const say = (text: string) => telegram.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text, rawText: text }));
+    await say(ASK);
+    await waitFor(() => expect(getLiveSession(agent, DM).pendingSteers).toHaveLength(1));
+    release();
+    await waitFor(() => expect(steered).toBeDefined());
+    expect(await steered).toEqual([{ text: SETTINGS_JOINED_REFUSAL, isError: true }, true]);
+    expect(file()).toEqual(UNTOUCHED);
+    // Said again once that turn is over.
+    await waitFor(() => expect(getLiveSession(agent, DM).isBusy()).toBe(false));
+    await say(`again: ${ASK}`);
+    await waitFor(() => expect(own).toBeDefined());
+    expect(await own).toEqual({ text: "tasksRunning: 2 -> 4. In force now.", isError: false });
   });
 
   it("a subagent's call on the owner's turn changes nothing", async () => {
@@ -142,6 +189,57 @@ describe("who has it", () => {
     });
     expect(file()).toEqual(UNTOUCHED);
     expect(events.filter((e) => e.type === "settings")).toEqual([]);
+  });
+});
+
+describe("the quote", () => {
+  const settled = () => waitFor(() => {
+    expect(getLiveSession(agent, DM).isBusy()).toBe(false);
+    expect(agentInternals(agent).sessions.get(DM).messages.at(-1)?.role).toBe("assistant");
+  });
+
+  it("is from the message that started the turn: not from the one before Tomo's last reply", async () => {
+    await onOwnersTurn(async () => {});
+    await settled();
+    expect(await onOwnersTurn(() => more(), "thanks")).toMatchObject({ isError: true, text: expect.stringContaining("in none of them") });
+    expect(file()).toEqual(UNTOUCHED);
+  });
+
+  it("or from one the owner sent since, into that turn", async () => {
+    mockSdk.steerEcho = true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let steered: Promise<Said> | undefined;
+    answer = (prompt, key) => {
+      if (!isOurs(key)) return undefined;
+      if (prompt.includes(ASK)) return (steered = read().then(() => more())).then(() => "ok");
+      return gate.then(() => "ok");
+    };
+    const say = (text: string) => telegram.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text, rawText: text }));
+    await say("look at the tasks");
+    await waitFor(() => expect(getLiveSession(agent, DM).isBusy()).toBe(true));
+    await say(ASK);
+    await waitFor(() => expect(getLiveSession(agent, DM).pendingSteers).toHaveLength(1));
+    release();
+    await waitFor(() => expect(steered).toBeDefined());
+    expect(await steered).toMatchObject({ isError: false });
+  });
+
+  it("is long enough to say something, or the whole message", async () => {
+    await onOwnersTurn(async () => {
+      for (const quote of ["a", "run", "e t"]) {
+        expect(await more({ quote: [quote] }), quote).toMatchObject({ isError: true, text: expect.stringContaining("too short") });
+      }
+      // Beside a good one too.
+      expect(await more({ quote: [ASK, "a"] })).toMatchObject({ isError: true, text: expect.stringContaining("too short") });
+    });
+    expect(file()).toEqual(UNTOUCHED);
+    await settled();
+    expect(await onOwnersTurn(() => more({ quote: ["四"] }), "改成四个")).toMatchObject({ isError: true, text: expect.stringContaining("too short") });
+    await settled();
+    expect(await onOwnersTurn(() => more({ quote: ["四个"] }), "请改成四个")).toMatchObject({ isError: false });
+    await settled();
+    expect(await onOwnersTurn(() => more({ value: 5, quote: ["yes"] }), "yes")).toMatchObject({ isError: false });
   });
 });
 
@@ -167,6 +265,31 @@ describe("a change", () => {
     expect(file()).toEqual({ ...UNTOUCHED, steering: false });
     expect(mockConfig.steering).toBe(true);
     expect((await list()).find((s) => s.key === "steering")).toMatchObject({ value: false, running: true, applies: "after a restart" });
+  });
+
+  it("of a task limit while background tasks are off is saved, and said to do nothing now; so is the list", async () => {
+    await agent.stop();
+    mockConfig.subsessions.enabled = false;
+    agent = new Agent();
+    telegram = new MockChannel("telegram");
+    agent.addChannel(telegram);
+    await agent.start();
+    const off = "background tasks are turned off (`subsessions.enabled` in config.json)";
+    expect(await onOwnersTurn(() => more())).toEqual({ text: `tasksRunning: 2 -> 4. Saved, but it does nothing now: ${off}.`, isError: false });
+    expect((await list()).filter((s) => s.unused !== undefined).map((s) => [s.key, s.unused]))
+      .toEqual(["tasksRunning", "tasksOpen", "tasksRunningPerProject", "tasksOpenPerProject"].map((key) => [key, off]));
+  });
+
+  it("does not turn the owner's chat messages off (app-only is theirs to choose on the page), and does turn them on again", async () => {
+    await onOwnersTurn(async () => {
+      expect(await more({ key: "proactiveDelivery", value: "app-only" })).toMatchObject({ isError: true, text: expect.stringMatching(/"app-only" is the owner's to choose, in the web UI .*no longer reach the owner's chat.*Nothing was changed/) });
+      expect(file()).toEqual(UNTOUCHED);
+      expect(await more({ key: "proactiveDelivery", value: "app" })).toMatchObject({ isError: false });
+      mockConfig.proactiveDelivery = "app-only";
+      writeFileSync(agentEnv.configFilePath, JSON.stringify({ ...UNTOUCHED, proactiveDelivery: "app-only" }));
+      expect(await more({ key: "proactiveDelivery", value: "chat" })).toEqual({ text: 'proactiveDelivery: "app-only" -> "chat". In force now.', isError: false });
+    });
+    expect(file()).toEqual(UNTOUCHED);
   });
 
   it("is refused with the reason, and nothing written: out of range, beside another limit, an unknown key, half a call", async () => {
@@ -221,7 +344,8 @@ it("the list says what each takes and when it applies", async () => {
   const settings = await list();
   const of = (key: string) => settings.find((s) => s.key === key);
   expect(of("tasksRunning")).toMatchObject({ value: 2, takes: "a whole number from 1 to 99", applies: "at once" });
-  expect(of("proactiveDelivery")).toMatchObject({ value: "chat", takes: '"chat", "app", "app-only"', applies: "at once" });
+  expect(of("proactiveDelivery")).toMatchObject({ value: "chat", takes: '"chat", "app"', applies: "at once", page_only_values: { "app-only": expect.stringContaining("no longer reach") } });
+  expect(of("tasksRunning")).not.toHaveProperty("unused");
   expect(of("steering")).toMatchObject({ value: true, takes: "true, false", applies: "after a restart" });
   expect(of("city")).toMatchObject({ value: null, takes: "a city's name, at most 80 characters, or null (not set)" });
 });

@@ -24,7 +24,7 @@ import type { WebSetting, WebSettingKey, WebSettings, WebSettingSaveResult, WebS
  * The `settings` tool (settings/tomo-settings.ts) offers the same list to
  * Tomo, so a new key is one it may change when the owner asks. A key that
  * spends more by itself, widens what a group sees, or hides something from
- * the owner gets `pageOnly`.
+ * the owner gets `pageOnly`; when one value alone does, `pageOnlyValues`.
  */
 
 interface SettingDef {
@@ -34,6 +34,8 @@ interface SettingDef {
   about: string;
   /** Changed on the page only, never by Tomo: why, said to the model. */
   pageOnly?: string;
+  /** Values set on the page only, each with why. */
+  pageOnlyValues?: Readonly<Record<string, string>>;
   /** What a save takes, said to the model, where the choices or the fallback's type do not say it. */
   takes?: string;
   /** The setting `conflict` judges it against. */
@@ -104,7 +106,7 @@ function taskLimit(key: WebSettingKey, field: TaskLimit, bound: { total: TaskLim
 /** Built on first use: a test that mocks config.js need not know these lists. */
 let defs: readonly SettingDef[] | undefined;
 const settingDefs = (): readonly SettingDef[] => defs ??= [
-  { key: "proactiveDelivery", apply: "live", about: "where messages Tomo starts go: the owner's chat, the app with a ping in the chat, or the app only", env: "TOMO_PROACTIVE_DELIVERY", fallback: "chat", dropAtFallback: true,
+  { key: "proactiveDelivery", apply: "live", about: "where messages Tomo starts go: the owner's chat, the app with a ping in the chat, or the app only", pageOnlyValues: { "app-only": "messages Tomo starts would no longer reach the owner's chat" }, env: "TOMO_PROACTIVE_DELIVERY", fallback: "chat", dropAtFallback: true,
     parse: oneOf(PROACTIVE_DELIVERY_MODES), running: (cfg) => cfg.proactiveDelivery, options: () => PROACTIVE_DELIVERY_MODES.map((value) => ({ value })) },
   { key: "model", apply: "restart", about: "the model every conversation uses by default", pageOnly: "it decides what each turn costs; /model in a chat changes that one conversation", env: "CLAUDE_MODEL", fallback: DEFAULT_MODEL,
     // A name as /model takes it (an alias or a Claude model id), kept as its full id.
@@ -137,15 +139,15 @@ function fileValue(def: SettingDef, file: Record<string, unknown>): WebSettingVa
   return parsed === undefined ? def.fallback : parsed;
 }
 
-export interface SettingFacts { about: string; takes: string; pageOnly?: string; beside?: WebSettingKey }
+export interface SettingFacts { about: string; takes: string; pageOnly?: string; pageOnlyValues?: Record<string, string>; beside?: WebSettingKey }
 
 /** What the page says in its own words, for the model. */
 export function settingFacts(key: WebSettingKey): SettingFacts {
   const def = settingDefs().find((d) => d.key === key)!;
-  const takes = def.takes ?? (def.options ? def.options().map((o) => JSON.stringify(o.value)).join(", ") : "true, false");
+  const takes = def.takes ?? (def.options ? def.options().filter((o) => def.pageOnlyValues?.[o.value] === undefined).map((o) => JSON.stringify(o.value)).join(", ") : "true, false");
   return {
     about: def.about, takes: def.parse(null) === null ? `${takes}, or null (not set)` : takes,
-    ...(def.pageOnly !== undefined ? { pageOnly: def.pageOnly } : {}), ...(def.beside ? { beside: def.beside } : {}),
+    ...(def.pageOnly !== undefined ? { pageOnly: def.pageOnly } : {}), ...(def.pageOnlyValues ? { pageOnlyValues: { ...def.pageOnlyValues } } : {}), ...(def.beside ? { beside: def.beside } : {}),
   };
 }
 

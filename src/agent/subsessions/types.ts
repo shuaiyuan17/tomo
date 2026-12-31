@@ -225,6 +225,8 @@ export interface SubsessionRecord {
   waitingOn?: WaitingOn;
   /** Why it waits, in the harness's words (shown by /s and task_status). */
   waitingReason?: string;
+  /** Its own background work was running when it began this external wait, also when it waits for a check-back: that work gone without a report (a restart ends it) wakes it. */
+  waitingWithBackgroundWork?: true;
   /** Model alias or id; unset follows `subsessions.defaultModel`, then `model`. */
   model?: string;
   effort?: string;

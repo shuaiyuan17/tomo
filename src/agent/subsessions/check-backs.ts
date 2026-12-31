@@ -20,6 +20,8 @@ const WAITING_FOR_OWNER = "waiting for the owner";
 export const BACKGROUND_WAIT_MAX_MS = 60 * 60_000;
 /** The waiting reason of a task waiting on its own background work (its report wakes it). */
 export const BACKGROUND_WAIT_REASON = "waiting for its background work to report back";
+/** Its own background work ran when it began to wait, whatever the reason given (a record without the mark says so by its reason only). */
+const waitsWithBackgroundWork = (r: SubsessionRecord): boolean => r.waitingReason === BACKGROUND_WAIT_REASON || r.waitingWithBackgroundWork === true;
 /** A task parked while the cron store could not be read: how soon it is looked at again. */
 export const CRON_RECHECK_MS = 60_000;
 
@@ -126,7 +128,8 @@ export class CheckBacks {
 
   /**
    * A task waiting on a check-back whose job is gone would wait forever: let
-   * it run and schedule anew. Runs after recovery and every
+   * it run and schedule anew. One whose background work is gone without a
+   * report is woken now, not at its check-back (which stays). Runs after recovery and every
    * EXTERNAL_WAIT_CHECK_MS; an unreadable store is retried shortly. Never
    * schedules (the caller does).
    */
@@ -134,11 +137,13 @@ export class CheckBacks {
     let unknown = false;
     for (const task of this.store.list()) {
       if (task.status !== "waiting" || task.waitingOn !== "external") continue;
-      if (task.waitingReason === BACKGROUND_WAIT_REASON) {
+      const backend = this.host.backendFor(task);
+      const working = backend.hasBackgroundWork?.(task) === true;
+      if (task.waitingReason === BACKGROUND_WAIT_REASON || (waitsWithBackgroundWork(task) && !working)) {
         // It wakes on the report. Work that is gone with no report reaching
         // it (a restart ends it; a report that landed while its turn was
         // still ending) would leave it waiting forever.
-        if (this.host.backendFor(task).hasBackgroundWork?.(task) === true) {
+        if (working) {
           // Work that never ends (a dev server, a watcher) would keep it
           // waiting for good, uncounted by maxActiveHours: once an hour it
           // gets a turn to look.
@@ -152,10 +157,12 @@ export class CheckBacks {
           });
           continue;
         }
+        // The turn that brings the report may be the one running: its end wakes the task.
+        if (backend.hasTurnInFlight?.(task) === true) continue;
         this.host.transition(task.id, "cron_wake", {
           reason: `its background work was no longer running ${when}`,
           expectFrom: ["waiting"],
-          guard: (r) => (r.waitingReason !== BACKGROUND_WAIT_REASON ? "no longer waiting on its background work" : inputQueueFull(r)),
+          guard: (r) => (!waitsWithBackgroundWork(r) ? "no longer waiting on its background work" : inputQueueFull(r)),
           patch: (r) => { appendInput(r, formatTomoEvent("subsession-continue", "The background work you were waiting for is no longer running, and its report may not have reached you (it finished as your turn ended, or a restart stopped it). Check what it produced, then carry on with the task."), HARNESS); },
         });
         continue;

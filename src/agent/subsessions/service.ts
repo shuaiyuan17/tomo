@@ -484,6 +484,12 @@ export class SubsessionService {
     try { return this.traitsOf(record).claudeSessionFile; } catch { return false; }
   }
 
+  /** Has the task a message of the owner's, waiting or in its running turn? (Input leaves the record with the turn's result.) */
+  hasOwnersWords(key: string): boolean {
+    const record = this.safeByKey(key);
+    return !!record && hasNewOwnerInput(record);
+  }
+
   /** The task's turn in flight takes new input at its next tool call (see takeMidTurnInput). */
   takesMidTurnInput(id: string): boolean {
     const record = this.safeGet(id);

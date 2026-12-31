@@ -15,13 +15,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { renderBlock } from "../src/agent/block-render.js";
+import { CommandQueue, RESTARTING } from "../src/agent/command-queue.js";
 import type { ReplyContext } from "../src/agent/turn-request.js";
 import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError } from "../src/agent/sdk-result.js";
 import { clearSecretValuesForTests, markRedactionReady, registerSecretValue } from "../src/credentials/redactor.js";
 import { defineTool } from "../src/mcp/define-tool.js";
+import type { Pressure } from "../src/machine/parse.js";
+import type { RuntimeSession } from "../src/runtime/session.js";
 import { ALLOW, deny, type ToolCall } from "../src/runtime/tool-gate.js";
 import {
   OpencodeRuntime,
@@ -357,6 +360,52 @@ describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => 
     o.session.close();
     await o.session.whenClosed();
   }, 60_000);
+
+  // The queue's own rules: command-queue.test.ts. Here: OpenCode waits for its gate, the clock is held, Stop and a restart reach the command.
+  it("a command held for memory waits past the inactivity timeout and then runs; stopped or at a restart, it never does", async () => {
+    vi.stubEnv("TOMO_LOAD_AWARE", undefined);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    let pressure: Pressure = "warning";
+    const queue = new CommandQueue({ strain: async () => ({ swap: null, pressure }), hasOwnersWords: () => false, changed: () => {} });
+    const other = { turnSignal: () => new AbortController().signal, suspendTimeout: () => () => {} } as unknown as RuntimeSession;
+    await queue.gate("task:other", () => other)({ kind: "shell", name: "shell", input: {}, background: false });
+    /** A turn of a task whose command waits; it would write `name`. */
+    const held = async (name: string, answer?: string) => {
+      const key = `task:${name}`;
+      const own: { session?: OpencodeSession } = {};
+      const o = await open({ key, gates: () => [{ name: "command-queue", gate: queue.gate(key, () => own.session) }] }, { timeoutMs: 3_000, onToolResult: () => { queue.finished(key); } });
+      own.session = o.session;
+      model.reply({ calls: [{ name: "shell", input: { command: `echo RAN > ${name}.txt` } }] }, ...(answer ? [{ text: answer }] : []));
+      const turn = o.session.send({ text: "run it" }).catch((err: Error) => err.message);
+      await until("the command to wait", () => queue.isWaiting(key));
+      return { ...o, turn, ran: () => existsSync(join(workspace, `${name}.txt`)) };
+    };
+
+    const waits = await held("held", "IT-RAN");
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    expect([waits.session.isAlive(), waits.ran()]).toEqual([true, false]);
+    queue.finished("task:other");
+    expect([await waits.turn, waits.ran()]).toEqual(["IT-RAN", true]);
+    waits.session.close();
+    await waits.session.whenClosed();
+
+    await queue.gate("task:other", () => other)({ kind: "shell", name: "shell", input: {}, background: false });
+    const stopped = await held("held-stopped");
+    expect(await stopped.session.stop()).toBe("stopped");
+    await stopped.turn;
+    await until("the queue to let it go", () => !queue.isWaiting("task:held-stopped"));
+    stopped.session.close();
+    await stopped.session.whenClosed();
+
+    const cut = await held("held-restart", "NOT-SAID");
+    await queue.stop();
+    await until("the model to be told", () => model.toolResults(model.requests.length - 1).join("\n").includes(RESTARTING));
+    cut.session.close();
+    await cut.session.whenClosed();
+    pressure = "normal";
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect([stopped.ran(), cut.ran()]).toEqual([false, false]);
+  }, 90_000);
 
   it("Stop in the middle of a turn kills the running shell command and ends the turn as stopped", async () => {
     const o = await open();

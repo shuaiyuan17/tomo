@@ -18,7 +18,7 @@ export function taskMark(state: WebTask["state"], childrenRunning = false): Mark
 }
 
 const SUBSESSION_MARKS = {
-  working: "running", background: "running", active: "active", queued: "queued", waitingOwner: "needsYou", needsYou: "needsYou",
+  working: "running", background: "running", memory: "waiting", active: "active", queued: "queued", waitingOwner: "needsYou", needsYou: "needsYou",
   waiting: "waiting", finished: "done", cancelled: "stopped", failed: "failed",
 } as const satisfies Record<ReturnType<typeof subsessionState>, MarkStatus>;
 /** A state this page does not know has the mark of one that waits. */

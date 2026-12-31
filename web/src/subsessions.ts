@@ -10,7 +10,7 @@ import { holdReload } from "./safe-reload.js";
 /** Sub-sessions in the Tasks rail: render logic, pure where it can be so it is testable. */
 
 const STATE_LABELS = {
-  working: "tasks:subsession.state.working", background: "tasks:subsession.state.background", active: "tasks:subsession.state.active", queued: "tasks:subsession.state.queued",
+  working: "tasks:subsession.state.working", memory: "tasks:subsession.state.memory", background: "tasks:subsession.state.background", active: "tasks:subsession.state.active", queued: "tasks:subsession.state.queued",
   waitingOwner: "tasks:subsession.state.waitingOwner", needsYou: "tasks:subsession.state.needsYou", waiting: "tasks:subsession.state.waiting",
   finished: "tasks:subsession.state.finished", cancelled: "tasks:subsession.state.cancelled", failed: "tasks:subsession.state.failed",
 } as const;
@@ -32,17 +32,17 @@ export function updateText(entry: WebSubsessionUpdate): string {
 
 const WAITING = { owner: "waitingOwner", other: "waiting" } as const;
 const NEEDS_YOU = { needsYou: "needsYou" } as const;
-type ShownTask = Pick<WebSubsession, "status" | "working" | "waitingOn" | "background" | "ownerAction">;
+type ShownTask = Pick<WebSubsession, "status" | "working" | "waitingForMemory" | "waitingOn" | "background" | "ownerAction">;
 /** Waiting on something external while its background work runs reads as working; a report that asks the owner something reads "Needs you". */
 export function subsessionState(task: ShownTask): keyof typeof STATE_LABELS {
   if (task.status === "finished" && task.ownerAction) return NEEDS_YOU.needsYou;
-  if (task.status === "active") return task.working ? "working" : "active";
+  if (task.status === "active") return task.working ? (task.waitingForMemory ? "memory" : "working") : "active";
   if (task.status === "waiting" && task.waitingOn === "external" && task.background) return "background";
   if (task.status === "waiting") return WAITING[task.waitingOn === "owner" ? "owner" : "other"];
   return task.status;
 }
 export function isWorkingState(state: ReturnType<typeof subsessionState>): boolean {
-  return state === "working" || state === "background";
+  return state === "working" || state === "memory" || state === "background";
 }
 export function asksOwner(state: ReturnType<typeof subsessionState>): boolean {
   return state === "waitingOwner" || state === "needsYou";
@@ -126,13 +126,14 @@ export function stateLabel(state: SubsessionShownState): string {
   return Object.hasOwn(STATE_LABELS, state) ? i18n.t(STATE_LABELS[state]) : state;
 }
 
-/** The list is newer than the last detail read. `background` and `ownerAction` are left out (not emptied) once they stop holding, so they come from the list alone. */
-export function withListBackground<D extends Partial<WebSubsession>>(detail: D | undefined, summary: WebSubsession): Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession {
+/** The list is newer than the last detail read. `background`, `waitingForMemory` and `ownerAction` are left out (not emptied) once they stop holding, so they come from the list alone. */
+export function withListBackground<D extends Partial<WebSubsession>>(detail: D | undefined, summary: WebSubsession): Omit<D, "background" | "waitingForMemory" | "ownerAction" | "reportSeq"> & WebSubsession {
   const rest: Partial<WebSubsession> = { ...(detail ?? {}) };
   delete rest.background;
+  delete rest.waitingForMemory;
   delete rest.ownerAction;
   delete rest.reportSeq;
-  return { ...rest, ...summary } as Omit<D, "background" | "ownerAction" | "reportSeq"> & WebSubsession;
+  return { ...rest, ...summary } as Omit<D, "background" | "waitingForMemory" | "ownerAction" | "reportSeq"> & WebSubsession;
 }
 
 /** The task with what its report asks taken for answered. */

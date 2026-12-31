@@ -13,6 +13,7 @@ A long task runs in its own SDK session under `task:<id>`. What it keeps true, r
 - **A task's pull requests are read from its own shell calls** (`pull-request-refs.ts`: a real `gh pr create` / `glab mr create` and the link in its output); a doubtful one is left out. Title and state are other people's words: kept in memory for the web UI (`pull-request-watch.ts`), never on the record, in a prompt or in `task_status`. Only the owner's tasks are asked about, only on a host `gh` / `glab` has a login for.
 - **Unattended, so fenced**: no external MCP server, no claude.ai connector, nothing the CLI discovers itself (`strictMcpConfig`, `skipMcpDiscovery`).
 - **A task's processes give way to the owner's** (`../lower-priority.ts`): its CLI, or agent CLI, is started one scheduling class lower and its commands inherit it. Only a task's: never lower a process the owner's own turn runs in.
+- **While memory is short, tasks' shell commands run one at a time** (`../command-queue.ts`, the one place with the rules). It only delays: whatever goes wrong there lets the command run, and a turn with the owner's words never waits.
 - **A failed write is retried by timer** (`SETTLE_RETRY_MS`), never re-kicked at once.
 - **Recovery runs before any channel ingests**, is one idempotent pass, and dispatch opens only after the inbox replay. Every destructive cleanup asks `mayCleanUp()`. An unreadable registry or cron store means "unknown", never "none".
 

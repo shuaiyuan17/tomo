@@ -18,7 +18,7 @@ vi.mock("node:fs", async (importOriginal) => (await import("./helpers/sandbox-ex
 // macOS sandbox lane runs it) and is withheld where it cannot be sandboxed,
 // which is asserted on every host.
 
-afterEach(closeProbes);
+afterEach(async () => { vi.unstubAllEnvs(); await closeProbes(); });
 beforeEach(() => {
   sandboxPresence.reset();
   config.web = { ...config.web, enabled: false };
@@ -72,6 +72,7 @@ describe("the shell of a tool call", { timeout: 60_000 }, () => {
   });
 
   it("a task's: at a lower priority like the CLI itself, and gone with it when the session is closed mid-command", async () => {
+    vi.stubEnv("TOMO_LOAD_AWARE", undefined);
     const api = await fakeApi();
     const s = openTomoSession(api, "task:s1");
     const note = join(config.workspaceDir, "pids.txt");

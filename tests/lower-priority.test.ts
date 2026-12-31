@@ -9,7 +9,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -28,6 +28,7 @@ import { sandboxRunsHere } from "./helpers/sandbox-exec.js";
 installAgentTestHooks();
 
 const children: number[] = [];
+beforeEach(() => { vi.stubEnv("TOMO_LOAD_AWARE", undefined); });
 afterEach(() => {
   vi.unstubAllEnvs();
   resetConfig();
@@ -104,7 +105,7 @@ describe("which sessions run at a lower priority", () => {
     const users = readdirSync(src, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
       .map((entry) => relative(src, join(entry.parentPath, entry.name)))
-      .filter((file) => /from "[^"]*\/lower-priority\.js"/.test(readFileSync(join(src, file), "utf8")));
+      .filter((file) => /import \{[^}]*(?:atLowerPriority|lowerPriorityCli)[^}]*\} from/.test(readFileSync(join(src, file), "utf8")));
     expect(users.sort()).toEqual([join("agent", "acp", "client.ts"), join("agent", "sdk-options.ts")]);
   });
 });

@@ -69,6 +69,8 @@ describe("SubsessionService: inputs are never lost", () => {
     await flush();
     const resumed = h2.turns[0].prompt;
     expect(resumed).toContain('type="subsession-resume"');
+    // A command the cut caught reads to the model as one the owner turned down.
+    expect(resumed).toContain("the restart cut it off: nobody refused it");
     expect(resumed).toContain('type="subsession-redelivery"');
     expect(resumed).toContain("note this");
     expect(h2.store.get(t.id)).toMatchObject({ status: "finished", pendingInput: [] });

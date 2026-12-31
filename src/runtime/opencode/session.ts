@@ -178,7 +178,10 @@ export class OpencodeSession implements RuntimeSession {
   private lastContextMax = 0;
   private readonly timeoutMs: number;
   private activityTimer: ReturnType<typeof setTimeout> | null = null;
-  private deliverySuspensions = 0;
+  /** Holds on the inactivity clock (`suspendTimeout`). */
+  private timeoutSuspensions = 0;
+  /** For `turnSignal`: made when first asked for in a turn. */
+  private turnEnd: AbortController | null = null;
   private outstanding: OutstandingDelivery | null = null;
   private idleWaiters: Array<() => void> = [];
   /** Turns sent that do not have the session yet, in order. */
@@ -325,6 +328,8 @@ export class OpencodeSession implements RuntimeSession {
   private endTurn(turn: Turn): void {
     if (this.current !== turn) return;
     this.current = null;
+    this.turnEnd?.abort();
+    this.turnEnd = null;
     turn.options.onModelHolds?.(false);
     turn.recovery?.abort();
     this.clearActivityTimeout();
@@ -802,8 +807,7 @@ export class OpencodeSession implements RuntimeSession {
 
     const outstanding: OutstandingDelivery = { turn, abandoned: false };
     this.outstanding = outstanding;
-    this.deliverySuspensions += 1;
-    this.clearActivityTimeout();
+    const resumeTimeout = this.suspendTimeout();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const { text, outgoing } = prepared;
     try {
@@ -822,9 +826,7 @@ export class OpencodeSession implements RuntimeSession {
       clearTimeout(timer);
       this.deliveryClosed = undefined;
       if (this.outstanding === outstanding) this.outstanding = null;
-      this.deliverySuspensions -= 1;
-      // Back on the clock with a full window: the model was not the one being slow.
-      this.refreshActivityTimeout();
+      resumeTimeout();
     }
   }
 
@@ -1173,15 +1175,29 @@ export class OpencodeSession implements RuntimeSession {
     return 0;
   }
 
+  turnSignal(): AbortSignal {
+    return this.current ? (this.turnEnd ??= new AbortController()).signal : AbortSignal.abort();
+  }
+
+  suspendTimeout(): () => void {
+    this.timeoutSuspensions += 1;
+    this.clearActivityTimeout();
+    return () => {
+      this.timeoutSuspensions -= 1;
+      // Back on the clock with a full window: the model was not the one being slow.
+      this.refreshActivityTimeout();
+    };
+  }
+
   private clearActivityTimeout(): void {
     if (!this.activityTimer) return;
     clearTimeout(this.activityTimer);
     this.activityTimer = null;
   }
 
-  /** The inactivity clock: any event of the turn restarts it, a block being delivered suspends it. */
+  /** The inactivity clock: any event of the turn restarts it, `suspendTimeout` holds it. */
   private refreshActivityTimeout(): void {
-    if (this.deliverySuspensions > 0) return;
+    if (this.timeoutSuspensions > 0) return;
     this.clearActivityTimeout();
     if (!this.alive || !this.current) return;
     this.activityTimer = setTimeout(() => {

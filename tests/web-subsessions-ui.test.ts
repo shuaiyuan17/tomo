@@ -42,6 +42,14 @@ describe("sub-sessions in the Tasks rail", () => {
     expect(subsessionStateLabel(task({ working: true }))).toBe("Working");
   });
 
+  it("shows a task whose command waits for memory as that, among those at work", () => {
+    const held = task({ working: true, waitingForMemory: true });
+    expect([subsessionState(held), subsessionStateLabel(held), isWorkingState(subsessionState(held))]).toEqual(["memory", "Waiting for memory", true]);
+    expect(subsessionState(task({ waitingForMemory: true }))).toBe("active");
+    // The list alone says so: an older detail read does not bring it back.
+    expect(withListBackground(detail({ working: true, waitingForMemory: true }), task({ working: true }))).not.toHaveProperty("waitingForMemory");
+  });
+
   it("shows a task whose background work still runs as working, not waiting", () => {
     const bg = task({ status: "waiting", waitingOn: "external", background: true });
     expect(subsessionState(bg)).toBe("background");

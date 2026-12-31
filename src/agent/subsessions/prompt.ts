@@ -210,7 +210,7 @@ export function formatStartEvent(record: SubsessionRecord, ts?: Date, project?: 
 export function formatResumeEvent(record: SubsessionRecord, ts: Date): string {
   return formatTomoEvent("subsession-resume", neutralizeTomoEventTags([
     `Tomo was restarted while you were working on ${record.id} (${record.title}).`,
-    "Before anything else, check how far you got and which side effects (commits, pushes, PRs, messages sent, files changed) already happened, then continue without redoing them.",
+    "Before anything else, check how far you got and which side effects (commits, pushes, PRs, messages sent, files changed) already happened, then continue without redoing them. If the last command has no result, or one that reads as if the user turned it down, the restart cut it off: nobody refused it.",
     "",
     recordReminder(record),
   ].join("\n")), { ts, name: record.id });

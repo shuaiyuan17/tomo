@@ -136,16 +136,19 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
   if (shown.reportSeq !== undefined && shown.reportSeq !== answers) setAnswers(shown.reportSeq);
   const report = shown.reportSeq ?? answers;
   return <LinkedProject value={shown.parent?.kind === "project" ? shown.parent.sessionId : undefined}><ShelfLinksInline value={true}><section className="motion-from-right flex min-h-0 flex-1 flex-col" aria-labelledby="subsession-heading" data-subsession={id}>
-    <div className="mb-2 flex items-start gap-1.5 pr-2.5">
-      <Button variant="quiet" size="sm" onClick={onBack} aria-label={t("back")}
-        className="gap-1 px-2">
-        <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
-    </div>
     <SplitPage id={id} task={current} detail={detail} decision={decision} onChoose={onChoose} asks={asks} running={running} sending={sending} pending={pending}
       note={!detail && <p className="m-0 text-ui text-muted-foreground" role="status">{status === "loading" ? t("note.loading") : status === "gone" ? t("subsession.gone") : t("note.error")}</p>}
       button={markDone && report !== undefined && <MarkDone onClick={() => markDone(report)} />}
       tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} /></li>)}
         {waits && <li role="status" data-testid="subsession-answering" className="flex items-center gap-1.5 text-meta text-muted-foreground">{current.answering === true ? <><StatusMark status="running" />{t("subsession.looking")}</> : t("subsession.sent")}</li>}</>}>
+      {(toggle) => <>
+      {/* The rail's close button stands over this row's end (tasks-panel.tsx). */}
+      <div className="mb-2 flex min-h-8 items-center justify-between pr-9.5 max-phone:mb-0 max-phone:min-h-10 max-phone:pr-11.5">
+        <Button variant="quiet" size="sm" onClick={onBack} aria-label={t("back")}
+          className="gap-1 px-2">
+          <ArrowLeft className="size-4" strokeWidth={1.75} />{t("heading")}</Button>
+        {toggle}
+      </div>
       <div className="mb-3 px-2.5">
         <h2 id="subsession-heading" className="m-0 text-prose leading-snug font-semibold text-wrap [overflow-wrap:anywhere] short:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
         {/* In a short window the state and the pull requests share a line: the state keeps its word, and the pull requests scroll sideways in what is left. */}
@@ -165,7 +168,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
             {...(shown.agent ? { agent: shown.agent } : {})} /></span>}
         </div>
         <PullRequestRow list={(detail ?? current).pullRequests} className="short:mt-1 short:ml-auto short:min-w-0 short:flex-nowrap short:overflow-x-auto short:[scrollbar-width:none]" /></div>
-      </div>
+      </div></>}
     </SplitPage>
     {work && <WorkDock {...work} />}
     {status === "gone" && detail && <p role="status" className="m-0 mx-2.5 mb-2 text-meta text-muted-foreground">{t("subsession.gone")}</p>}

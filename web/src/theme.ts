@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 
 export type Theme = "system" | "light" | "dark";
 /** The page background per theme (`--background` in styles.css), for `<meta name="theme-color">`. */
-const THEME_COLORS = { light: "#f4efe6", dark: "#1e1c1b" } as const;
+const THEME_COLORS = { light: "#f8f5ef", dark: "#1e1c1b" } as const;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
 

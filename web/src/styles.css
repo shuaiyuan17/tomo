@@ -64,15 +64,15 @@
   /* The pinned sidebar. The top bar's left end takes its colour over the same width, so the two read as one plane. */
   --sidebar-w: 272px;
   color-scheme: light;
-  --background: #f4efe6;
-  --sidebar-surface: #efe9dd; /* half a step below the page: the sidebar reads as its own plane without a rule */
+  --background: #f8f5ef;
+  --sidebar-surface: #f4f1e9; /* half a step below the page: the sidebar reads as its own plane without a rule */
   --foreground: #2a2622;
-  --card: #fbf8f1;
+  --card: #fdfcf8;
   --card-foreground: #2a2622;
-  --popover: #fbf8f1;
+  --popover: #fdfcf8;
   --popover-foreground: #2a2622;
   --primary: #526346;
-  --primary-foreground: #fbf8f1;
+  --primary-foreground: #fdfcf8;
   --secondary: #ece5d4;
   --bubble: #e9e1cd; /* a person's words: no edge of its own, so a step further from the page than secondary */
   --secondary-foreground: #2a2622;
@@ -84,10 +84,10 @@
   --accent: #e7dfcc;
   --accent-foreground: #2a2622;
   --destructive: #a4483a;
-  --border: #dbd1bd;
-  --input: #dbd1bd;
+  --border: #e1d9ca;
+  --input: #e1d9ca;
   /* Scrollbar thumbs: the border's colour on paper; in the dark a step brighter than the (receding) hairlines, so a thin bar stays findable. */
-  --scrollbar: #dbd1bd;
+  --scrollbar: #e1d9ca;
   /* Warm paper elevation: cards, floating pills/composer, and modal dialogs. */
   --shadow-card: 0 1px 2px 0 rgb(74 52 28 / 0.06), 0 1px 3px -1px rgb(74 52 28 / 0.04);
   --shadow-float: 0 8px 22px -6px rgb(74 52 28 / 0.16), 0 2px 6px -2px rgb(74 52 28 / 0.1);
@@ -550,7 +550,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .thinking-dots > i:nth-child(3) { animation-delay: 320ms; }
 }
 /* Charts (Study · Cost). Categorical hues validated (dataviz validate_palette.js, --pairs all) against the card
-   surface in each mode: light #3d7ab5,#c8623a,#2f9a74 on #fbf8f1; dark #3a70b3,#b65329,#28815e on #27231f.
+   surface in each mode: light #3d7ab5,#c8623a,#2f9a74 on #fdfcf8; dark #3a70b3,#b65329,#28815e on #27231f.
    One meaning per hue across the page: You, Background, Scheduled, Tasks. Tasks (--series-4) is a plum,
    light #9e497d / dark #bb79a5: the only hues that keep ΔE ≥ 15 (≥ 8 under protan/deutan) from all three
    others; in dark it sits at L 0.66, above the calm band of the other three, since none inside it does. `--seq-*` is the heatmap's single-hue ramp: the brand's olive

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WebShelf, WebShelfItem } from "../src/web/protocol.js";
 import { MessageBody } from "../web/src/message-body.js";
 import { Text } from "../web/src/markdown.js";
-import { LinkedProject, shelfLinkItem, shelfLinkTargets, ShelfLinksInline } from "../web/src/shelf-link.js";
+import { LinkedFileViewer, LinkedProject, shelfLinkItem, shelfLinkTargets, ShelfLinksInline } from "../web/src/shelf-link.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -74,8 +74,9 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+const render = (node: ReactNode, page = "s1") => root.render(createElement(LinkedFileViewer, { page, children: node }));
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5)); });
-const show = async (body: string) => { await act(async () => root.render(createElement(MessageBody, { body, sessionId: "s1" }))); await settle(); };
+const show = async (body: string) => { await act(async () => render(createElement(MessageBody, { body, sessionId: "s1" }))); await settle(); };
 const card = () => host.querySelector<HTMLElement>("[data-shelf-link]");
 const preview = () => document.querySelector<HTMLElement>("[data-file-preview]");
 
@@ -137,7 +138,7 @@ describe("a shelf:// link in a message", () => {
   it("while it streams in, it is the text so far and then the card, never a link to part of the path", async () => {
     const link = "[Plan](shelf://方案 (1).pdf)";
     for (let end = "[Plan](".length; end < link.length; end++) {
-      await act(async () => root.render(createElement(MessageBody, { body: link.slice(0, end), sessionId: "s1" })));
+      await act(async () => render(createElement(MessageBody, { body: link.slice(0, end), sessionId: "s1" })));
       expect(host.querySelector("[data-shelf-link], a, em, strong")).toBeNull();
       expect(host.textContent).toBe(link.slice(0, end).trimEnd());
     }
@@ -172,7 +173,7 @@ describe("a shelf:// link in a message", () => {
 
 describe("a shelf:// link where links are inline (an opened task)", () => {
   const showInline = async (body: string) => {
-    await act(async () => root.render(createElement(ShelfLinksInline, { value: true }, createElement(Text, { children: body }))));
+    await act(async () => render(createElement(ShelfLinksInline, { value: true }, createElement(Text, { children: body }))));
     await settle();
   };
   it("is one button in the sentence, without a type line or a download button, and opens the same preview", async () => {
@@ -211,7 +212,7 @@ describe("a shelf:// link where links are inline (an opened task)", () => {
 
 describe("a project:// link", () => {
   const showIn = async (project: string | undefined, body: string, inline = false) => {
-    await act(async () => root.render(createElement(LinkedProject, { value: project }, createElement(ShelfLinksInline, { value: inline }, createElement(MessageBody, { body, sessionId: "s1" })))));
+    await act(async () => render(createElement(LinkedProject, { value: project }, createElement(ShelfLinksInline, { value: inline }, createElement(MessageBody, { body, sessionId: "s1" })))));
     await settle();
   };
   it("on its project's page opens that project's file in place, from its folder and never the Shelf", async () => {
@@ -255,5 +256,42 @@ describe("a project:// link", () => {
     await showIn("p1", "project://draft.md and project-files/c1/draft.md and `[x](project://draft.md)`");
     expect(card()).toBeNull();
     expect(host.textContent).toContain("project://draft.md and project-files/c1/draft.md and [x](project://draft.md)");
+  });
+});
+
+describe("an open file, when what is under it changes", () => {
+  const message = (key: string, body: string) => createElement("div", { key, id: "conversation", tabIndex: -1 }, createElement(MessageBody, { body, sessionId: "s1" }));
+  const draw = async (node: ReactNode, conversation?: string) => { await act(async () => render(node, conversation)); await settle(); };
+  const button = () => host.querySelector<HTMLButtonElement>('[aria-label="Open Notes from the Shelf"]')!;
+  const isOpen = () => preview()?.dataset.state === "open";
+  const openNotes = async () => {
+    await draw(message("live", "[Notes](shelf://notes.md)"));
+    button().focus();
+    await act(async () => button().click());
+    await settle();
+    expect(isOpen()).toBe(true);
+  };
+  const escape = async () => { await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }); await settle(); };
+  it("stays when the reply is drawn anew, and closing it gives focus to the same link there", async () => {
+    await openNotes();
+    const before = button();
+    await draw(message("recorded", "[Notes](shelf://notes.md)"));
+    expect(button()).not.toBe(before);
+    expect(isOpen()).toBe(true);
+    await escape();
+    expect(isOpen()).toBe(false);
+    expect(document.activeElement).toBe(button());
+  });
+  it("opens when the reply is drawn anew between the click and the answer", async () => {
+    await draw(message("live", "[Notes](shelf://notes.md)"));
+    await act(async () => { button().click(); render(message("recorded", "[Notes](shelf://notes.md)")); });
+    await settle();
+    expect(isOpen()).toBe(true);
+  });
+  it("closes with its conversation, and focus goes to the one now shown", async () => {
+    await openNotes();
+    await draw(message("other", "Hello."), "s2");
+    expect(isOpen()).toBe(false);
+    expect((document.activeElement as HTMLElement).id).toBe("conversation");
   });
 });

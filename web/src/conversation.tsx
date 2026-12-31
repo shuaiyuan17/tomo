@@ -28,7 +28,7 @@ import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote } from "./tool-calls.js";
 import { attachmentKinds, dragHasFiles, imageFiles, picturesAtMost, trayOwner } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
-import { LinkedProject } from "./shelf-link.js";
+import { LinkedFileViewer, LinkedProject } from "./shelf-link.js";
 import { useQuietWhileHidden } from "./video-player.js";
 import { useSessionTools } from "./use-session-tools.js";
 import { useToday } from "./subsessions.js";
@@ -336,7 +336,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const onSent = useCallback((requestId: string, value: SentAttachments) => setSent((old) => ({ ...old, [requestId]: value })), []);
   const onDismiss = useCallback(() => setConfirmDismiss(null), []);
 
-  return <LinkedProject value={session?.kind === "space" && session.project ? session.id : undefined}><main ref={main} id="conversation" hidden={hidden} {...dragProps} tabIndex={-1} inert={inert}
+  return <LinkedProject value={session?.kind === "space" && session.project ? session.id : undefined}><LinkedFileViewer page={hidden ? undefined : sessionId}><main ref={main} id="conversation" hidden={hidden} {...dragProps} tabIndex={-1} inert={inert}
     data-state={panel ? (panel.shown ? "open" : "closed") : undefined} data-slide={panel?.slide || undefined}
     {...(panel ? { "aria-label": i18n.t("common:nav.conversation"), ...(panel.modal ? { role: "dialog", "aria-modal": true } : {}) } : {})}
     // Beside the room: a column on the right that slides in and out at its full width (a negative margin), the
@@ -407,5 +407,5 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     <Composer handle={composer} store={store} session={session} sessionId={sessionId} agent={agent} latest={latest} turnActive={turnActive}
       canAttach={canAttach} uploadsOn={uploadsOn} filesOn={filesOn} claim={claim} onSending={onSending} onAccepted={reload}
       onSent={onSent} onDismiss={onDismiss} hidden={locked} away={hidden} />
-  </main></LinkedProject>;
+  </main></LinkedFileViewer></LinkedProject>;
 });

@@ -12,6 +12,8 @@ const w = vi.hoisted(() => ({
   claude: "Not logged in" as string | null,
   /** Whether Tomo's Claude Code program runs at all. */
   claudeRuns: true,
+  /** Whether that program is one Tomo downloads, and is there. */
+  download: undefined as "missing" | "in-place" | undefined,
   browserLogin: false,
   keys: [] as string[],
 }));
@@ -41,6 +43,8 @@ vi.mock("../src/cli/init-setup.js", async (original) => {
     runInteractiveClaudeLogin: () => w.browserLogin,
   };
 });
+vi.mock("../src/agent/claude-login.js", async (original) => ({ ...await original<object>(), claudeMissing: () => w.download === "missing", claudeDownloadState: () => w.download }));
+vi.mock("../src/agent/claude-install.js", async (original) => ({ ...await original<object>(), installClaude: async () => { throw new Error("the disk is full"); } }));
 vi.mock("../src/runtime/opencode/install.js", async (original) => ({ ...await original<object>(), opencodeRuntimeStatus: () => ({ state: "installed" }) }));
 vi.mock("../src/runtime/opencode/index.js", async (original) => ({
   ...await original<object>(),
@@ -106,7 +110,7 @@ const REST = { text: ["Tomo", "Alex", ""], multiselect: [["web"]] };
 beforeEach(() => {
   rmSync(tomoHome, { recursive: true, force: true });
   mkdirSync(tomoHome, { recursive: true });
-  Object.assign(w, { pid: null, claude: "Not logged in", claudeRuns: true, browserLogin: false, keys: [] });
+  Object.assign(w, { pid: null, claude: "Not logged in", claudeRuns: true, download: undefined, browserLogin: false, keys: [] });
   vi.spyOn(process, "exit").mockImplementation((code) => { throw new Exit(code); });
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -304,5 +308,17 @@ describe("while Tomo is running", () => {
     expect(await init({ select: ["claude", "api-key"], password: ["fake-anthropic-key"] })).toBeUndefined();
     expect(config()).toMatchObject({ auth: { method: "api-key", apiKey: "fake-anthropic-key" } });
     expect(said()).toContain("tomo restart");
+  });
+});
+
+describe("a Claude Code that Tomo downloads", () => {
+  it.each([
+    ["missing", "Claude Code could not be downloaded: the disk is full. Run `tomo init` to try again."],
+    ["in-place", "The Claude Code that Tomo downloaded did not run. Delete ~/.tomo/data/claude, then run `tomo init` to download it again."],
+  ] as const)("%s: says what fixes it, and stops", async (download, advice) => {
+    installed();
+    Object.assign(w, { claudeRuns: false, download });
+    expect(await init({ select: ["claude"] })).toBe(1);
+    expect(said()).toContain(`error: ${advice}`);
   });
 });

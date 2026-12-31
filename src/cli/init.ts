@@ -41,7 +41,7 @@ import {
   type InitChannel,
   type InitPromptPort,
 } from "./init-setup.js";
-import { claudeMissing } from "../agent/claude-login.js";
+import { claudeDownloadState, claudeMissing } from "../agent/claude-login.js";
 
 /** @clack/prompts behind the port the channel step is tested through. */
 const initPrompts: InitPromptPort = {
@@ -676,9 +676,11 @@ function claudeCheckLabel(check: string): string {
 }
 
 function claudeMissingAdvice(error: string): string {
-  return claudeMissing()
-    ? `Claude Code could not be downloaded: ${error}. Run \`tomo init\` to try again.`
-    : `Tomo's bundled Claude Code binary did not run. Reinstall ${reinstallTarget("with")}, or point TOMO_CLAUDE_PATH at a Claude Code binary.`;
+  switch (claudeDownloadState()) {
+    case "missing": return `Claude Code could not be downloaded: ${error}. Run \`tomo init\` to try again.`;
+    case "in-place": return "The Claude Code that Tomo downloaded did not run. Delete ~/.tomo/data/claude, then run `tomo init` to download it again.";
+    case undefined: return `Tomo's bundled Claude Code binary did not run. Reinstall ${reinstallTarget("with")}, or point TOMO_CLAUDE_PATH at a Claude Code binary.`;
+  }
 }
 
 /** `keeping`: the model the private chat stays on unless Claude turns out `ready`. */

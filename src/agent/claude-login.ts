@@ -380,10 +380,15 @@ export function downloadedClaude(): string | undefined {
   return bundledClaude() === undefined ? downloadedClaudePath() : undefined;
 }
 
-/** What `resolveClaudeExecutable` names is the program Tomo downloads, and `installClaude` has yet to run. */
-export function claudeMissing(): boolean {
+/** The program Tomo downloads, when that is what `resolveClaudeExecutable` names: `missing` until `installClaude` has run. */
+export function claudeDownloadState(): "missing" | "in-place" | undefined {
   const path = downloadedClaudePath();
-  return path !== undefined && resolveClaudeExecutable() === path && !claudeInstalledAt(path);
+  if (path === undefined || resolveClaudeExecutable() !== path) return undefined;
+  return claudeInstalledAt(path) ? "in-place" : "missing";
+}
+
+export function claudeMissing(): boolean {
+  return claudeDownloadState() === "missing";
 }
 
 /** For every `query()`: the SDK finds its own package's binary by itself, and only that one. */

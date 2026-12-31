@@ -35,7 +35,7 @@ import { Agent, agentInternals, expectNoChangeFor, installAgentTestHooks, makeMs
 import { DurableInbox } from "../src/agent/durable-inbox.js";
 import { ClaudeDownload } from "../src/agent/claude-download.js";
 import { ClaudeInstallError } from "../src/agent/claude-install.js";
-import { bundledPackageNames, claudeExecutableOption, claudeMissing, ClaudeLoginManager, resolveClaudeExecutable } from "../src/agent/claude-login.js";
+import { bundledPackageNames, claudeDownloadState, claudeExecutableOption, claudeMissing, ClaudeLoginManager, resolveClaudeExecutable } from "../src/agent/claude-login.js";
 import { lowerPriorityCli } from "../src/agent/lower-priority.js";
 import { sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
 import { SessionQueue } from "../src/agent/session-queue.js";
@@ -62,6 +62,7 @@ describe("with the SDK's own package installed", () => {
 
   it("the SDK is told nothing, and what Tomo starts itself is the package's binary", () => {
     expect(claudeMissing()).toBe(false);
+    expect(claudeDownloadState()).toBeUndefined();
     expect(claudeExecutableOption()).toEqual({});
     expect("pathToClaudeCodeExecutable" in sdkOptions(server, undefined, undefined, { sessionKey: "dm:owner" } as SessionContext)).toBe(false);
     expect(resolveClaudeExecutable({})).toContain("claude-agent-sdk-");
@@ -105,8 +106,10 @@ describe("with the SDK's own package installed", () => {
 
 describe("without it, every way to start Claude names the one path", () => {
   it("sessions, tasks, signing in and what else Tomo starts", () => {
+    expect(claudeDownloadState()).toBe("missing");
     put();
     expect(claudeMissing()).toBe(false);
+    expect(claudeDownloadState()).toBe("in-place");
     expect(resolveClaudeExecutable({})).toBe(world.path);
     expect(sdkOptions(server, undefined, undefined, { sessionKey: "dm:owner" } as SessionContext).pathToClaudeCodeExecutable).toBe(world.path);
     // A task's comes behind the launcher where there is one, else as it is.
@@ -138,6 +141,7 @@ describe("without it, every way to start Claude names the one path", () => {
   it("with TOMO_CLAUDE_PATH, signing in runs that one at once; sessions wait for the download all the same", async () => {
     vi.stubEnv("TOMO_CLAUDE_PATH", "/opt/own/claude");
     expect(claudeMissing()).toBe(false);
+    expect(claudeDownloadState()).toBeUndefined();
     const spawnLogin = vi.fn(() => { throw new Error("started"); });
     await expect(new ClaudeLoginManager({ spawnLogin }).start("owner")).rejects.toThrow("started");
     expect(claudeExecutableOption()).toEqual({ pathToClaudeCodeExecutable: world.path });

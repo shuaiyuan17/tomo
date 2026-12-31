@@ -147,8 +147,7 @@ describe("a project's coordinator", () => {
     expect([spawn(PROJECT).ok, spawn(PROJECT).ok]).toEqual([true, true]);
     await waitFor(() => expect(agent.subsessions!.get("s1")!.status).toBe("active"));
     expect(agent.subsessions!.get("s2")!.status).toBe("queued");
-    mockConfig.subsessions.maxRunningPerProject = 2;
-    agent.subsessionLimitsChanged();
+    expect(agent.webSettings.save("tasksRunningPerProject", 2, 2)).toMatchObject({ ok: true });
     expect(agent.subsessions!.get("s2")!.status).toBe("active");
   });
 

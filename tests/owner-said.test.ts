@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_REACH, ownerSaidLately, unsaidQuote, markPicks } from "../src/sessions/owner-said.js";
+import { QUOTE_REACH, ownerSaidLately, ownerSaidSince, unsaidQuote, markPicks } from "../src/sessions/owner-said.js";
 import { LEGACY_LINES_BEFORE } from "../src/sessions/summoned-group-line.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
@@ -35,6 +35,13 @@ describe("what the owner said lately", () => {
     expect(said([fromGroup, ownerInGroup, legacy, typed, owner("hello")])).toEqual(['[group "Climbing"] Sam: a line I typed myself', "hello"]);
     // A record with a `groupOrigin` that does not read is not the owner's either.
     expect(said([owner("odd", { groupOrigin: { chat: "not a group" } })])).toEqual([]);
+  });
+
+  it("since a turn began, is the message it began with and their later ones, whatever Tomo wrote between", () => {
+    const [before, first, later] = [owner("m1"), owner("m2"), owner("m3")];
+    const inGroup = owner('[group "Climbing"] Sam: hi', { senderName: "Sam", groupOrigin: { title: "Climbing", chat: "telegram:-100271" } });
+    const unnumbered = owner("m0", { seq: undefined });
+    expect(ownerSaidSince([unnumbered, before, first, tomo("on it"), inGroup, later], first.seq!).map((m) => m.text)).toEqual(["m2", "m3"]);
   });
 
   it("names each message, so one message is told from the next with the same words", () => {

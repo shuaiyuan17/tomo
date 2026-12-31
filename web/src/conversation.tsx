@@ -12,6 +12,7 @@ import { Mark } from "./app-header.js";
 import { ChatRow, ChatScroller, type ChatScrollerHandle } from "./chat-scroller.js";
 import { awaitingOutput, chatRows, rowId, rowStamps, runningStep } from "./chat-rows.js";
 import { Composer, type ComposerHandle } from "./composer.js";
+import { ConversationSwitch } from "./conversation-switch.js";
 import { LinkCardsEnabled } from "./link-cards.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, Step, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
 import { asSaid, blockKey, interleave, keepSame, messageKey, NO_TOOLS, pendingKey, saidFrom, type Timeline, type TurnOutput } from "./inline-tools.js";
@@ -61,6 +62,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   hidden: boolean;
   inert: boolean;
   panel?: { open: boolean; modal: boolean; shown: boolean; /** Opened or closed since the page loaded: it slides in when shown. */ slide?: boolean; onClose: () => void;
+    /** Show another conversation here; the page beside it stays. */ onSelect: (id: string) => void;
     /** Wide only. `main`: the conversation is the middle column. */
     swap?: { main: boolean; /** What trades places with it. */ page: "home" | "shelf"; onToggle: () => void } };
 }) {
@@ -347,9 +349,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       : panel
       ? "relative flex min-h-0 w-[400px] shrink-0 flex-col overscroll-contain border-l px-4 pt-2 pb-4 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-[400px] min-overlay:data-[state=closed]:-mr-[400px] max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(440px,92vw)] max-overlay:bg-background max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-(--motion-move) max-overlay:data-[state=closed]:translate-x-full max-phone:top-auto max-phone:left-0 max-phone:h-[min(85dvh,calc(var(--app-height,100dvh)-3rem-env(safe-area-inset-top)-1rem))] max-phone:w-full max-phone:rounded-t-2xl max-phone:border-t max-phone:border-l-0 max-phone:px-3.5 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))] max-phone:data-[state=closed]:translate-x-0 max-phone:data-[state=closed]:translate-y-full"
       : "relative mx-auto flex min-w-0 max-w-[980px] flex-1 flex-col px-10 pt-0 pb-4 max-overlay:px-6 max-compact:px-5 max-phone:min-h-0 max-phone:w-full max-phone:px-3.5 max-phone:pt-0 max-phone:pb-[max(0.625rem,env(safe-area-inset-bottom))]"}>
-    {panel && <div className="flex shrink-0 items-center justify-between pb-2">
-      <h2 className="m-0 text-ui font-medium text-muted-foreground">{group ? session!.title : i18n.t("common:nav.conversation")}</h2>
-      <div className="flex items-center gap-0.5">
+    {panel && <div className="flex shrink-0 items-center justify-between gap-2 pb-2">
+      <ConversationSwitch store={store} session={session} sessionId={sessionId} onSelect={panel.onSelect} />
+      <div className="flex shrink-0 items-center gap-0.5">
       {panel.swap && <Tip label={!panel.swap.main ? i18n.t("chat:panel.chatMiddle") : panel.swap.page === "shelf" ? i18n.t("chat:panel.shelfMiddle") : i18n.t("chat:panel.roomMiddle")} side="bottom">
         <Button variant="quiet" size="icon-sm" data-chat-swap aria-pressed={panel.swap.main} aria-label={i18n.t("chat:panel.swap")} onClick={panel.swap.onToggle}><ArrowLeftRight className="size-4" strokeWidth={1.75} /></Button></Tip>}
       <Button variant="quiet" size="icon-sm" data-chat-close aria-label={i18n.t("chat:panel.close")} title={i18n.t("chat:panel.closeTitle")} onClick={panel.onClose}><X strokeWidth={1.75} /></Button></div></div>}

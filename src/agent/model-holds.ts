@@ -1,7 +1,11 @@
 import { log } from "../logger.js";
 
-/** Told `true` when the model has a message, `false` when the model run that holds it is over. Pairs may repeat (a retry). */
-export type OnModelHolds = (holds: boolean) => void;
+/**
+ * Told `true` when the model has a message, `false` when the model run that
+ * holds it is over. Pairs may repeat (a retry). `startedRun`: the run began
+ * with that message; false when it came into one something else had started.
+ */
+export type OnModelHolds = (holds: boolean, startedRun: boolean) => void;
 
 /** The parts of an SDK event read here. */
 interface RunEvent {
@@ -28,9 +32,11 @@ interface RunEvent {
  * one by tests/claude-cli-echo-contract.test.ts.
  */
 export class ModelHolds {
-  /** Messages the CLI has not echoed. */
-  private readonly unread = new Map<string, OnModelHolds>();
+  /** Messages the CLI has not echoed. `ownTurn`: handed off as a turn of its own. */
+  private readonly unread = new Map<string, { tell: OnModelHolds; ownTurn: boolean }>();
   private readonly held = new Map<string, OnModelHolds>();
+  /** A model run is on, or about to be: a turn was handed off, or the CLI answered or read something, and no result came since. */
+  private running = false;
 
   /**
    * A message steered into a running turn: held once the CLI echoes it, which
@@ -39,17 +45,21 @@ export class ModelHolds {
    * turn and run as one batch are each echoed too. No echo: never held.
    */
   steered(uuid: string, tell: OnModelHolds): void {
-    this.unread.set(uuid, tell);
+    this.unread.set(uuid, { tell, ownTurn: false });
   }
 
   /**
-   * A message that is a turn of its own was handed to the CLI. Held at once:
-   * its echo comes as late as the first answer, and only with steering on
-   * (`--replay-user-messages`).
+   * A turn of its own was handed to the CLI. Its message is held at once: the
+   * echo comes as late as the first answer, and only with steering on
+   * (`--replay-user-messages`). Called for every turn, one with nobody to
+   * tell (a scheduled job's) too: what is steered into it did not start it.
    */
-  handedOff(uuid: string, tell: OnModelHolds): void {
-    this.unread.set(uuid, tell);
-    this.hold(uuid, tell);
+  handedOff(uuid: string | undefined, tell: OnModelHolds | undefined): void {
+    const startedRun = !this.running;
+    this.running = true;
+    if (uuid === undefined || tell === undefined) return;
+    this.unread.set(uuid, { tell, ownTurn: true });
+    this.hold(uuid, tell, startedRun);
   }
 
   /** The message settled, or is sent again under another uuid: nothing said of this one counts any more. */
@@ -70,42 +80,49 @@ export class ModelHolds {
 
   private read(event: RunEvent): void {
     if (event.parent_tool_use_id) return;
-    if (event.type === "result") this.releaseAll();
-    else if (event.type === "user" && event.isReplay === true && event.uuid !== undefined) this.echoed(event.uuid);
+    if (event.type === "result") {
+      this.running = false;
+      this.releaseAll();
+    } else if (event.type === "user" && event.isReplay === true && event.uuid !== undefined) {
+      this.echoed(event.uuid);
+      this.running = true;
+    } else if (event.type === "assistant") this.running = true;
   }
 
   /** The session failed or closed: no run of it holds anything, or will. */
   endAll(): void {
     this.unread.clear();
+    this.running = false;
     this.releaseAll();
   }
 
   private echoed(uuid: string): void {
-    const tell = this.unread.get(uuid);
-    if (!tell) return;
+    const sent = this.unread.get(uuid);
+    if (!sent) return;
     this.unread.delete(uuid);
-    this.hold(uuid, tell);
+    // Its own turn's, and no longer held: the result since was another run's.
+    this.hold(uuid, sent.tell, sent.ownTurn || !this.running);
   }
 
-  private hold(uuid: string, tell: OnModelHolds): void {
+  private hold(uuid: string, tell: OnModelHolds, startedRun: boolean): void {
     if (this.held.has(uuid)) return;
     this.held.set(uuid, tell);
-    this.say(tell, true);
+    this.say(tell, true, startedRun);
   }
 
   private release(uuid: string): void {
     const tell = this.held.get(uuid);
     if (!tell) return;
     this.held.delete(uuid);
-    this.say(tell, false);
+    this.say(tell, false, false);
   }
 
   private releaseAll(): void {
     for (const uuid of [...this.held.keys()]) this.release(uuid);
   }
 
-  private say(tell: OnModelHolds, holds: boolean): void {
-    try { tell(holds); } catch (err) { log.warn({ err, holds }, "onModelHolds threw"); }
+  private say(tell: OnModelHolds, holds: boolean, startedRun: boolean): void {
+    try { tell(holds, startedRun); } catch (err) { log.warn({ err, holds }, "onModelHolds threw"); }
   }
 }
 

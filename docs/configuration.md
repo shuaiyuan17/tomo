@@ -22,7 +22,7 @@ Run `tomo config` for interactive setup, or edit `~/.tomo/config.json` directly.
 - [Logging and observability](#logging-and-observability)
 - [Files on disk](#files-on-disk)
 
-Security-related settings (`groupPolicies`, `groupSandbox`, `credentialBroker`, `agentProfiles`) are in [Permissions and privacy](permissions-and-privacy.md); web UI settings in [web-ui.md](web-ui.md); todo limits in [todos.md](todos.md#limits).
+Security-related settings (`groupPolicies`, `groupSandbox`, `credentialBroker`, `agentProfiles`) are in [Permissions and privacy](permissions-and-privacy.md); web UI settings in [web-ui.md](web-ui.md), where the everyday ones can be changed, or ask Tomo to change them; todo limits in [todos.md](todos.md#limits).
 
 ## Example `config.json`
 

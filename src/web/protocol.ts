@@ -703,8 +703,11 @@ export type WebEvent =
   | { type: "invalidate"; sessionId?: string }
   /** The cron schedule may have changed (a job fired or finished). No payload: the page re-reads /cron. */
   | { type: "cron" }
-  /** The owner's sub-sessions changed (status, progress, a message either way). No payload: the page re-reads /subsessions. */
-  | { type: "subsessions" }
+  /**
+   * The owner's sub-sessions changed (status, progress, a message either way). No payload: the page re-reads /subsessions.
+   * `settings`: Tomo's `settings` tool changed one; the page re-reads /settings.
+   */
+  | { type: "subsessions" } | { type: "settings" }
   /**
    * `toolUseId` pairs a call with its end. `title` (started, the owner's own conversation only): the call's line as the
    * chat words it, in config `locale`; absent when it would say no more than the tool's name.

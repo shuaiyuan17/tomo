@@ -101,6 +101,7 @@ describe("useWebStore startup and reconnect snapshot deduplication", () => {
     expect(state.revision).toBe(0);
     expect(state.cronRevision).toBe(1);
     expect(state.subsessionRevision).toBe(1);
+    expect(state.settingsRevision).toBe(1);
     expect(state.home.revision).toBe(1);
     expect(apiCalls).toEqual([]);
   });
@@ -125,6 +126,7 @@ describe("useWebStore startup and reconnect snapshot deduplication", () => {
     expect(state.revision).toBe(1);
     expect(state.cronRevision).toBe(2);
     expect(state.subsessionRevision).toBe(2);
+    expect(state.settingsRevision).toBe(2);
     expect(state.home.revision).toBe(2);
     expect(apiCalls).toEqual(["/sessions"]);
   });
@@ -213,6 +215,7 @@ describe("useWebStore startup and reconnect snapshot deduplication", () => {
     expect(state.revision).toBe(1);
     expect(state.cronRevision).toBe(2);
     expect(state.subsessionRevision).toBe(2);
+    expect(state.settingsRevision).toBe(2);
     expect(state.home.revision).toBe(2);
     expect(apiCalls).toEqual([]);
   });

@@ -8,7 +8,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, agentInternals, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { agentEnv } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
@@ -96,6 +96,27 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
   await browserExpect(settings.getByRole("button", { name: /Messages Tomo starts/ })).toContainText("The app, with a ping");
   expect(file().proactiveDelivery).toBe("app");
   expect(refused).toEqual([]);
+});
+
+it("an open Config page shows what Tomo's settings tool changed, without a reload", async () => {
+  writeFileSync(agentEnv.configFilePath, JSON.stringify({ subsessions: { maxRunning: 2 } }));
+  const running = mockConfig as unknown as TomoConfig;
+  Object.assign(running, { model: "claude-opus-5-6", proactiveDelivery: "chat", showThinking: false, steering: true, city: null, effort: null, locale: null, continuity: false, notifyOwnerOnSuppressedErrors: true });
+  Object.assign(running.subsessions, { maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxOpenPerProject: 5 });
+  agent = new Agent();
+  const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
+  const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, settings: agent.webSettings });
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  // What the owner wrote, as the tool reads it: the turn itself is tests/settings-tool.test.ts's.
+  agentInternals(agent).sessions.append("dm:owner", { role: "user", content: "run four tasks at once", channel: "telegram", timestamp: Date.now() });
+  await channel.start();
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/config`);
+  const row = page.locator("[data-setting=tasksRunning]");
+  await browserExpect(row.getByRole("textbox")).toHaveValue("2");
+  expect(agent.toolPorts.settings.change("dm:owner", "tasksRunning", 4, ["run four tasks at once"])).toMatchObject({ ok: true, to: 4 });
+  await browserExpect(row.getByRole("textbox")).toHaveValue("4");
 });
 
 /** Set TOMO_SETTINGS_SHOTS to a folder to keep screenshots of the task limits, for review by eye. */

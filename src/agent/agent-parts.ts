@@ -26,6 +26,7 @@ import type { ShellCall } from "../runtime/session.js";
 import { webSessionId } from "../web/owner.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { createProjectParts, wakePorts } from "./project-wiring.js";
+import { createSettingsParts } from "./settings-wiring.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
 import { isProjectSessionKey } from "../spaces/project.js";
@@ -886,17 +887,15 @@ export function buildAgentParts(state: AgentState) {
     isStopping: () => state.stopping,
   } satisfies AllDeps<InterruptedWakesDeps>);
 
-  // Tomo's tools and the web views.
-  /** What Tomo's own tools are built from (mcp/internal-server.ts). */
+  // What Tomo's own tools are built from (mcp/internal-server.ts), and the web views.
+  const { webSettings, tomoSettings } = createSettingsParts({ sessions, getChannel, limitsChanged: () => subsessionWiring.limitsChanged() });
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
     subsessions, permissionBroker, credentialBroker, projects: projectMessages, projectNotes, questions: ownerQuestions,
-    notifyOwner: (text) => ownerNotices.notifyOwner(text),
-    takeover: config.web?.enabled ? browserTakeover : undefined,
+    settings: tomoSettings, notifyOwner: (text) => ownerNotices.notifyOwner(text), takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !promptVariantFor(key).shared && liveSessionManager.hasSharedPrompt(key) === false,
-    memoryOriginFor: (key) => turnScope.memoryOriginFor(key, liveSessionManager.hasBackgroundWork(key)),
-    dailyRolledUp: (key, day) => noteDailyRollupWithoutPass(pendingNotesQueue, key, day),
+    memoryOriginFor: (key) => turnScope.memoryOriginFor(key, liveSessionManager.hasBackgroundWork(key)), dailyRolledUp: (key, day) => noteDailyRollupWithoutPass(pendingNotesQueue, key, day),
   } satisfies AllDeps<TomoToolPorts>;
   ports.tools.set(toolPorts);
   /** The web's group permissions page (agent/group-policy-web.ts). */
@@ -930,7 +929,7 @@ export function buildAgentParts(state: AgentState) {
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
     proactive, subsessionWiring, subsessions, taskRouting, ownerQuestions, commands, inboundTurns, steering,
-    inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, usageLimitWakes, toolPorts, groupPolicyPage, mcpWeb, toolImages,
+    inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, usageLimitWakes, toolPorts, webSettings, groupPolicyPage, mcpWeb, toolImages,
   });
 }
 

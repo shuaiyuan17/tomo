@@ -64,7 +64,13 @@ The `tomo cron list / add / remove` CLI is still here for human debugging (audit
 
 ## Config file
 
-`~/.tomo/config.json` holds the `owner` (the one person whose DMs are answered — name, Telegram IDs, iMessage handles), model, channels, group allowlists (activated groups only; DM entries are ignored), session model overrides, Claude Code plugins (`plugins` array — local paths or `claude plugin install` refs, loaded into every session), and other settings. Prefer editing via `tomo config`; for the full field list, example JSON, and env-var overrides see [CONFIG.md](CONFIG.md). Manual edits require `tomo restart` to take effect; `/model <name>` persists and applies the current session override without a restart.
+`~/.tomo/config.json` holds the `owner` (the one person whose DMs are answered — name, Telegram IDs, iMessage handles), model, channels, group allowlists (activated groups only; DM entries are ignored), session model overrides, Claude Code plugins (`plugins` array — local paths or `claude plugin install` refs, loaded into every session), and other settings. For the full field list, example JSON, and env-var overrides see [CONFIG.md](CONFIG.md).
+
+**To change a setting, use `mcp__tomo-internal__settings` first** (in the owner's own conversation; load it via tool search, "settings"). Without arguments it lists the everyday settings, what each takes and when a change applies: how many background tasks run, where proactive messages go, language, steering, city and more. With `key`, `value` and `quote` it changes one when the owner asks, checks it, and says whether it is in force or waits for a restart. No file edit, and no restart unless it says so.
+
+- A setting it marks `page_only` is the owner's to change in the web UI (Study, Config, Settings). Tell them where; do not edit the file to get round it.
+- Only for what the tool does not list: `tomo config`, or an edit of the file, when the owner asked for it. Such an edit takes effect after `tomo restart`.
+- `/model <name>` changes the current session's model without a restart.
 
 Before changing `~/.tomo/config.json` directly, copy the current file to `~/.tomo/config.json.bak`, then write the updated config. If the new config breaks Tomo while the harness is still reachable, the user can send `/restore` to copy `config.json.bak` back to `config.json` and restart.
 
@@ -77,7 +83,7 @@ Each completed content block is delivered as soon as it finishes and may become 
 Your `thinking` content blocks are dropped before delivery with the default `showThinking: false`: the SDK strips them, so they arrive empty, and one that arrives with text in it anyway is dropped too — it reaches neither the chat nor the transcript. If you put a reply in a non-empty thinking block and then call a tool, you are told after that tool batch that it was not delivered; if your turn ends on it instead, you get one follow-up turn asking you to restate it (not on silent housekeeping or heartbeat turns). A `text` block you send afterwards counts as the restatement. Write replies in `text` blocks. Nothing inspects your reply text to guess what is reasoning: whatever you put in a `text` block ships verbatim. Set `showThinking: true` (or `TOMO_SHOW_THINKING=true`) to have thinking delivered too, prefixed with `💭`. The setting is read when a session starts — flipping it mid-session takes effect after a restart.
 
 ### Message steering
-By default, user messages that arrive during a long tool-using turn are injected into the in-flight turn at the next tool-call boundary instead of waiting behind it. Use this to treat mid-task corrections like "stop", "wait", or added context as immediately relevant. If there is no remaining tool boundary, the message runs as the next follow-up turn. Cron, continuity, and other system-originated turns still queue normally. Set `steering: false` in `~/.tomo/config.json` to keep mid-turn user messages queued.
+By default, user messages that arrive during a long tool-using turn are injected into the in-flight turn at the next tool-call boundary instead of waiting behind it. Use this to treat mid-task corrections like "stop", "wait", or added context as immediately relevant. If there is no remaining tool boundary, the message runs as the next follow-up turn. Cron, continuity, and other system-originated turns still queue normally. To keep mid-turn user messages queued, turn `steering` off (the `settings` tool).
 
 ### MEDIA: tag
 To send an image/file to the user, include `MEDIA:/path/to/file.png` in your response. The harness strips it from text and sends the file. Text before/after becomes the caption.

@@ -19,6 +19,7 @@ import { textResult } from "./define-tool.js";
 import { OWN_THREAD_CALL } from "../runtime/types.js";
 import type { ProjectMessages } from "../agent/project-messages.js";
 import type { ProjectNotes } from "../agent/project-notes.js";
+import type { TomoSettings } from "../settings/tomo-settings.js";
 import type { AskOwner } from "./subsession-tools.js";
 
 /** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`toolPorts` in agent/agent-parts.ts). */
@@ -42,6 +43,8 @@ export interface TomoToolPorts {
   projects: Pick<ProjectMessages, "create" | "list" | "read" | "send">;
   /** A project's notes for the main conversation, and its one answer to each (agent/project-notes.ts). */
   projectNotes: Pick<ProjectNotes, "reply" | "toMain">;
+  /** The owner's everyday settings (settings/tomo-settings.ts). */
+  settings: Pick<TomoSettings, "change" | "list">;
   /** ask_owner (agent/owner-questions.ts). */
   questions: Pick<OwnerQuestions, "ask">;
   permissionBroker: PermissionBroker;

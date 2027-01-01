@@ -66,6 +66,18 @@ describe("lastReplyAt in the session registry", () => {
       .toEqual([false, false, true, true]);
   });
 
+  it("stays put for what somebody else left on a project's page: the main conversation, or another project", () => {
+    const project = spaceSessionKey("c1");
+    store.setSdkSessionId(project, "sdk-project");
+    said(project, "Compare the venues.", T + 1000, { fromMain: true });
+    said(project, "The hall is free.", T + 2000, { fromProject: { id: "c2", title: "Garden" } });
+    expect(entry(project)).not.toHaveProperty("lastReplyAt");
+    said(project, "The mill is the cheapest.", T + 3000);
+    said(project, "[proactive] The scan failed.", T + 4000);
+    said(project, "And the deposit?", T + 5000, { fromMain: true });
+    expect(entry(project)?.lastReplyAt).toBe(T + 4000);
+  });
+
   it("takes the time of the record's last block, as a history page gives it, else the record's own", () => {
     const content = "First block\nSecond block";
     said(OWNER, content, T + 9000, { said: [{ start: 0, at: T + 1000 }, { start: content.indexOf("Second"), at: T + 4000 }] });

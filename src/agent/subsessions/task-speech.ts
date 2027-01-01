@@ -12,7 +12,7 @@ import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } 
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags, extractAttachments, hasAttachmentTag, trimBlock } from "../text-utils.js";
-import { isProjectAskNote, isProjectMessageNote, isProjectReplyNote, isReportNote, isTaskEndedNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
+import { isPeerWakeNote, isProjectAskNote, isProjectMessageNote, isProjectReplyNote, isReportNote, isTaskEndedNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
 import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
@@ -361,7 +361,7 @@ export class TaskSpeech {
 
   /** Is a message or report note the message wake is for still unread? A message note whose wake is held does not count. */
   hasWakeNote(parentKey: string): boolean {
-    return this.deps.hasPendingNote(parentKey, (n) => isReportNote(n) || isProjectMessageNote(n) || isProjectReplyNote(n) || isProjectAskNote(n) || isTaskEndedNote(n)
+    return this.deps.hasPendingNote(parentKey, (n) => isReportNote(n) || isProjectMessageNote(n) || isProjectReplyNote(n) || isProjectAskNote(n) || isPeerWakeNote(n) || isTaskEndedNote(n)
       || (messageNoteNameOf(n) !== undefined && !this.notifyWakes.isHeldNote(n)));
   }
 

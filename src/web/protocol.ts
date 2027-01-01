@@ -91,7 +91,7 @@ export interface WebSession {
   /**
    * When Tomo last said something this conversation shows (ms, the server's clock): the `at` of the last `block`
    * event, or of the last recorded message of Tomo's (a reply on any channel, a notice). Not moved by the owner's
-   * messages, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
+   * messages, what the main conversation or another project left in a project, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
    * `null`: nothing said yet, or not known (no registry entry, or said before the server kept it). Absent from an older server.
    */
   lastReplyAt: number | null;
@@ -129,8 +129,9 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * `picked`: the owner's message picked an option; `content` is the line Tomo reads about it.
  * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
  * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
+ * `fromProject`: another project's coordinator left it on this project's page (its title now, or its last one once deleted).
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked" | "asks"> { id: string; group?: WebGroupLine; decision?: WebDecision; picked?: WebPickedAnswer; pictureSizes?: Record<string, [width: number, height: number]> }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked" | "asks" | "fromProject"> { id: string; fromProject?: WebProjectRef; group?: WebGroupLine; decision?: WebDecision; picked?: WebPickedAnswer; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 /** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }

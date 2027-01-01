@@ -26,14 +26,13 @@ const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss(
 const LONG = ["Compare the three venues and say which is cheapest.", "Count the deposit, the cleaning fee and the parking.", "Leave out the one by the river.", "Say what you could not find out."].join("\n");
 const session = (id: string, title: string, icon?: string) => ({ id, title, kind: "space", project: true, ...(icon ? { icon } : {}) }) as WebSession;
 const PAGE = session("page", "Launch party"), KITCHEN = session("k", "Kitchen remodel", "wrench");
-type Left = Partial<HistoryMessage> & { fromProject?: { title: string; sessionId: string } };
 async function shown(message: HistoryMessage, sessions: WebSession[] = [PAGE, KITCHEN]): Promise<HTMLElement> {
   const [entry] = parseHistory([message]);
   await act(async () => { root.render(<ActivityEnvProvider value={{ sessions, sessionId: "page" }}><RecordedMessage message={message} parsed={entry!.parsed} reactions={[]} pilled={false} showTime showChannel flash={false} confirming={false}
     receipts={false} agent="Tomo" group={false} writable live sessionId="space:1" actions={actions} /></ActivityEnvProvider>); });
   return host;
 }
-const record = (over: Left = {}): HistoryMessage => ({ id: "m1", role: "assistant", content: LONG, timestamp: 60_000, channel: "app", ...over });
+const record = (over: Partial<HistoryMessage> = {}): HistoryMessage => ({ id: "m1", role: "assistant", content: LONG, timestamp: 60_000, channel: "app", ...over });
 
 const ends = () => ["from", "to"].map((end) => host.querySelector(`[data-slot="letter-${end}"]`)?.textContent);
 

@@ -8,6 +8,7 @@ import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, sessionKind, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { OPENS } from "../sessions/leading-markers.js";
+import { leftFromElsewhere } from "../sessions/main-conversation-line.js";
 import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } from "./block-transcript.js";
@@ -363,7 +364,7 @@ function sentAfter(tail: readonly SessionMessage[] | undefined, rec: InboxRecord
   const at = tail?.findIndex((m) => m.role === "user" && m.inboxId === inboxId) ?? -1;
   // A recorded silence sent nothing: a turn shutdown cut short records the manager's NO_REPLY.
   const recorded = tail && at >= 0
-    ? tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX) && !isSilentReply(m.content))
+    ? tail.slice(at + 1).filter((m) => m.role === "assistant" && !leftFromElsewhere(m) && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX) && !isSilentReply(m.content))
     : [];
   if (rec.replyGoingOut && recorded.length === 0) return REPLY_WAS_GOING_OUT;
   if (!tail || at < 0) return "When Tomo restarted, its record did not show whether anything was sent after it.";

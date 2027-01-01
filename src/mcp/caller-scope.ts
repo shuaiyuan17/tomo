@@ -20,6 +20,7 @@ import { OWN_THREAD_CALL } from "../runtime/types.js";
 import type { ProjectMessages } from "../agent/project-messages.js";
 import type { ProjectNotes } from "../agent/project-notes.js";
 import type { TomoSettings } from "../settings/tomo-settings.js";
+import type { ProjectPeers } from "../agent/project-peers.js";
 import type { AskOwner } from "./subsession-tools.js";
 
 /** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`toolPorts` in agent/agent-parts.ts). */
@@ -45,6 +46,8 @@ export interface TomoToolPorts {
   projectNotes: Pick<ProjectNotes, "reply" | "toMain">;
   /** The owner's everyday settings (settings/tomo-settings.ts). */
   settings: Pick<TomoSettings, "change" | "list">;
+  /** A project's messages for another (agent/project-peers.ts). */
+  projectPeers: Pick<ProjectPeers, "send">;
   /** ask_owner (agent/owner-questions.ts). */
   questions: Pick<OwnerQuestions, "ask">;
   permissionBroker: PermissionBroker;
@@ -60,6 +63,11 @@ export function callIdOf(extra: unknown): string | undefined {
   const meta = isRecord(extra) ? extra._meta : undefined;
   const id = isRecord(meta) ? meta["claudecode/toolUseId"] : undefined;
   return typeof id === "string" ? id : undefined;
+}
+
+/** Did the session's own thread make this call, and no subagent? Asked once per call: the id is not good for a second. */
+export function ownThreadCall(turns: Pick<TurnScope, "takeMainThreadCall">, key: string, extra: unknown): boolean {
+  return extra === OWN_THREAD_CALL || turns.takeMainThreadCall(key, callIdOf(extra));
 }
 
 /**
@@ -119,7 +127,7 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
   };
   // A subagent may have been started by a turn the owner had no part in: a call not known to be the thread's own counts as one.
   const onOwnThread = (extra: unknown): boolean => ownerSession && turns.isOwnAudienceTurn(key)
-    && (extra === OWN_THREAD_CALL || turns.takeMainThreadCall(key, callIdOf(extra)));
+    && ownThreadCall(turns, key, extra);
   const askingAs = (askingGroups: () => string[] | undefined): AskOwner => async (request, run) => {
     const [groupKey, ...otherGroups] = askingGroups() ?? [];
     // Judged with the limits of every group in the turn (barredGroupAccess).

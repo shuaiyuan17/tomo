@@ -384,7 +384,7 @@ export function buildAgentParts(state: AgentState) {
     ...wakePorts(spaceFeed, pushBell, spaces, (prompt, key, turnKind, onUsageLimit) => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit)),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
-  const { turnOrigins, projectMessages, projectNotes } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, spaceFeed, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), canWake: () => subsessionsNow() !== undefined, heldBy: (key) => subsessionsNow()?.heldBy(key) });
+  const { turnOrigins, projectMessages, projectNotes, projectPeers } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, spaceFeed, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), canWake: () => subsessionsNow() !== undefined, heldBy: (key) => subsessionsNow()?.heldBy(key) });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
@@ -891,7 +891,7 @@ export function buildAgentParts(state: AgentState) {
   const { webSettings, tomoSettings } = createSettingsParts({ sessions, getChannel, tasksOn: subsessions !== undefined, limitsChanged: () => subsessionWiring.limitsChanged() });
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
-    subsessions, permissionBroker, credentialBroker, projects: projectMessages, projectNotes, questions: ownerQuestions,
+    subsessions, permissionBroker, credentialBroker, projects: projectMessages, projectNotes, projectPeers, questions: ownerQuestions,
     settings: tomoSettings, notifyOwner: (text) => ownerNotices.notifyOwner(text), takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !promptVariantFor(key).shared && liveSessionManager.hasSharedPrompt(key) === false,

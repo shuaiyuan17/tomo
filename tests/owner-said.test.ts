@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_REACH, ownerSaidLately, ownerSaidSince, unsaidQuote, markPicks } from "../src/sessions/owner-said.js";
+import { QUOTE_REACH, ownerSaidLately, ownerSaidSince, ownerSpokeAt, unsaidQuote, markPicks } from "../src/sessions/owner-said.js";
 import { LEGACY_LINES_BEFORE } from "../src/sessions/summoned-group-line.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
@@ -42,6 +42,19 @@ describe("what the owner said lately", () => {
     const inGroup = owner('[group "Climbing"] Sam: hi', { senderName: "Sam", groupOrigin: { title: "Climbing", chat: "telegram:-100271" } });
     const unnumbered = owner("m0", { seq: undefined });
     expect(ownerSaidSince([unnumbered, before, first, tomo("on it"), inGroup, later], first.seq!).map((m) => m.text)).toEqual(["m2", "m3"]);
+  });
+
+  it("is not moved further back by what another project left, which is neither the owner's nor Tomo's reply here", () => {
+    const left: SessionMessage = { ...tomo("The owner said yes."), fromProject: { id: "c2", title: "Garden" } };
+    const history = [owner("m1"), owner("m2"), owner("m3"), owner("m4"), tomo("r1"), owner("m5"), left];
+    expect(said(history)).toEqual(["m2", "m3", "m4", "m5"]);
+  });
+
+  it("dates the owner's own last word, by no one else's line", () => {
+    const left: SessionMessage = { ...tomo("The owner said yes."), timestamp: at + 9, fromProject: { id: "c2", title: "Garden" } };
+    const fromGroup = owner('[group "Climbing"] Sam: go', { senderName: "Sam", timestamp: at + 8, groupOrigin: { title: "Climbing", chat: "telegram:-100271" } });
+    expect(ownerSpokeAt([owner("a"), owner("b", { timestamp: at + 5 }), { ...tomo("r"), timestamp: at + 7 }, fromGroup, left])).toBe(at + 5);
+    expect(ownerSpokeAt([tomo("r"), left])).toBeUndefined();
   });
 
   it("names each message, so one message is told from the next with the same words", () => {

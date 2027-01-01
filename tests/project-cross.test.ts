@@ -159,7 +159,10 @@ describe("a message from the main conversation to a project", () => {
       expect(names, key).not.toContain("project_read");
       expect(names, key).not.toContain("project_create");
     }
-    expect(toolsOf(PROJECT).map((t) => t.name)).not.toContain("send_message");
+    // A project's own `send_message` reaches other projects: not the main conversation, a group, a task or a plain space.
+    for (const to of [DM, "alex", "owner", "main", GROUP, "task:s1", SANDBOX]) {
+      expect(await call(PROJECT, "send_message", { to, text: "m" }), to).toMatchObject({ isError: true, text: expect.stringContaining("Nothing was sent") });
+    }
   });
 
   it("is known as the main conversation's however it was recorded: one written before the record said so reads the same on the page and to project_read", async () => {

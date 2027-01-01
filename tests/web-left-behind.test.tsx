@@ -65,39 +65,57 @@ const read = (html: string) => (html.match(/<li data-left=[\s\S]*?<\/(?:button|d
 const task = (id: string, over: Partial<WebSubsession> = {}) => ({ id, title: "x", status: "active", working: true, createdAt: 0, lastActivityAt: 0, ...over }) as WebSubsession;
 afterEach(async () => { publishSubsessions([], false); await i18n.changeLanguage("en"); });
 
-describe("LeftBehind: what was written to another conversation", () => {
+describe("LeftBehind: what was written to another conversation of the owner's", () => {
   const note = (id: string, text: string, result?: Result | null) => call(id, { kind: "main_notify", text, chars: text.length }, result);
-  const toProject = (id: string, targetId: string, result?: Result | null) => call(id, { kind: "project_message", targetId, text: "Only places with a kitchen.", chars: 27 }, result);
-  const space = (id: string, title: string) => ({ id, title, kind: "space", project: true }) as ActivityEnv["sessions"][number];
-  const sessions = [space("p", "Launch party"), space("k", "Kitchen remodel")];
-  const ends = (html: string) => ["from", "to"].map((end) => new RegExp(`data-slot="letter-${end}"[^>]*>([^<]*)<`).exec(html)?.[1]);
-  it("a project's note to the main conversation, and its message to another project: letters, from here to there", () => {
-    const env = { sessions, sessionId: "p" };
-    const html = show([note("n", "Is **Saturday** free?")], { env });
-    expect(ends(html)).toEqual(["Launch party", "Main conversation"]);
+  const toProject = (id: string, over: { targetId?: string; target?: string }, result?: Result | null) => call(id, { kind: "project_message", ...over, text: "Only places with a kitchen.", chars: 27 }, result);
+  const toTask = (id: string, result?: Result | null) => call(id, { kind: "task_message", id: "s1", text: "Only places with a kitchen." }, result);
+  const env = { sessions: [{ id: "p", title: "Launch party", kind: "space", project: true } as ActivityEnv["sessions"][number]] };
+  const WORDS = "Only places with a kitchen.";
+  it("to a task, the main conversation or a project: one and the same row, but for the name", () => {
+    publishSubsessions([task("s1", { title: "Compare two desks" })]);
+    const rows = [toTask("a"), note("b", WORDS), toProject("c", { targetId: "p" })];
+    expect(read(show(rows, { env }))).toEqual([`Note to Compare two desks ${WORDS}`, `Note to Main conversation ${WORDS}`, `Note to Launch party ${WORDS}`]);
+    const row = (html: string, name: string) => html.replaceAll(name, "NAME").replace(/left:?\w*"/g, "");
+    const each = (result?: Result | null, over = {}) => [row(show([toTask("a", result)], { env, ...over }), "Compare two desks"), row(show([note("a", WORDS, result)], { env, ...over }), "Main conversation"), row(show([toProject("a", { targetId: "p" }, result)], { env, ...over }), "Launch party")];
+    for (const [first, ...rest] of [each(), each(null), each(null, { running: true }), each(lost)]) for (const other of rest) expect(other).toBe(first);
+  });
+  it("on screen the arrow and the name alone; the words before the name are for a screen reader", async () => {
+    const seen = (html: string) => /data-slot="left-name"[^>]*>(.*?)<\/span><span data-slot="left-words"/.exec(html)![1]!.replace(/<span class="sr-only">[^<]*<\/span>/g, "");
+    publishSubsessions([task("s1", { title: "Compare two desks" })]);
+    const names = () => [toTask("a"), note("b", WORDS), toProject("c", { targetId: "p" })].map((row) => seen(show([row], { env })));
+    expect(names()).toEqual(["Compare two desks", "Main conversation", "Launch party"]);
+    expect(show([note("b", WORDS)])).toContain("lucide-corner-down-right");
+    await i18n.changeLanguage("zh-Hans");
+    expect(names()).toEqual(["Compare two desks", "主会话", "Launch party"]);
+    expect(read(show([note("b", WORDS)]))).toEqual([`带话给 主会话 ${WORDS}`]);
+  });
+  it("a project by where the result says it went, by its title now, by the one the call gave, or as a project", () => {
+    const name = (row: ToolRow) => read(show([row], { env }))[0]!.replace(` ${WORDS}`, "");
+    expect(name(toProject("m", { target: "Garden" }, { outcome: { to: { title: "Old name", sessionId: "p" } } }))).toBe("Note to Launch party");
+    expect(name(toProject("m", {}, { outcome: { to: { title: "Garden", sessionId: "g" } } }))).toBe("Note to Garden");
+    expect(name(toProject("m", { target: "Garden" }))).toBe("Note to Garden");
+    expect(name(toProject("m", { targetId: "gone" }))).toBe("Note to A project");
+  });
+  it("one that did not go says so by name, with the reason, first and in red; a name alone would read as that task's own failure", () => {
+    const html = show([add("a"), toProject("m", { targetId: "p" }, lost), toProject("n", {}, lost)], { env });
+    expect(read(html).slice(0, 2)).toEqual(["Note (failed): Not sent to Launch party chat not found", "Note (failed): Not sent to a project chat not found"]);
+    expect(html.match(/data-failed/g)).toHaveLength(2);
+    expect(read(show([toTask("a", lost)]))).toEqual(["Note (failed): Not sent to a task chat not found"]);
+  });
+  it("opens when it has more lines than one, however short, whoever it is to", () => {
+    for (const result of [undefined, { outcome: { delivery: "passed" } } as Result]) {
+      expect(opens(note("n", "| A |\n| - |\n| 1 |", result))).toBe(true);
+      expect(opens(call("t", { kind: "task_message", id: "s1", text: "a\nb" }, result))).toBe(true);
+      expect(opens(note("n", WORDS, result))).toBe(false);
+    }
+  });
+  it("opens to the whole of it, as a note to a task does, and shares a row with those in a turn that did much", () => {
+    const LONG = `Is **Saturday** free? See [the list](https://example.com/list).`;
+    const { line, body, html } = opened(note("n", LONG));
+    expect([line, body]).toEqual(["Note to Main conversation", "Is Saturday free? See the list ."]);
     expect(html).toContain("<strong>Saturday</strong>");
-    expect(html).not.toContain("<ul");
-    expect(ends(show([toProject("m", "k")], { env }))).toEqual(["Launch party", "Kitchen remodel"]);
-    // The result says where it went, by the title it had when the project is gone.
-    expect(ends(show([toProject("m", "", { outcome: { to: { title: "Garden", sessionId: "g" } } })], { env }))).toEqual(["Launch party", "Garden"]);
-  });
-  it("the main conversation's message to a project; one deleted since is just a project", () => {
-    const env = { sessions, sessionId: "dm", ownerConversation: true };
-    expect(ends(show([toProject("m", "p")], { env }))).toEqual(["Main conversation", "Launch party"]);
-    expect(ends(show([toProject("m", "gone")], { env }))).toEqual(["Main conversation", "A project"]);
-  });
-  it("says when it was written", () => {
-    expect(show([note("n", "Done.")])).toContain(`<time dateTime="${new Date(1_000).toISOString()}"`);
-  });
-  it("stays open once opened, whichever element draws it: a turn being recorded draws it anew", () => {
-    const long = ["a", "b", "c", "d"].join("\n");
-    expect(show([note("n", long)])).toContain("line-clamp-3");
-    expect(show([note("n", long)], { choices: { "left:n": true } })).not.toContain("line-clamp-3");
-  });
-  it("stands under the rows of the turn's other work and counts for none of them", () => {
-    const html = show([note("n", "Done."), add("a"), add("b"), spawn("c"), spawn("d")]);
-    expect(html.match(/<li data-left=/g)).toHaveLength(4);
-    expect(html.indexOf("data-left-letter")).toBeGreaterThan(html.lastIndexOf("</ul>"));
+    expect(shape([toTask("a"), add("b"), note("c", WORDS), spawn("d"), toProject("e", { targetId: "p" })])).toEqual(["note:a+c+e", "todo:b", "task:d"]);
+    expect(show([toTask("a"), add("b"), note("c", WORDS), spawn("d"), toProject("e", { targetId: "p" })])).toMatch(/Notes<span[^>]*>3</);
   });
 });
 
@@ -107,7 +125,7 @@ describe("LeftBehind: a row a thing", () => {
       "Started a task: Task a", "To telegram:-m Words m", "Added a to-do: Todo b next: ask · waiting on you", "Closed a to-do: Todo c Closed · sent it"]);
     expect(read(show([memory("a"), call("b", { kind: "memory_str_replace", path: "x/home.md", old: "chicken", new: "salmon" }),
       call("c", { kind: "task_message", id: "s13", text: "use the cheap one" }), call("d", { kind: "schedule_create", name: "Water", schedule: "0 9 * * *", message: "m" }, { outcome: { lifecycle: "once" } })])))
-      .toEqual(["Added to memory: a.md +1 line", "Edited memory: home.md chicken → salmon", "Note to a task use the cheap one", "Scheduled a task · once: Water 0 9 * * * · once"]);
+      .toEqual(["Added to memory: a.md +1 line", "Edited memory: home.md chicken → salmon", "Note to A task use the cheap one", "Scheduled a task · once: Water 0 9 * * * · once"]);
   });
   it("a call about a task names it by its title once the list has it, never by its id; cancelled, the row has nothing more to open to", () => {
     const cancel = call("b", { kind: "task_cancel", id: "s13", reason: "moot" });
@@ -180,9 +198,9 @@ describe("opened: what the row does not say, and nothing it does", () => {
   const LONG = "Use the cheap one.\n\n- one\n- two, see [the list](https://example.com/list)";
   const note = call("n", { kind: "task_message", id: "s13", text: LONG });
   it("the row is the heading: no second one, the sentence gone from it, the whole text once, rendered, on the row's own colour", () => {
-    expect(read(show([note]))).toEqual(["Note to a task Use the cheap one. one two, see the list"]);
+    expect(read(show([note]))).toEqual(["Note to A task Use the cheap one. one two, see the list"]);
     const { html, line, body } = opened(note);
-    expect(line).toBe("Note to a task");
+    expect(line).toBe("Note to A task");
     expect(body).toBe("Use the cheap one. one two, see the list");
     expect(html).toContain('href="https://example.com/list"');
     expect(html).not.toMatch(/Passed a note|\]\(https/);

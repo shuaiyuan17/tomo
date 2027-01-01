@@ -141,7 +141,7 @@ const cubic = (points: readonly number[]) => `cubic-bezier(${points.join(", ")})
  * `--motion-quick` closing. Toggled again mid-way it turns back from the
  * height it is at. Motion's height animation needs the element to come and
  * go, so this is a Web Animation, measured here. `clamp`: closing, the line
- * clamp `open` lifted (a height limit too) is held off until the height is in, so the lines go
+ * clamp `open` lifted is held off until the height is in, so the lines go
  * behind the edge rather than all at once. Under reduced motion, nothing.
  */
 export function useToggleHeight(ref: RefObject<HTMLElement | null>, open: boolean, { clamp = false }: { clamp?: boolean } = {}): void {
@@ -178,12 +178,11 @@ export function useToggleHeight(ref: RefObject<HTMLElement | null>, open: boolea
     const to = el.getBoundingClientRect().height;
     last.current = to;
     if (from === null || Math.abs(from - to) < 1 || reducedMotion()) return;
-    const held = { overflow: el.style.overflow, clamp: el.style.getPropertyValue("-webkit-line-clamp"), maxHeight: el.style.maxHeight };
+    const held = { overflow: el.style.overflow, clamp: el.style.getPropertyValue("-webkit-line-clamp") };
     el.style.overflow = "hidden";
-    if (clamp && !open) { el.style.setProperty("-webkit-line-clamp", "none"); el.style.maxHeight = "none"; }
+    if (clamp && !open) el.style.setProperty("-webkit-line-clamp", "none");
     const restore = () => {
       el.style.overflow = held.overflow;
-      el.style.maxHeight = held.maxHeight;
       if (held.clamp) el.style.setProperty("-webkit-line-clamp", held.clamp); else el.style.removeProperty("-webkit-line-clamp");
     };
     const animation = el.animate([{ height: `${from}px` }, { height: `${to}px` }],

@@ -241,11 +241,11 @@ export function App() {
   const [openedSub, setOpenedSub] = useState<string>();
   const [openSubRequest, setOpenSubRequest] = useState(0);
   const ownerConversation = !!selectedId && selectedId === ownerId;
-  const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId, ownerConversation,
+  const activityEnv = useMemo(() => ({ sessions, sessionId: selectedId,
     openTask: (id: string) => { setOpenedSub(id); setOpenSubRequest((n) => n + 1); setMenuOpen(false); setTasksOpen(true);
       // Crowded on Home, the conversation the press came from goes away: focus lands on the Tasks button, not the document.
       if (crowdedNow.current && pageChatOpenNow.current) { setPageChatOpen(false); requestAnimationFrame(() => tasksButton.current?.focus()); } } }),
-    [sessions, selectedId, ownerConversation, setTasksOpen, setPageChatOpen]);
+    [sessions, selectedId, setTasksOpen, setPageChatOpen]);
   const running = activeSubsessions(subsessionList.tasks);
   const asking = askingSubsessions(subsessionList.tasks);
   // Same gate as a message.

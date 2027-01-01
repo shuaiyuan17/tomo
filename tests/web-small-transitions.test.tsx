@@ -107,17 +107,6 @@ describe("useToggleHeight: a block whose content changes on a toggle eases to it
     expect(el().style.overflow).toBe("hidden");
   });
 
-  it("closing a clamped block lifts its height limit with the clamp until the height is in", () => {
-    const calls = fakeAnimate(HTMLElement.prototype as HTMLElement);
-    height = 140;
-    render(createElement(Clamp, { open: true, clamp: true }));
-    height = 60;
-    render(createElement(Clamp, { open: false, clamp: true }));
-    expect(el().style.maxHeight).toBe("none");
-    calls[0]!.animation.finish();
-    expect(el().style.maxHeight).toBe("");
-  });
-
   it("an element that mounts after the first render (a brief that loads) still eases on its first toggle", () => {
     const calls = fakeAnimate(HTMLElement.prototype as HTMLElement);
     function Late({ loaded, open }: { loaded: boolean; open: boolean }) {

@@ -37,9 +37,9 @@ export const activity = {
   /** What a turn left behind, a row a thing under its reply (left-behind.tsx). */
   row: {
     list: "Left behind by this turn", said: "{{what}}:", sr: "{{kind}} ({{state}})",
-    kind: { task: "Task", note: "Note to a task", cancel: "Cancelling a task", todo: "To-do", schedule: "Scheduled task", memory: "Memory", send: "Message" },
-    many: { task: "Tasks", note: "Notes to tasks", cancel: "Cancelled tasks", todo: "To-dos", schedule: "Scheduled", memory: "Memory edits", send: "Messages" },
-    noteTo: "Note to {{task}}", cancelled: "Cancel {{task}}", to: "To {{name}}", toYou: "To you", delegate: "Ask {{name}} to write",
+    kind: { task: "Task", note: "Note", cancel: "Cancelling a task", todo: "To-do", schedule: "Scheduled task", memory: "Memory", send: "Message" },
+    many: { task: "Tasks", note: "Notes", cancel: "Cancelled tasks", todo: "To-dos", schedule: "Scheduled", memory: "Memory edits", send: "Messages" },
+    noteTo: "Note to", noteFrom: "Note from", main: "Main conversation", project: "a project", cancelled: "Cancel {{task}}", to: "To {{name}}", toYou: "To you", delegate: "Ask {{name}} to write",
     notTo: "Not sent to {{name}}", notToYou: "Not sent to you", failed: "Failed: ",
     todo: { done: "Closed", drop: "Dropped", snooze: "Snoozed", handoff: "Handed to you" },
     once: "once", newFile: "new file", rewritten: "rewritten", deleted: "deleted, kept 30 days",
@@ -65,7 +65,6 @@ export const activity = {
     task_one: "worked with a task", task_other: "worked with {{count}} tasks",
     taskCheck_one: "checked a task", taskCheck_other: "checked tasks {{count}} times",
     message_one: "sent a message", message_other: "sent {{count}} messages",
-    letter_one: "tried to write to another conversation", letter_other: "tried to write to other conversations {{count}} times",
     reaction_one: "reacted to a message", reaction_other: "reacted to {{count}} messages",
     todo_one: "updated a to-do", todo_other: "updated {{count}} to-dos",
     schedule_one: "changed a scheduled task", schedule_other: "changed {{count}} scheduled tasks",

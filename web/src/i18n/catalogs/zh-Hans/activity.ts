@@ -38,9 +38,9 @@ export const activity = {
   /** 一轮留下的东西，回复下面一件一行（left-behind.tsx）。 */
   row: {
     list: "这一轮留下的", said: "{{what}}：", sr: "{{kind}}（{{state}}）",
-    kind: { task: "任务", note: "给任务带话", cancel: "取消任务", todo: "待办", schedule: "定时任务", memory: "记忆", send: "消息" },
+    kind: { task: "任务", note: "带话", cancel: "取消任务", todo: "待办", schedule: "定时任务", memory: "记忆", send: "消息" },
     many: { task: "任务", note: "带话", cancel: "取消", todo: "待办", schedule: "定时", memory: "记忆", send: "发出" },
-    noteTo: "带话给{{task}}", cancelled: "取消{{task}}", to: "发给 {{name}}", toYou: "发给你", delegate: "请 {{name}} 代写",
+    noteTo: "带话给", noteFrom: "来自", main: "主会话", project: "一个项目", cancelled: "取消{{task}}", to: "发给 {{name}}", toYou: "发给你", delegate: "请 {{name}} 代写",
     notTo: "没发给 {{name}}", notToYou: "没发给你", failed: "没做成：",
     todo: { done: "了结", drop: "撤掉", snooze: "推后", handoff: "交给你" },
     once: "只跑一次", newFile: "新文件", rewritten: "整篇重写", deleted: "删了，留 30 天",
@@ -65,7 +65,6 @@ export const activity = {
     task_other: "处理了 {{count}} 个任务",
     taskCheck_other: "看了 {{count}} 次任务",
     message_other: "发了 {{count}} 条消息",
-    letter_other: "试着给别的会话留了 {{count}} 次话",
     reaction_other: "回应了 {{count}} 条消息",
     todo_other: "改了 {{count}} 条待办",
     schedule_other: "改了 {{count}} 个定时任务",

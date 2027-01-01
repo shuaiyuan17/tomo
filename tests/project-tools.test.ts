@@ -35,7 +35,7 @@ const { configuredVerifyDeps, scansSpaceMemory } = await import("../src/memory/v
 const { memoryVerifyDryRun } = await import("../src/cli/memory-verify.js");
 
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean };
-type ToolHandle = { name: string; description: string; handler: (args: Record<string, unknown>) => Promise<ToolResult> };
+type ToolHandle = { name: string; description: string; inputSchema: object; handler: (args: Record<string, unknown>) => Promise<ToolResult> };
 
 const posted: Array<[string, string]> = [];
 function handles(tools: ToolHandle[]) {
@@ -100,8 +100,10 @@ describe("whether a space is a project", () => {
 });
 
 describe("a project's tools on Tomo's own server", () => {
-  it("are post, a question for its page, the note for the main conversation, its schedules, the memory tools and its own recall: no tool that writes to a chat or names another session", () => {
-    expect(server("space:c1").names).toEqual(["post", "ask_owner", "main_notify", "schedule_create", "schedule_list", "schedule_enable", "schedule_remove", ...MEMORY_TOOL_NAMES, "recall_conversation"]);
+  it("are post, a question for its page, the note for the main conversation, its schedules, the memory tools and its own recall: and a message for another project, no tool that writes to a chat or names any other session", () => {
+    expect(server("space:c1").names).toEqual(["post", "ask_owner", "main_notify", "send_message", "schedule_create", "schedule_list", "schedule_enable", "schedule_remove", ...MEMORY_TOOL_NAMES, "recall_conversation"]);
+    // Its `send_message` is one of its own: a project is all it can name.
+    expect(Object.keys(server("space:c1").tools.find((t) => t.name === "send_message")!.inputSchema)).toEqual(["to", "text", "wake"]);
     for (const name of ["send_message", "list_sessions", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"]) expect(server("dm:owner").names, name).toContain(name);
   });
 

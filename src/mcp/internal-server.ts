@@ -27,8 +27,8 @@ import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { readTaskTranscript } from "../agent/subsessions/task-transcript.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools, postTool } from "./message-tools.js";
-import { callIdOf, callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
-import { buildProjectTools, mainNotifyTool } from "./project-tools.js";
+import { callIdOf, callerScope, ownThreadCall, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
+import { buildProjectTools, mainNotifyTool, projectSendTool } from "./project-tools.js";
 import { buildSettingsTools } from "./settings-tools.js";
 import { buildQuestionTools, projectQuestionTool } from "./question-tools.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -37,7 +37,7 @@ import { watchBus } from "../watch/bus.js";
 import { toClaudeMcpServer } from "./claude-server.js";
 import { textResult } from "./define-tool.js";
 import { isProjectSessionKey } from "../spaces/project.js";
-import { OWN_THREAD_CALL, type RuntimeTool } from "../runtime/types.js";
+import type { RuntimeTool } from "../runtime/types.js";
 
 export const TOMO_INTERNAL_MCP_NAME = "tomo-internal";
 const TOMO_INTERNAL_MCP_VERSION = "0.1.0";
@@ -140,16 +140,19 @@ function spaceMemoryTools(callerSessionKey: string): RuntimeTool[] {
  * nightly check judges those writes as it does a task's). Schedules: its own.
  * `post`: its own feed. Tasks: its own, local ones only (every turn here is
  * the owner's alone, so the scope never changes). None of the message tools:
- * a project writes to no chat, and names no other session.
+ * a project writes to no chat, and its own `send_message` names other projects only.
  */
 function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
   const id = spaceIdFromSessionKey(callerSessionKey);
   if (id === undefined) return [];
   const ownSpaceDir = spaceMemoryDir(id);
+  // What leaves the project's page is the coordinator's word, not a subagent's.
+  const ownThread = (extra: unknown): boolean => ownThreadCall(ports.turns, callerSessionKey, extra);
   return [
     postTool(ports.send, callerSessionKey),
     projectQuestionTool(ports.questions, callerSessionKey),
-    mainNotifyTool(ports.projectNotes, callerSessionKey),
+    mainNotifyTool(ports.projectNotes, callerSessionKey, ownThread),
+    projectSendTool(ports.projectPeers, callerSessionKey, ownThread),
     ...buildCronTools(undefined, callerSessionKey),
     ...buildMemoryTools({
       store: memoryStore,
@@ -242,7 +245,7 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
     ...(taskGroupSession ? {} : { askOwner: askOwnerToSpawn, ownerScope: callerSessionKey }),
     ...(ownerSession ? { onOwnersWord: {
       // A subagent may have been started by a turn the owner had no part in: a call not known to be the thread's own counts as one.
-      holds: (extra) => (extra === OWN_THREAD_CALL || turns.takeMainThreadCall(callerSessionKey, callIdOf(extra))) && turns.hasOwnerMessage(callerSessionKey),
+      holds: (extra) => ownThreadCall(turns, callerSessionKey, extra) && turns.hasOwnerMessage(callerSessionKey),
       tellOwner: notifyOwner,
     } } : {}),
     // A group's task runs on Claude only (runtime/select.ts): no OpenCode model is offered to it.

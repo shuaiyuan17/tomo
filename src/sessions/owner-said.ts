@@ -41,7 +41,8 @@ function wordsOf(m: SessionMessage): OwnerWords {
  */
 export function ownerSaidLately(messages: readonly SessionMessage[]): OwnerWords[] {
   let reply = -1;
-  for (const [i, m] of messages.entries()) if (m.role === "assistant") reply = i;
+  // What another project left is no reply of Tomo's here: it does not move the owner's words further back.
+  for (const [i, m] of messages.entries()) if (m.role === "assistant" && !m.fromProject) reply = i;
   const words = (list: readonly SessionMessage[]): OwnerWords[] => list.filter(ownersOwn).map(wordsOf);
   return [...words(messages.slice(0, reply + 1)).slice(-QUOTE_REACH), ...words(messages.slice(reply + 1))];
 }
@@ -49,6 +50,11 @@ export function ownerSaidLately(messages: readonly SessionMessage[]): OwnerWords
 /** The owner's own messages from the transcript seq `since` on, oldest first: those of a turn that began there. */
 export function ownerSaidSince(messages: readonly SessionMessage[], since: number): OwnerWords[] {
   return messages.filter((m) => m.seq !== undefined && m.seq >= since && ownersOwn(m)).map(wordsOf);
+}
+
+/** When the owner themselves last wrote or picked something in the conversation; undefined when nothing kept in it is theirs. */
+export function ownerSpokeAt(messages: readonly SessionMessage[]): number | undefined {
+  return messages.filter(ownersOwn).at(-1)?.timestamp;
 }
 
 const plain = (text: string): string => text.replace(/\s+/g, " ").trim();

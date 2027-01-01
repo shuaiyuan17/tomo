@@ -545,6 +545,7 @@ const EVENT_ROWS: MatrixRow[] = [
   event("subsession-activity", TASK_TO_PARENT),
   event("subsession-handback", TASK_TO_PARENT),
   event("project-message", PROJECT_EVENT),
+  event("project-peer", PROJECT_EVENT),
   event("project-note", OWNER_MARKED),
   event("project-reply", PROJECT_EVENT),
   event("project-task-ended", OWNER_MARKED),

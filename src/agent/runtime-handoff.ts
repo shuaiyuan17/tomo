@@ -38,7 +38,8 @@ function told(message: SessionMessage): boolean {
 
 /** Who said it, as the harness knows it: never from a name the sender chose. */
 function speaker(message: SessionMessage): string {
-  // What the owner's main conversation left a project is neither the coordinator's words nor the owner's.
+  // What the owner's main conversation or another project left a project is neither the coordinator's words nor the owner's.
+  if (message.role === "assistant" && message.fromProject) return "Another project's coordinator (not the owner, not you)";
   if (message.role === "assistant") return message.fromMain === true ? "The main conversation (Tomo there, not the owner)" : "You";
   return message.content.trimStart().startsWith("[group") ? "Group" : "Owner";
 }

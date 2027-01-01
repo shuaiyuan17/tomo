@@ -139,7 +139,8 @@ function formatMessage(msg: SessionMessage, hit?: { score: number; matchIndex: n
   const content = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
   const who = msg.role === "user" && msg.senderName ? `user (${msg.senderName})`
     // Left a project by the owner's main conversation: not this conversation's assistant, and not the owner.
-    : msg.fromMain === true ? "the main conversation (Tomo there, not the owner)" : msg.role;
+    : msg.fromMain === true ? "the main conversation (Tomo there, not the owner)"
+    : msg.fromProject ? `the coordinator of another project, "${String(msg.fromProject.title)}" (not the owner)` : msg.role;
   const seq = msg.seq != null ? ` #${msg.seq}` : "";
   const score = hit ? ` (score ${hit.score.toFixed(2)})` : "";
   return `[${formatTimestamp(msg.timestamp)}]${seq} ${who}${score}: ${excerptAround(content, hit?.matchIndex ?? 0)}`;

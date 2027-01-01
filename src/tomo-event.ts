@@ -62,6 +62,7 @@ export type TomoEventType =
   | "project-message"    // the owner's main conversation leaving a project a message (send_message to it), read by its coordinator
   | "project-note"       // a project's coordinator leaving the owner's main conversation a note (main_notify; name = project id:ask|fyi:n)
   | "project-reply"      // the main conversation's one answer to such a note, read by the coordinator (name = project id#n)
+  | "project-peer"       // another project's coordinator leaving a project a message (its send_message; name = sender's project id:ask|fyi:n)
   | "project-task-ended" // a task a project started on such a message has ended; told once to the main conversation (name = task id)
   | "owner-actions"    // what the owner did by hand in the app since their session's last turn, merged (src/owner-actions/)
   | "moved-to-background" // what a turn waited on was moved to the background, so a message could be read (agent/auto-background.ts)

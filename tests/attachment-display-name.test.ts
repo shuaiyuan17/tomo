@@ -179,6 +179,30 @@ describe("the notice and the browser's card", () => {
     expect([...fileNoticeNames(marker)]).toEqual([[saved, CHINESE], ["/w/memory/incoming-files/2026-12-31/120001_web_owner_Q3_____final_v2_.pdf", "Q3 报告 (final v2).pdf"],
       ["/w/memory/incoming-files/2026-12-31/120002_web_owner_a__b__c__d.txt", "a (b, c) d.txt"]]);
   });
+  it("a name that holds a status's own words is still one file, under its whole name, with its path", () => {
+    const path = "/w/memory/incoming-files/2026-12-31/120004_web_owner_a.pdf";
+    const other = "/w/memory/incoming-files/2026-12-31/120005_web_owner_b.md";
+    for (const raw of ["a (b, 1 KB) NOT saved.pdf", "a (b, 1 KB) NOT saved — over the 2.0 GB limit.pdf", "a (b, 1 KB) NOT here yet — still downloading.pdf", "a (b, 1 KB) saved to x.pdf", "a (b, 1 KB) NOT (c, 2 KB) NOT saved.pdf"]) {
+      const name = displayAttachmentFilename(raw, "application/pdf");
+      expect(name).toBe(raw);
+      // Saved, alone and beside another file on either side.
+      const saved = { filename: name, mimeType: "application/pdf", byteSize: 3, savedPath: path, status: "saved" as const };
+      const md = { filename: "b.md", mimeType: "text/markdown", byteSize: 8, savedPath: other, status: "saved" as const };
+      expect(splitAttachments(formatFileMarker([saved]))).toEqual([{ kind: "attachment", label: "File", names: [raw], files: [{ name: raw, size: "3 B", path }] }]);
+      expect(splitAttachments(formatFileMarker([saved, md]))[0]).toMatchObject({ names: [raw, "b.md"], files: [{ name: raw, size: "3 B", path }, { name: "b.md", size: "8 B", path: other }] });
+      expect(splitAttachments(formatFileMarker([md, saved]))[0]).toMatchObject({ names: ["b.md", raw], files: [{ name: "b.md", size: "8 B", path: other }, { name: raw, size: "3 B", path }] });
+      expect([...fileNoticeNames(formatFileMarker([saved]))]).toEqual([[path, raw]]);
+      expect([...fileNoticeNames(formatFileMarker([md, saved, md]))]).toEqual([[other, "b.md"], [path, raw]]);
+      expect(attachmentPaths(formatFileMarker([md, saved]))).toEqual([other, path]);
+      // Not saved: every status, still one file of that name, with no path; and the server names none.
+      for (const status of ["too-large", "source-limit", "no-space", "over-day-limit", "downloading", "storage-disabled", "save-failed", "source-unavailable", "source-missing"] as const) {
+        const marker = formatFileMarker([{ filename: name, mimeType: "application/pdf", byteSize: 3, limitBytes: 1024, freeBytes: 2048, status }, md]);
+        expect(splitAttachments(marker)[0]).toMatchObject({ names: [raw, "b.md"], files: [{ name: raw, size: "3 B" }, { name: "b.md", size: "8 B", path: other }] });
+        expect((splitAttachments(marker)[0] as { files: Array<{ path?: string }> }).files[0]!.path).toBeUndefined();
+        expect([...fileNoticeNames(marker)]).toEqual([[other, "b.md"]]);
+      }
+    }
+  });
   it("a record written with an underscore name reads as it always did", () => {
     const old = `[Sent 2 files: __________8_.xlsx (${XLSX}, 4.2 KB) saved to ${saved}; notes.md (type unknown, treated as application/octet-stream, 12 B) saved to /w/memory/incoming-files/2026-12-31/120003_web_owner_notes.md. Contents not attached to this message — open the path if you need them.] hi`;
     expect(splitAttachments(old)[0]).toMatchObject({ kind: "attachment", files: [

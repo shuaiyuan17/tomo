@@ -79,8 +79,9 @@ export function splitAttachments(content: string): MessagePart[] {
         ...(paths.length ? { files: paths.map((path) => ({ name: documentName(fileName(path)), path })) } : {}) });
     } else {
       // fileStore's notice: "<name> (<type>, <size>) saved to …" or "… NOT …". The name (displayAttachmentFilename) holds no
-      // ";", "/" or square bracket, but may hold spaces and parentheses: it ends at the last "(type, size)" before the status.
-      const files = [...rest.matchAll(/(?:^:\s*|;\s*)([^;]+?) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)| NOT )/g)]
+      // ";", "/" or square bracket, but may hold spaces, parentheses and a status's own words ("a (b, 1 KB) NOT saved.pdf"): it
+      // is taken as long as it can be, so it ends at the notice's last "(type, size)" that a status follows, in its whole wording.
+      const files = [...rest.matchAll(/(?:^:\s*|;\s*)([^;]+) \((?:[^()]*), ([^(),]+)\)(?: saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)| NOT (?:saved|here yet) — )/g)]
         .flatMap(([, name, size, path]) => name === undefined || size === undefined ? [] : [{ name: shownTitle(name), size: size.trim(), ...(path ? { path } : {}) }]);
       const names = files.length ? files.map((file) => file.name)
         : [...rest.matchAll(/(?:^:\s*|;\s*)([^;—]+?)\s+—/g)].map((m) => m[1]?.trim() ?? "").filter(Boolean);

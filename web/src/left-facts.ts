@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
+import type { WebProjectRef } from "../../src/web/space-protocol.js";
 import type { ActivityEnv } from "./activity-env.js";
 import { knownActivity } from "./activity.js";
 import { i18n } from "./i18n/index.js";
@@ -50,6 +51,13 @@ export function sendName(activity: SendActivity, env: ActivityEnv): string {
   const session = activity.targetId ? env.sessions.find((s) => s.id === activity.targetId) : undefined;
   return session?.title || activity.target;
 }
+export type NoteActivity = Extract<ToolActivity, { kind: "task_message" | "main_notify" | "project_message" }>;
+/** Left to another conversation of the owner's: a task, a project, the main one. */
+export const isNote = (activity: ToolActivity | undefined): activity is NoteActivity =>
+  activity?.kind === "task_message" || activity?.kind === "main_notify" || activity?.kind === "project_message";
+/** A project by its title in the sidebar now, else by the one it went by; none when neither is known. */
+export const projectName = (ref: Partial<WebProjectRef> | undefined, env: ActivityEnv): string | undefined =>
+  env.sessions.find((s) => s.id === ref?.sessionId)?.title || ref?.title || undefined;
 /** The channel a send to someone else went by, in words; none for one to the owner, or to a target on no channel the page names. */
 export function sendChannel(activity: SendActivity, t: T): string | undefined {
   const [prefix] = activity.target.split(":");
@@ -128,7 +136,9 @@ const ROW_CHARS = 400;
 /** Words a row cannot give whole: too long for it, or with a link, which only leads somewhere opened. */
 const fuller = (text: string | undefined) => !!text && (text.length > ROW_CHARS || /\]\([^)\s]|https?:\/\/\S/.test(text));
 
-const noteAdds = (text: string, outcome: ToolOutcome | undefined) => fuller(text) || outcome?.delivery === "queued" || outcome?.delivery === "released";
+/** A note of several lines opens however short: a table or code run into one line is not read there. */
+export const noteFuller = (text: string) => fuller(text) || text.trim().includes("\n");
+const noteAdds = (text: string, outcome: ToolOutcome | undefined) => noteFuller(text) || outcome?.delivery === "queued" || outcome?.delivery === "released";
 /** Without words the row names what it carries; with them, those are left out. */
 const sendAdds = (activity: SendActivity) => !!activity.replyTo || !!activity.effect || (!!activity.text && (fuller(activity.text) || !!activity.media?.length || !!activity.stickers));
 
@@ -142,7 +152,7 @@ export function addsMore(row: ToolRow, state: CallState, t: T): boolean {
   switch (activity?.kind) {
     // Failed too: what did not go through is not in its reason.
     case "task_spawn": case "schedule_create": return true;
-    case "task_message": return state === "error" || noteAdds(activity.text, outcome);
+    case "task_message": case "main_notify": case "project_message": return state === "error" || noteAdds(activity.text, outcome);
     case "task_cancel": return state !== "error" && fuller(activity.reason);
     case "send_message": return (state === "error" && !!activity.text) || sendAdds(activity);
     case "todo_add": case "todo_resolve": return state !== "error" && (todoAlso(activity, outcome, state, t).length > 0 || todoSays(activity, outcome, state, t).some(fuller));

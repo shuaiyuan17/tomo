@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPdfBytes, MAX_SHELF_FILE_BYTES, parseShelfPath, readShelf, shelfKind, shelfPath, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
 import { contentDisposition } from "../src/web/api/route.js";
+import { withSelectionScript } from "../src/shelf/selection-script.js";
 import { shelfPdfCsp } from "../src/web/api/shelf.js";
 import { securityHeaders } from "../src/web/security.js";
 import { WebData } from "../src/web/data.js";
@@ -171,6 +172,18 @@ describe("the Shelf routes", () => {
       + `img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors ${web.base}`);
     const csp = String(response.headers["content-security-policy"]);
     for (const absent of ["allow-same-origin", "allow-popups", "allow-top-navigation", "'self'", "unsafe-eval"]) expect(csp).not.toContain(absent);
+  });
+
+  it("gives the selection script to the Shelf's own frame alone: a download and any other frame get the file's bytes, and no header differs", async () => {
+    const page = Buffer.from("<!doctype html><html><head><title>T</title></head><body>caf\u00e9 \u6837\u5b50</body></html>");
+    put("tool.html", page);
+    const get = (query: string, headers: Record<string, string | undefined> = {}) => web.get(`/api/v1/shelf/file?name=tool.html${query}`, headers);
+    const framed = await get("&selection=1", IFRAME), plain = await get("", IFRAME);
+    expect(framed.text).toBe(Buffer.concat(withSelectionScript(page)).toString());
+    expect(framed.text).toContain("tomo-shelf-selection");
+    for (const response of [plain, await get(""), await get("&selection=1")]) expect(response.text).toBe(page.toString());
+    expect(framed.headers["content-security-policy"]).toBe(plain.headers["content-security-policy"]);
+    expect(framed.headers["content-length"]).toBe(String(Buffer.byteLength(framed.text)));
   });
 
   it("serves the page's iframe only same-origin, as a navigation, and only for .html", async () => {

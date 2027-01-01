@@ -53,7 +53,8 @@ export function useShelfSelection(order: readonly string[], active: boolean): Sh
       const target = e.target instanceof HTMLElement ? e.target : null;
       if (e.defaultPrevented || target?.closest("input, textarea, [contenteditable]") || document.querySelector(OPEN_OVERLAY)) return;
       if (target && target !== document.body && !target.closest("#shelf")) return;
-      if (e.key.toLowerCase() === "a" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && order.length) { e.preventDefault(); setSelected(new Set(order)); return; }
+      // In a preview's text it is the text's (selection-area.tsx).
+      if (e.key.toLowerCase() === "a" && !target?.closest("[data-selection-text]") && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && order.length) { e.preventDefault(); setSelected(new Set(order)); return; }
       if (e.key === "Escape" && any) { e.preventDefault(); clear(); }
     };
     // Capturing, before the preview's own Escape (shelf-page.tsx): with files chosen, Escape lets them go first.

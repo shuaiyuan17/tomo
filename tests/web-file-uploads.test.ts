@@ -618,7 +618,8 @@ describe("GET /sessions/<id>/file: a file the owner sent, by its marker's path, 
       const got = await call(url, { cookie });
       expect(got.status).toBe(200);
       expect(got.headers["content-type"]).toBe("application/octet-stream");
-      expect(got.headers["content-disposition"]).toBe(`attachment; filename="${saved.split("/").pop()}"`);
+      // Named as the sender named it, not as it is stored.
+      expect(got.headers["content-disposition"]).toBe(`attachment; filename="page.html"; filename*=UTF-8''page.html`);
       expect(got.headers["content-security-policy"]).toContain("sandbox");
       expect(got.headers["x-content-type-options"]).toBe("nosniff");
       expect(got.headers["cache-control"]).toBe("no-store");

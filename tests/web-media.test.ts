@@ -193,8 +193,9 @@ describe("attachmentFile: an inbound file or document, as a download", () => {
     await expect(data.attachmentFile(ownerId, md)).rejects.toMatchObject({ status: 404 });
     await data.history(ownerId);
     const read = async (path: string) => { const file = await data.attachmentFile(ownerId, path); const body = await text(file.stream); expect(file.size).toBe(body.length); return { name: file.name, body }; };
-    expect(await read(md)).toEqual({ name: md.split("/").pop(), body: "# Notes\n" });
-    expect((await read(pdf)).body).toBe("%PDF-1.4");
+    // A file under the name its notice gives; a document, whose marker has none, under its stored one.
+    expect(await read(md)).toEqual({ name: "notes.md", body: "# Notes\n" });
+    expect(await read(pdf)).toEqual({ name: pdf.split("/").pop(), body: "%PDF-1.4" });
     expect((await read(web)).body).toBe("# Notes\n");
     save(web, "");
     expect((await read(web)).body).toBe("");

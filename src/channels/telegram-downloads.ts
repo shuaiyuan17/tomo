@@ -10,7 +10,7 @@ import {
   readDocumentResponseWithCap,
 } from "./attachments.js";
 import { log } from "../logger.js";
-import { sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
+import { displayAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
 import { storeIncomingFile, type InboundStoragePolicy } from "./inbound-storage.js";
 import type { VoiceTranscriber } from "../voice/inbound.js";
 
@@ -85,7 +85,7 @@ export async function downloadDocument(
 
 /** Download a file straight into the file store (never whole in memory), and say how it went. */
 export async function downloadToStore(ctx: TelegramDownloadContext, fileId: string, mimeType: string, filename: string, declaredSize: number | undefined, chatId: string, group: boolean): Promise<SavedFileNotice> {
-  const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
+  const base = { filename: displayAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
   const beyondBots = { ...base, limitBytes: TELEGRAM_DOWNLOAD_LIMIT_BYTES, status: "source-limit" as const };
   if (declaredSize !== undefined && declaredSize > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
     log.warn({ chatId, mimeType, declaredSize }, "Telegram file over what a bot may download; not fetched");
@@ -122,7 +122,7 @@ export async function downloadAudio(
   chatId: string,
   group: boolean,
 ): Promise<{ notice: SavedFileNotice; transcribePath?: string; cleanup: () => Promise<void> }> {
-  const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
+  const base = { filename: displayAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
   const none = async () => {};
   if (ctx.fileStoreBaseDir || (declaredSize ?? 0) > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
     const notice = await downloadToStore(ctx, fileId, mimeType, filename ?? base.filename, declaredSize, chatId, group);

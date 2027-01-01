@@ -1445,7 +1445,7 @@ describe("TelegramChannel videos", () => {
   const video = (extra: Record<string, unknown> = {}) => ({ file_id: "v", file_unique_id: "u", width: 1, height: 1, duration: 9, mime_type: "video/mp4", file_size: 9, ...extra });
 
   it.each([
-    ["a video", { video: video({ file_name: "IMG 1.MOV", mime_type: "video/quicktime" }), caption: "look" }, /^\[Sent a file: IMG_1\.MOV \(video\/quicktime, 9 B\) saved to .*\] look$/],
+    ["a video", { video: video({ file_name: "IMG 1.MOV", mime_type: "video/quicktime" }), caption: "look" }, /^\[Sent a file: IMG 1\.MOV \(video\/quicktime, 9 B\) saved to \S+_IMG_1\.MOV\. .*\] look$/],
     ["a round video message", { video_note: { file_id: "v", file_unique_id: "u", length: 240, duration: 9, file_size: 9 } }, /^\[Sent a file: video-note-5\.mp4 \(video\/mp4, 9 B\) saved to /],
     ["a GIF, which carries a document too", { animation: video(), document: video() }, /^\[Sent a file: animation-5\.mp4 \(video\/mp4, 9 B\) saved to /],
     ["a video sent as a file", { document: video({ file_name: "long.mp4" }) }, /^\[Sent a file: long\.mp4 \(video\/mp4, 9 B\) saved to /],

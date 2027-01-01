@@ -78,6 +78,31 @@ describe("imsg arbitrary file attachments", () => {
     });
   });
 
+  it("tells the agent the sender's own name, composed, for a file whose name is not ASCII; the stored name stays ASCII", async () => {
+    await withTempDir("tomo-imsg-file-", async (dir) => {
+      const source = join(dir, "source.bin");
+      writeFileSync(source, Buffer.from("PK sheet"));
+      const { channel, children, handler } = await startChannel({ config: { imageStoreBaseDir: dir, fileStoreBaseDir: dir } });
+      // A Mac hands a name over decomposed: "é" as "e" and a combining accent, Hangul as its jamo.
+      const composed = "库存盘点 café 한글 (8月).xlsx";
+      const decomposed = composed.normalize("NFD");
+      expect(decomposed).not.toBe(composed);
+      children[0].notifyMessage(inboundMessage({
+        guid: "xlsx-guid-1",
+        text: "",
+        attachments: [{ transfer_name: decomposed, mime_type: "application/vnd.ms-excel", original_path: source, missing: false }],
+      }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+      const msg = handler.mock.calls[0][0];
+      const stored = storedFiles(dir);
+      expect(stored).toHaveLength(1);
+      expect(readFileSync(stored[0]).toString()).toBe("PK sheet");
+      expect(stored[0].split("/").pop()).toMatch(/^[A-Za-z0-9._-]+\.xlsx$/);
+      expect(msg.text).toBe(`[Sent a file: ${composed} (application/vnd.ms-excel, 8 B) saved to ${stored[0]}. Contents not attached to this message — open the path if you need them.]`);
+      await channel.stop();
+    });
+  });
+
   it("transcribes an Audio Message beside its file notice, and marks the message as voice", async () => {
     await withTempDir("tomo-imsg-voice-", async (dir) => {
       const cafPath = join(dir, "Audio Message.caf");

@@ -75,6 +75,25 @@ describe("a fold of calls counts internal tools by what they did", () => {
     const [block] = groupRows(viewRows(rows));
     expect(block.kind === "group" && groupSummary(block.tools)).toBe("Reacted to a message, looked after the pet 2 times, checked a task");
   });
+  it("with a result the page cannot read it is a step that names what it was, never its key, and is not counted as sent", async () => {
+    const unread = (output: string) => {
+      const [tool, result] = call({ kind: "project_message", targetId: "p", text: "Kitchens only.", chars: 14 }, { output });
+      return row([{ ...tool, name: "mcp__tomo-internal__send_message", summary: "space:c1" } as SubagentItem, result!]);
+    };
+    for (const output of ["", "Something new."]) {
+      expect(activityLine(unread(output))).toEqual({ title: "Message to a project" });
+      expect(html(unread(output))).toContain("Message to a project");
+      expect(html(unread(output))).not.toMatch(/space:|send_message/);
+      expect(groupSummary([unread(output)])).not.toMatch(/sent|space:/i);
+      expect(groupLabel([unread(output)], false).lead).not.toMatch(/sent|space:/i);
+    }
+    expect(activityLine(row(call({ kind: "main_notify", text: "Free?", chars: 5 }, { output: "" })))).toEqual({ title: "Note to the main conversation" });
+    await i18n.changeLanguage("zh-Hans");
+    try {
+      expect(activityLine(unread(""))).toEqual({ title: "给项目的消息" });
+      expect(groupSummary([unread("")])).not.toMatch(/发|space:/);
+    } finally { await i18n.changeLanguage("en"); }
+  });
   it("its own line names what it was, and claims nothing", () => {
     const line = (activity: ToolActivity, result?: Parameters<typeof call>[1]) => activityLine(row(call(activity, result)))?.title;
     const note: ToolActivity = { kind: "main_notify", text: "Free?", chars: 5 }, toProject: ToolActivity = { kind: "project_message", targetId: "p", text: "Hi", chars: 2 };

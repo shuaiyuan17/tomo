@@ -26,14 +26,13 @@ const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss(
 const LONG = ["Compare the three venues and say which is cheapest.", "Count the deposit, the cleaning fee and the parking.", "Leave out the one by the river.", "Say what you could not find out."].join("\n");
 const session = (id: string, title: string, icon?: string) => ({ id, title, kind: "space", project: true, ...(icon ? { icon } : {}) }) as WebSession;
 const PAGE = session("page", "Launch party"), KITCHEN = session("k", "Kitchen remodel", "wrench");
-type Left = Partial<HistoryMessage> & { fromProject?: { title: string; sessionId: string } };
 async function shown(message: HistoryMessage, sessions: WebSession[] = [PAGE, KITCHEN]): Promise<HTMLElement> {
   const [entry] = parseHistory([message]);
   await act(async () => { root.render(<ActivityEnvProvider value={{ sessions, sessionId: "page" }}><RecordedMessage message={message} parsed={entry!.parsed} reactions={[]} pilled={false} showTime showChannel flash={false} confirming={false}
     receipts={false} agent="Tomo" group={false} writable live sessionId="space:1" actions={actions} /></ActivityEnvProvider>); });
   return host;
 }
-const record = (over: Left = {}): HistoryMessage => ({ id: "m1", role: "assistant", content: LONG, timestamp: 60_000, channel: "app", ...over });
+const record = (over: Partial<HistoryMessage> = {}): HistoryMessage => ({ id: "m1", role: "assistant", content: LONG, timestamp: 60_000, channel: "app", ...over });
 
 const at = <E extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<E>(selector);
 /** The name as it is on screen, and what a screen reader has before it. */
@@ -80,7 +79,7 @@ it("is told by the record's mark alone: the same words without it are the agent'
   expect(at("button")).toBeNull();
 });
 
-const opened = async (content: string) => { await shown(record({ fromMain: true, content })); await act(async () => { at("button")!.click(); }); return at('[data-slot="left-text"]')!; };
+const opened = async (content: string) => { await shown(record({ fromMain: true, content })); if (!at('[data-slot="left-text"]')) await act(async () => { at("button")!.click(); }); return at('[data-slot="left-text"]')!; };
 it("opened, renders the markdown the main conversation wrote, and no raw HTML", async () => {
   const text = await opened("Merge `release/2.1` **after** the tests pass:\n- tag it\n- tell the owner of the [list](https://example.com/list)\n<img src=x onerror=alert(1)>");
   expect(text.querySelector("code")!.textContent).toBe("release/2.1");
@@ -96,4 +95,11 @@ it("shows a message that is HTML alone as it was written, never an empty row", a
   const text = await opened(html);
   expect(text.textContent).toBe(html);
   expect(text.querySelector("b")).toBeNull();
+});
+
+it("a short table or code opens though its one line fits: run together it cannot be read", async () => {
+  await shown(record({ fromMain: true, content: "Book the hall.\n", id: "m3" }));
+  expect(at("button")).toBeNull();
+  expect((await opened("| A | B |\n| - | - |\n| 1 | 2 |")).querySelectorAll("td")).toHaveLength(2);
+  expect((await opened("```\na\nb\n```")).textContent).toContain("a\nb");
 });

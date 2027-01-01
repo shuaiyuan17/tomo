@@ -10,13 +10,15 @@ import { i18n } from "./i18n/index.js";
  * parsed (src/web/activity.ts). A row without them, or of a kind this page does not know, keeps its plain line.
  */
 
-/** Written to the main conversation or to a project: known to have gone once its result was pruned too, as pruning leaves a failure marked as one. */
+/** Written to the main conversation or to a project. Its line claims nothing, so it stands whatever the result reads: the plain one would name a project by its key. */
 const toConversation = (activity: ToolActivity | undefined) => activity?.kind === "main_notify" || activity?.kind === "project_message";
+/** Such a call whose result does not say whether it went: no more than a step. A pruned one went, as pruning leaves a failure marked as one. */
+const unread = ({ activity, result }: Pick<ToolRow, "activity" | "result">) => toConversation(activity) && !!result && !result.isError && !result.outcome && !isPruned(result.output);
 
 /** An outcome the server could not read (a new wording) makes no claim, so the plain line stays. */
 export function knownActivity(row: Pick<ToolRow, "activity" | "result">): ToolActivity | undefined {
   const activity = row.activity;
-  if (row.result && !row.result.isError && !row.result.outcome && !(toConversation(activity) && isPruned(row.result.output))) return undefined;
+  if (row.result && !row.result.isError && !row.result.outcome && !toConversation(activity)) return undefined;
   return activity && typeof activity === "object" && typeof activity.kind === "string" && activity.kind in KINDS ? activity : undefined;
 }
 
@@ -56,7 +58,7 @@ const LEFT: Partial<Record<ToolActivity["kind"], LeftFamily>> = {
 };
 export function leftFamily(row: Pick<ToolRow, "activity" | "result">): LeftFamily | undefined {
   const activity = knownActivity(row);
-  return activity && LEFT[activity.kind];
+  return activity && !unread(row) ? LEFT[activity.kind] : undefined;
 }
 /** It asks for the owner's yes: a card of its own among the steps, in the place it was asked. */
 export function isAskRow(row: Pick<ToolRow, "activity" | "result">): boolean {
@@ -78,7 +80,7 @@ export function activityIcon(row: Pick<ToolRow, "activity" | "result">): LucideI
 }
 export function activityKind(row: Pick<ToolRow, "activity" | "result">): ActivityKind | undefined {
   const activity = knownActivity(row);
-  return activity ? KINDS[activity.kind].kind : undefined;
+  return activity && !unread(row) ? KINDS[activity.kind].kind : undefined;
 }
 
 // i18n-dynamic: activity:line.*

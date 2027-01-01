@@ -9,7 +9,7 @@ import { knownActivity, type LeftFamily } from "./activity.js";
 import { useActivityEnv, useSubsessionById, type ActivityEnv } from "./activity-env.js";
 import type { LeftBlock } from "./inline-tools.js";
 import { isMemory, LeftDetail, MemoryPath, OpenTask, Prose } from "./left-detail.js";
-import { addsMore, editSides, fuller, isNote, joined, plainWords, projectName, quietState, runsOnce, sendName, stateOf, taskLatest, timing, todoSays, type CallState, type NoteActivity } from "./left-facts.js";
+import { addsMore, editSides, isNote, joined, noteFuller, plainWords, projectName, quietState, runsOnce, sendName, stateOf, taskLatest, timing, todoSays, type CallState, type NoteActivity } from "./left-facts.js";
 import { useGiveWay } from "./left-glide.js";
 import { leftItems, type LeftItem } from "./left-items.js";
 import { useToggleHeight } from "./motion.js";
@@ -357,7 +357,7 @@ export function ReceivedNote({ from, text }: { from: "main" | WebProjectRef; tex
   const env = useActivityEnv(), [open, setOpen] = useState(false);
   const name = from === "main" ? t("row.main") : projectName(from, env) ?? upperFirst(t("row.project"));
   return <div className="@container font-sans"><Rows>
-    <Row family="note" open={open} onOpen={setOpen} heading={{ icon: CornerDownLeftIcon, working: false, more: fuller(text), name: <><span className="sr-only">{t("row.noteFrom")} </span>{name}</>,
+    <Row family="note" open={open} onOpen={setOpen} heading={{ icon: CornerDownLeftIcon, working: false, more: noteFuller(text), name: <><span className="sr-only">{t("row.noteFrom")} </span>{name}</>,
       words: !open && plainWords(text), wordsClass: wordsClass("note", false, open) }}><Prose>{text}</Prose></Row>
   </Rows></div>;
 }

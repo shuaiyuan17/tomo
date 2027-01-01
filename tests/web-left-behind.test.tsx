@@ -102,6 +102,13 @@ describe("LeftBehind: what was written to another conversation of the owner's", 
     expect(html.match(/data-failed/g)).toHaveLength(2);
     expect(read(show([toTask("a", lost)]))).toEqual(["Note (failed): Not sent to a task chat not found"]);
   });
+  it("opens when it has more lines than one, however short, whoever it is to", () => {
+    for (const result of [undefined, { outcome: { delivery: "passed" } } as Result]) {
+      expect(opens(note("n", "| A |\n| - |\n| 1 |", result))).toBe(true);
+      expect(opens(call("t", { kind: "task_message", id: "s1", text: "a\nb" }, result))).toBe(true);
+      expect(opens(note("n", WORDS, result))).toBe(false);
+    }
+  });
   it("opens to the whole of it, as a note to a task does, and shares a row with those in a turn that did much", () => {
     const LONG = `Is **Saturday** free? See [the list](https://example.com/list).`;
     const { line, body, html } = opened(note("n", LONG));

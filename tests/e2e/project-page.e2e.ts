@@ -303,7 +303,7 @@ it("a question on a project's page: the project's row carries the mark while it 
   await browserExpect(mark).toHaveCount(0);
 }, 120_000);
 
-it("one project writes to another: a letter under the sender's reply and the same letter on the other's open page; the one that runs into the limit says so to the owner once", async () => {
+it("one project writes to another: a row under the sender's reply and the row turned round on the other's open page; one it could not send says so; the one that runs into the limit says so to the owner once", async () => {
   const OTHER = "space:c2";
   const ASKED = "Tell the garden project when the hall is free.";
   const LEFT = "The hall is free from ten on Saturday, and the **long tables** can stay until Sunday noon.";
@@ -315,11 +315,13 @@ it("one project writes to another: a letter under the sender's reply and the sam
   // The coordinator's turn: the call and its result are in its transcript, as the SDK writes them.
   mockSdk.responseFn = async (prompt: string) => {
     if (!prompt.includes(ASKED)) return "NO_REPLY";
-    const input = { to: "garden", text: LEFT };
-    const called = line("assistant", { type: "tool_use", id: "p1", name: "mcp__tomo-internal__send_message", input });
-    const sent = await send(PROJECT, input.to, input.text);
+    let calls = "";
+    for (const [i, to] of ["park", "garden"].entries()) {
+      const said = await send(PROJECT, to, LEFT);
+      calls += line("assistant", { type: "tool_use", id: `p${i}`, name: "mcp__tomo-internal__send_message", input: { to, text: LEFT } }) + line("user", { type: "tool_result", tool_use_id: `p${i}`, content: said.text, is_error: said.isError });
+    }
     mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
-    writeFileSync(resolve(mockConfig.sdkSessionsDir, "mock-sdk-session-123.jsonl"), called + line("user", { type: "tool_result", tool_use_id: "p1", content: sent.text, is_error: sent.isError }));
+    writeFileSync(resolve(mockConfig.sdkSessionsDir, "mock-sdk-session-123.jsonl"), calls);
     return "Told them.";
   };
   const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
@@ -340,17 +342,16 @@ it("one project writes to another: a letter under the sender's reply and the sam
   await page.getByRole("textbox", { name: "Message Tomo" }).fill(ASKED);
   await page.keyboard.press("Enter");
 
-  // The sender's page: to whom, by its title, and what; no key anywhere.
-  const ends = (on: Page) => on.locator('[data-slot="letter"]').evaluateAll((all) => all.map((el) => ["from", "to"].map((end) => el.querySelector(`[data-slot="letter-${end}"]`)!.textContent).join(" > ")));
-  const words = (on: Page) => on.locator('[data-slot="letter-text"]');
-  await browserExpect.poll(() => ends(page)).toEqual(["Launch party > Garden"]);
-  await browserExpect(words(page)).toHaveText(LEFT.replaceAll("**", ""));
+  // The sender's page: to whom, by its title, and what; the try before it named nobody, and says why. No key anywhere.
+  const WORDS = LEFT.replaceAll("**", "");
+  const sent = ["to | Not sent to park | No other project is called \"park\". There are: \"Garden\". Nothing was sent.", `to | Garden | ${WORDS}`];
+  await browserExpect.poll(() => notes(page)).toEqual(sent);
   await browserExpect(page.getByText("Told them.")).toBeVisible();
   expect(await page.locator("body").innerText()).not.toMatch(/space:c\d/);
 
-  // The other's, open all along: the same letter, no message of either side.
-  await browserExpect.poll(() => ends(other)).toEqual(["Launch party > Garden"]);
-  await browserExpect(words(other)).toHaveText(LEFT.replaceAll("**", ""));
+  // The other's, open all along: the same row with its arrow turned round, no message of either side.
+  const received = (from: string) => [`from | ${from} | ${WORDS}`];
+  await browserExpect.poll(() => notes(other)).toEqual(received("Launch party"));
   await browserExpect(other.locator(".message.user")).toHaveCount(0);
   await shot(other, "peer-1-receiving");
   await shot(page, "peer-2-sending");
@@ -358,7 +359,7 @@ it("one project writes to another: a letter under the sender's reply and the sam
   const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: "zh-CN" });
   await phone.getByRole("button", { name: /^菜单/ }).click();
   await phone.getByRole("button", { name: "Garden，项目", exact: true }).click();
-  await browserExpect.poll(() => ends(phone)).toEqual(["Launch party > Garden"]);
+  await browserExpect.poll(() => notes(phone)).toEqual(received("Launch party"));
   expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await browserExpect(phone.locator("#sidebar")).not.toBeInViewport();
   await shot(phone, "peer-3-phone");
@@ -367,10 +368,10 @@ it("one project writes to another: a letter under the sender's reply and the sam
   agent.webSpaces()!.update("c1", { title: "Summer party" });
   await other.reload();
   await other.getByRole("button", { name: "Garden, project", exact: true }).click();
-  await browserExpect.poll(() => ends(other)).toEqual(["Summer party > Garden"]);
+  await browserExpect.poll(() => notes(other)).toEqual(received("Summer party"));
   await page.reload();
   await page.getByRole("button", { name: "Summer party, project", exact: true }).click();
-  await browserExpect.poll(() => ends(page)).toEqual(["Summer party > Garden"]);
+  await browserExpect.poll(() => notes(page)).toEqual(sent);
 
   // Nobody of the owner's says a word, and the two go on to their tenth message; one more is refused.
   for (let n = 2; n <= 10; n++) expect(await send(n % 2 ? PROJECT : OTHER, n % 2 ? "Garden" : "Summer party", `Note ${n}.`)).toMatchObject({ isError: false });

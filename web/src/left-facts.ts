@@ -134,9 +134,11 @@ export function editSides(activity: Extract<ToolActivity, { kind: "memory_str_re
 /** Longer than this is cut on a row, however wide (quote-words.ts). */
 const ROW_CHARS = 400;
 /** Words a row cannot give whole: too long for it, or with a link, which only leads somewhere opened. */
-export const fuller = (text: string | undefined) => !!text && (text.length > ROW_CHARS || /\]\([^)\s]|https?:\/\/\S/.test(text));
+const fuller = (text: string | undefined) => !!text && (text.length > ROW_CHARS || /\]\([^)\s]|https?:\/\/\S/.test(text));
 
-const noteAdds = (text: string, outcome: ToolOutcome | undefined) => fuller(text) || outcome?.delivery === "queued" || outcome?.delivery === "released";
+/** A note of several lines opens however short: a table or code run into one line is not read there. */
+export const noteFuller = (text: string) => fuller(text) || text.trim().includes("\n");
+const noteAdds = (text: string, outcome: ToolOutcome | undefined) => noteFuller(text) || outcome?.delivery === "queued" || outcome?.delivery === "released";
 /** Without words the row names what it carries; with them, those are left out. */
 const sendAdds = (activity: SendActivity) => !!activity.replyTo || !!activity.effect || (!!activity.text && (fuller(activity.text) || !!activity.media?.length || !!activity.stickers));
 

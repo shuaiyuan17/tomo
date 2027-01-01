@@ -13,6 +13,7 @@ import {
 import { DEFAULT_STORAGE_POLICY, SMALL_FILE_BYTES, storeLocalFile, type CloneFile, type InboundStoragePolicy } from "./inbound-storage.js";
 import { log } from "../logger.js";
 import { isAudioAttachment } from "../voice/inbound.js";
+import { OPENS } from "../sessions/leading-markers.js";
 import {
   ChatDbAttachmentLookup,
   expandChatDbPath,
@@ -531,7 +532,7 @@ export class ImsgAttachmentIntake {
     const message: IncomingMessage = {
       ...watch.origin,
       inboxKey: `attachments-lost:${files.map((e) => e.index).join(",")}`,
-      text: `[Attachments from an earlier message${quote} did not finish downloading; no longer waiting.${later} Otherwise ask the sender to send it again.] ${formatFileMarker(notices)}`,
+      text: `${OPENS.earlierAttachments}${quote} did not finish downloading; no longer waiting.${later} Otherwise ask the sender to send it again.] ${formatFileMarker(notices)}`,
       timestamp: Date.now(),
     };
     this.sendOnce(watch, message, this.deps.handlers);
@@ -563,7 +564,7 @@ export class ImsgAttachmentIntake {
   ): DeferredFollowUp {
     const { stickerMarker, imageMarker, docMarker } = this.attachmentMarkers(atts.filter((a) => !oversized.includes(a)), images, documents, []);
     const quote = watch.excerpt ? ` ("${watch.excerpt}")` : "";
-    const header = `[Attachments from an earlier message${quote} finished downloading]`;
+    const header = `${OPENS.earlierAttachments}${quote} finished downloading]`;
     const text = [header, stickerMarker, imageMarker, docMarker, formatFileMarker(files)].filter(Boolean).join(" ");
     // Same GUID as the original, so the inbox key says which attachments this follow-up carries.
     const indices = watch.entries.filter((e) => atts.includes(e.att)).map((e) => e.index);

@@ -6,6 +6,7 @@ import { RECALL_SCAN_BUDGET, type RecallScanBudget, type TranscriptRecall, type 
 import { RECALL_MAX_SCORED_CHARS } from "../sessions/recall-score.js";
 import { shortErrorMessage } from "../error-text.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
+import { cutInsideQuote } from "../sessions/leading-markers.js";
 import type { SessionStore } from "../sessions/store.js";
 
 /** Per-message excerpt cap, so one giant transcript entry cannot flood the
@@ -131,7 +132,7 @@ function excerptAround(content: string, matchIndex: number): string {
   // Never cut a surrogate pair in half.
   if (start > 0 && isLowSurrogate(content.charCodeAt(start))) start++;
   if (end < content.length && isLowSurrogate(content.charCodeAt(end))) end--;
-  return `${start > 0 ? "… " : ""}${content.slice(start, end)}${end < content.length ? "… [truncated]" : ""}`;
+  return `${start > 0 ? `… ${cutInsideQuote(content, start)}` : ""}${content.slice(start, end)}${end < content.length ? "… [truncated]" : ""}`;
 }
 
 function formatMessage(msg: SessionMessage, hit?: { score: number; matchIndex: number }): string {

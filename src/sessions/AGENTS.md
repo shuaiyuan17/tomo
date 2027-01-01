@@ -40,3 +40,7 @@ What the registry, its backup and lock, the re-key and `pauses.json`/`summons.js
 - **A sidecar is not necessarily older than the file beside it**, so never take time order from filenames: with a sidecar present, search has no cross-file early exit and sorts by timestamp, `loadTranscript` sorts the merged tail, `transcriptCreatedAt` takes the minimum. Without one the ordered fast paths run; keep it so, every message pays for them.
 - **A sessions directory that cannot be listed is not empty** (`TranscriptFiles.dirNames` throws for anything but ENOENT): the migration defers, the `.corrupt-` ledger copies keep holding, a seq is not restarted. Only readers fall back, through `listDir`, to the files they can name.
 - **Quarantine and ledger repair are never assumed done.** A parked family is rescanned on every attempt, and files whose newest record predates the marker are still parked. One unreadable row in `_legacy_stems.json` defers only that stem: the row is copied verbatim to a `.corrupt-<ts>` sibling, the good rows stay, and nothing is rebuilt from `{}`.
+
+## Whose words a message holds
+
+- **A user record is not all the person's words**: the server puts markers ahead of them, and a marker can quote a file, a todo or an earlier message. Code that takes a record for what someone said goes through `ownWords` (`leading-markers.ts`), as `owner-said.ts` does. A new leading marker opens with an entry of `OPENS` there, written by its formatter from that entry, and keeps "]" out of what it holds.

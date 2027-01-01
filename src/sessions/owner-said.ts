@@ -9,6 +9,7 @@
  * before, so that text from elsewhere (a pasted page, a note, a group) or
  * from long ago does not pass for what they are asking now.
  */
+import { ownWords } from "./leading-markers.js";
 import { summonedGroupLine } from "./summoned-group-line.js";
 import type { SessionMessage } from "./types.js";
 
@@ -28,10 +29,15 @@ function ownersOwn(record: SessionMessage): boolean {
   return record.role === "user" && record.groupOrigin === undefined && summonedGroupLine(record) === undefined;
 }
 
-/** Of a pick, the label alone, as the record of the question holds it: the rest of that line is the harness's. */
+/**
+ * Of a message, what they typed or spoke: not the passage, title or earlier
+ * message the server quoted ahead of it, which holds someone else's words.
+ * Of a pick, the label alone, as the record of the question holds it: the rest
+ * of that line is the harness's.
+ */
 function wordsOf(m: SessionMessage): OwnerWords {
   const at = m.seq ?? m.timestamp;
-  return m.picked ? { text: m.picked.labels.join("\n"), at, pickedFor: m.picked.question } : { text: m.content, at };
+  return m.picked ? { text: m.picked.labels.join("\n"), at, pickedFor: m.picked.question } : { text: ownWords(m.content, m.channel === "web"), at };
 }
 
 /**

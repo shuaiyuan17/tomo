@@ -76,6 +76,42 @@ describe("whose a new Shelf file is", () => {
     expect([madeIn("during.md"), madeIn("after.md")]).toEqual([undefined, "c1"]);
   });
 
+  it("counts what a monitor or a skill runs: a monitor until its task is gone, or, when it named none, until no task is left", async () => {
+    const hooks = shelfOriginHooks("space:c2");
+    const other = shelfOriginHooks("space:c1");
+    const began = async (of: typeof hooks, id: string, tool: string, input: unknown) => { await of.PreToolUse[0]!.hooks[0]!({ tool_name: tool, tool_input: input, tool_use_id: id } as never); };
+    const ended = async (of: typeof hooks, id: string, tool: string, response: unknown) => { await of.PostToolUse[0]!.hooks[0]!({ tool_name: tool, tool_use_id: id, tool_response: response } as never); };
+    const made = async (path: string) => {
+      await began(other, path, "Bash", { command: "node make.mjs shelf" });
+      put(path);
+      await ended(other, path, "Bash", {});
+      return madeIn(path);
+    };
+    const bus = new WatchBus();
+    const stop = watchShelfOrigins(bus, { workspaceDir: workspace, parentOf: () => undefined });
+    const live = (...ids: string[]) => bus.publish({ type: "tasks", sessionKey: "space:c2", tasks: ids.map((taskId) => ({ taskId, taskType: "local_bash" })) } as never);
+
+    await began(hooks, "m", "Monitor", { command: "./watch.sh" });
+    expect(await made("call.md")).toBeUndefined();
+    await ended(hooks, "m", "Monitor", { taskId: "t1", timeoutMs: 1000 });
+    live("t1", "t2");
+    expect(await made("runs.md")).toBeUndefined();
+    live("t2");
+    expect(await made("over.md")).toBe("c1");
+
+    await began(hooks, "n", "Monitor", { command: "./watch.sh" });
+    await ended(hooks, "n", "Monitor", {});
+    live("t2");
+    expect(await made("unnamed.md")).toBeUndefined();
+    live();
+    expect(await made("none-left.md")).toBe("c1");
+
+    await began(hooks, "s", "Skill", { skill: "report" });
+    expect(await made("skill.md")).toBeUndefined();
+    await ended(hooks, "s", "Skill", {});
+    stop();
+  });
+
   it("does not record a file no call names, nor one that appears with nobody at work", async () => {
     await run("space:c1", () => put("stray.md"), "ls /");
     put("dropped.md");

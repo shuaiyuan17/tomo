@@ -9,6 +9,7 @@
  * (`[group …]`) is labelled "Group".
  */
 import type { SessionMessage } from "../sessions/types.js";
+import { cutInsideQuote } from "../sessions/leading-markers.js";
 import { formatTomoEvent, isoTimestampWithOffset, neutralizeTomoEventTags } from "../tomo-event.js";
 
 /** How much transcript text a hand-off carries at most, counted over the rendered lines. */
@@ -110,7 +111,9 @@ export function buildHandoff(messages: readonly SessionMessage[], range: Handoff
     if (used + cost > budgetChars) {
       if (kept.length === 0) {
         const prefix = head(record);
-        kept.push(`${prefix}…${tailOf(body(record.content), budgetChars - prefix.length - 1)}`);
+        const said = body(record.content);
+        const whose = record.role === "user" ? cutInsideQuote(said, said.length - (budgetChars - prefix.length - 1)) : "";
+        kept.push(`${prefix}…${whose}${tailOf(said, budgetChars - prefix.length - 1 - whose.length)}`);
       }
       cut = true;
       break;

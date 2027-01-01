@@ -1,5 +1,7 @@
+import { OPENS } from "../sessions/leading-markers.js";
+
 /** Apple's low-bandwidth emergency relay: replies short and text-only. */
-export const SATELLITE_MARKER = "[via satellite — sender off-grid, text-only, keep it short]";
+export const SATELLITE_MARKER = `${OPENS.satellite} — sender off-grid, text-only, keep it short]`;
 
 /** Apple reports "iMessageLite"; any service containing "lite" matches. */
 export function isSatelliteService(service: unknown): boolean {
@@ -26,16 +28,16 @@ export function neutralizeMarkerDelimiters(text: string): string {
 }
 
 /** Quote-less when the original is unknown: reply context never blocks delivery. */
-export function formatReplyContextMarker(originalText?: string): string {
+export function formatReplyContextMarker(originalText?: string, opening: string = OPENS.reply): string {
   const collapsed = originalText?.replace(/\s+/g, " ").trim();
-  if (!collapsed) return "[replying to an earlier message]";
+  if (!collapsed) return `${opening} an earlier message]`;
   const sanitized = neutralizeMarkerDelimiters(collapsed);
   // Truncate by code points, not UTF-16 units: never split a surrogate pair.
   const points = Array.from(sanitized);
   const excerpt = points.length > REPLY_CONTEXT_EXCERPT_LIMIT
     ? `${points.slice(0, REPLY_CONTEXT_EXCERPT_LIMIT).join("").trimEnd()}…`
     : sanitized;
-  return `[replying to: "${excerpt}"]`;
+  return `${opening}: "${excerpt}"]`;
 }
 
 /**
@@ -45,8 +47,8 @@ export function formatReplyContextMarker(originalText?: string): string {
 export function formatReactionMarker(reaction: string, originalText?: string): string {
   const name = neutralizeMarkerDelimiters(reaction).trim();
   const collapsed = originalText?.replace(/\s+/g, " ").trim();
-  if (!collapsed) return `[tapback: ${name} on an earlier message]`;
-  return `${formatReplyContextMarker(collapsed).replace(/^\[replying to/, "[reacting to")} [tapback: ${name}]`;
+  if (!collapsed) return `${OPENS.tapback} ${name} on an earlier message]`;
+  return `${formatReplyContextMarker(collapsed, OPENS.reaction)} ${OPENS.tapback} ${name}]`;
 }
 
 /** Leading half of a UTF-16 surrogate pair; slicing after one splits a character. */

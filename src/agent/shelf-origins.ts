@@ -10,6 +10,7 @@ import { identityOf, readShelfOrigins, sameFile, writeShelfOrigins, type FileIde
 import type { WatchBus } from "../watch/bus.js";
 import type { WatchEvent } from "../watch/protocol.js";
 import { claudeHookCall, type ClaudeHookCallInput } from "./claude-tool-call.js";
+import { MONITOR_TOOL } from "./private-memory-guard.js";
 
 /**
  * Whose is a new Shelf file? The shelf is looked at before and after every
@@ -30,16 +31,19 @@ import { claudeHookCall, type ClaudeHookCallInput } from "./claude-tool-call.js"
 /** Who a call counts as: a project's id, the owner's own conversation (`main`), or someone nothing is recorded for (`null`: a group). */
 export type Maker = { space?: string } | null;
 
+/** A monitor that did not say which task it is: at work until its conversation has none left. */
+const UNKNOWN_TASK = "";
+
 /** Folders and entries looked at, at most: past it nothing is recorded. */
 const MAX_FOLDERS = 1_000;
 const MAX_ENTRIES = 10_000;
 
 /** Tools that write no file of their own accord; a subagent's own calls are seen as they are made. */
-const READ_ONLY = new Set(["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Agent", "Task", "TaskOutput", "TaskStop", "TodoWrite", "ToolSearch", "Skill", "SendMessage", "Monitor"]);
+const READ_ONLY = new Set(["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Agent", "Task", "TaskOutput", "TaskStop", "TodoWrite", "ToolSearch", "SendMessage"]);
 const canWrite = (call: ToolCall): boolean => !(READ_ONLY.has(call.name) || call.kind === "read" || call.kind === "grep" || call.kind === "glob" || call.kind === "list"
   || call.kind === "subagent" || (call.kind === "mcp" && call.server === "tomo-internal"));
 
-interface Work { sessionKey: string; agentId?: string; maker: Maker; text: string; /** Where its shell stands. */ cwd?: string; /** The shell task it became. */ task?: string }
+interface Work { sessionKey: string; agentId?: string; maker: Maker; text: string; /** Where its shell stands. */ cwd?: string; /** The background task it became. */ task?: string }
 interface Folder { stamp: string; files: Map<string, FileIdentity>; folders: string[] }
 type View = Map<string, FileIdentity>;
 
@@ -70,18 +74,18 @@ export class ShelfOriginWatch {
       if (!work) return;
       if (after.cwd) work.cwd = after.cwd;
       await this.look(after.created === undefined ? undefined : { path: after.created, maker: work.maker });
-      if (after.task) work.task = after.task;
+      if (after.task !== undefined) work.task = after.task;
       else this.work.delete(callId);
     });
   }
 
   /** The turn's end ends the calls whose own end never came (stopped, refused); the live task list, those that ran on. */
   readonly onEvent = (event: WatchEvent): void => {
-    if (event.type === "turn.end") this.drop((work) => work.sessionKey === event.sessionKey && !work.agentId && !work.task);
+    if (event.type === "turn.end") this.drop((work) => work.sessionKey === event.sessionKey && !work.agentId && work.task === undefined);
     if (event.type === "tasks") {
       const live = new Set(event.tasks.map((task) => task.taskId));
       const agents = event.tasks.some((task) => task.taskType !== "local_bash");
-      this.drop((work) => work.sessionKey === event.sessionKey && (work.task ? !live.has(work.task) : !!work.agentId && !agents));
+      this.drop((work) => work.sessionKey === event.sessionKey && (work.task === UNKNOWN_TASK ? live.size === 0 : work.task ? !live.has(work.task) : !!work.agentId && !agents));
     }
   };
 
@@ -232,10 +236,11 @@ export async function beforeShelfCalls(sessionKey: string, calls: readonly ToolC
 }
 
 interface AfterCall { cwd?: unknown; tool_use_id?: unknown; tool_name?: unknown; tool_response?: unknown }
-/** What a finished call says of itself (Claude's own tools: `Bash` its background task, `Write` whether it created the file). */
+/** What a finished call says of itself (Claude's own tools: `Bash` and `Monitor` the task that runs on, `Write` whether it created the file). */
 function outcomeOf({ tool_name, tool_response }: AfterCall): { task?: string; created?: string } {
   if (!isRecord(tool_response)) return {};
   if (typeof tool_response.backgroundTaskId === "string") return { task: tool_response.backgroundTaskId };
+  if (tool_name === MONITOR_TOOL) return { task: typeof tool_response.taskId === "string" ? tool_response.taskId : UNKNOWN_TASK };
   return tool_name === "Write" && tool_response.type === "create" && typeof tool_response.filePath === "string" ? { created: tool_response.filePath } : {};
 }
 

@@ -14,6 +14,7 @@ import {
   writeWithoutOverwrite,
 } from "./attachment-write.js";
 import { inheritedEnv } from "../child-env.js";
+import { OPENS } from "../sessions/leading-markers.js";
 
 /** Largest image read into memory. Above a document's cap: RAW photos and long
  *  screenshots run to tens of megabytes. */
@@ -84,7 +85,7 @@ export function buildImagePath(
 export function formatImageMarker(intendedCount: number, savedPaths: string[], unconvertedCount = 0, pendingCount = 0): string {
   if (intendedCount <= 0) return "";
   const noun = intendedCount === 1 ? "an image" : `${intendedCount} images`;
-  return `[Sent ${noun}${formatSavedAndPending(savedPaths, pendingCount, intendedCount)}${formatUnconvertedNote(unconvertedCount, intendedCount)}]`;
+  return `${OPENS.sent}${noun}${formatSavedAndPending(savedPaths, pendingCount, intendedCount)}${formatUnconvertedNote(unconvertedCount, intendedCount)}]`;
 }
 
 /** `pendingCount` still downloading: the agent is told a follow-up message brings them. */
@@ -117,8 +118,8 @@ export function formatStickerMarker(intendedCount: number, savedPaths: string[],
   const noun = intendedCount === 1 ? "a sticker" : `${intendedCount} stickers`;
   const note = formatUnconvertedNote(unconvertedCount, intendedCount);
   const middle = formatSavedAndPending(savedPaths, pendingCount, intendedCount);
-  if (savedPaths.length === 0) return `[Sent ${noun}${middle}${note}]`;
-  return `[Sent ${noun}${middle}${note}; resend with STICKER:<saved path>]`;
+  if (savedPaths.length === 0) return `${OPENS.sent}${noun}${middle}${note}]`;
+  return `${OPENS.sent}${noun}${middle}${note}; resend with STICKER:<saved path>]`;
 }
 
 /** iPhone photos keep the tag without rotating pixels, so a portrait reads sideways to the model. Null when absent. */

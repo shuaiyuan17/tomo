@@ -29,16 +29,18 @@ const skipSpace = (text: string, at: number): number => at + /^\s*/.exec(text.sl
 
 interface LeadingMarker { kind: LeadingMarkerKind; start: number; /** Past its "]"; the whole text's length when it never closes. */ end: number }
 
-const BRACKET = new RegExp(`${REDACTED_OPENS.replace(/[[/]/g, "\\$&")}|\\]`, "g");
-
 /** Past the "]" that closes the marker at `start`; the text's length when none does. */
 function endOf(text: string, start: number): number {
   let open = 1;
-  for (const { 0: bracket, index } of text.slice(start).matchAll(BRACKET)) {
-    open += bracket === "]" ? -1 : 1;
-    if (open === 0) return start + index + 1;
+  let at = start;
+  while (open > 0) {
+    const close = text.indexOf("]", at);
+    if (close < 0) return text.length;
+    const taken = text.slice(at, close).indexOf(REDACTED_OPENS);
+    open += taken < 0 ? -1 : 1;
+    at = taken < 0 ? close + 1 : at + taken + REDACTED_OPENS.length;
   }
-  return text.length;
+  return at;
 }
 
 /** The markers `text` opens with, in order, and where what follows them starts. */

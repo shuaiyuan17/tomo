@@ -21,6 +21,13 @@ import { watchBus } from "../../src/watch/bus.js";
 import type { WebCost } from "../../src/web/protocol.js";
 import { frames, holdNext } from "../helpers/motion-frames.js";
 
+// The page opens on today, and a day that has just begun holds next to nothing: in a zone where it is
+// evening now, today has a day's worth of records whenever this runs. (POSIX: `Etc/GMT-3` is UTC+3.)
+const HOST_TZ = process.env.TZ;
+const east = ((18 - new Date().getUTCHours() + 12 + 24) % 24) - 12;
+process.env.TZ = `Etc/GMT${east > 0 ? "-" : "+"}${Math.abs(east)}`;
+afterAll(() => { if (HOST_TZ === undefined) delete process.env.TZ; else process.env.TZ = HOST_TZ; });
+
 installAgentTestHooks();
 const CATEGORY_KEYS = ["you", "background", "scheduled", "tasks"] as const;
 let agent: Agent;

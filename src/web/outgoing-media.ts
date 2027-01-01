@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { appendLinesSync, fsyncDirQuietly, fsyncFileSync, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { sniffImageType } from "./image-type.js";
-import { findAttachmentTags } from "../agent/text-utils.js";
+import { findAttachmentTags, UNSEEN } from "../agent/text-utils.js";
 import { SEND_MARKER } from "../sessions/send-marker.js";
 import { MAX_FILE_BYTES, sanitizeAttachmentFilename } from "../channels/fileStore.js";
 
@@ -260,13 +260,14 @@ export class OutgoingMediaStore {
   }
 
   /**
-   * Each tag the senders would have acted on becomes its token: what was
+   * Each tag the senders acted on becomes its token: what was
    * filed at delivery, else "gone" (a Telegram sticker file_id, a file
    * refused, pruned or deleted since, or one that was never there). Judged
    * without the file: history outlives it, and a tag that may once have been
-   * sent never shows its path. Read past the marker of a direct send, which
-   * is not in what the senders saw: a tag that opens the message opens its
-   * line. Any other `MEDIA:web:` in the text is broken
+   * sent never shows its path. Where an unquoted path ends is in the record
+   * (quoteBareTags); an older record goes by its words. Read past the marker
+   * of a direct send, which is not in what the senders saw: a tag that opens
+   * the message opens its line. Any other `MEDIA:web:` in the text is broken
    * up, so the model cannot write a token of its own.
    */
   rewrite(sessionKey: string, turns: readonly (string | undefined)[], content: string): { content: string; ids: string[] } {
@@ -277,7 +278,7 @@ export class OutgoingMediaStore {
     const body = content.slice(marker.length);
     let out = marker;
     let from = 0;
-    for (const tag of findAttachmentTags(body, () => true)) {
+    for (const tag of findAttachmentTags(body, UNSEEN)) {
       const filed = this.lookup(sessionKey, turns, tag.value);
       if (filed) ids.push(filed.id);
       out += defuse(body.slice(from, tag.index)) + (filed ? tokenFor(filed) : `${WEB_MEDIA_TOKEN}gone`);

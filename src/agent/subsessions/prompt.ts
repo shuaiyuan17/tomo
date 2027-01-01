@@ -5,7 +5,7 @@ import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import { projectFilesPath } from "../../spaces/files.js";
 import { truncate } from "../../truncate.js";
-import { findAttachmentTags } from "../text-utils.js";
+import { findAttachmentTags, UNSEEN } from "../text-utils.js";
 import { PLAN_STATUS_WORDS, standingPlan, type ManagedRepoState, type SubsessionConversationEntry, type SubsessionRecord } from "./types.js";
 
 /** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */
@@ -392,7 +392,7 @@ function statusPhrase(record: SubsessionRecord): string {
 function maskAttachmentTags(text: string): string {
   let out = "";
   let from = 0;
-  for (const tag of findAttachmentTags(text, () => true)) {
+  for (const tag of findAttachmentTags(text, UNSEEN)) {
     out += `${text.slice(from, tag.index)}[attachment]`;
     from = tag.index + tag.text.length;
   }

@@ -161,6 +161,27 @@ it("a picture the agent sends (MEDIA:<path>) shows as a thumbnail by id, never a
   expect(await page.content()).not.toContain("long-gone");
 });
 
+it("a picture whose unquoted name has spaces is shown, live and from the record; an old record that is plainly one path leaves no half of its name", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-out-"));
+  const file = resolve(dir, "1 带空格的 名字.png");
+  writeFileSync(file, solidPng(640, 400));
+  new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath }).append("dm:owner",
+    { role: "assistant", channel: "web", timestamp: Date.now() - 1_000, content: "From before:\nMEDIA:/tmp/2 旧的名字.png" });
+  mockSdk.responseFn = () => `Here is the look.\nMEDIA:${file}`;
+  await page.reload();
+  await browserExpect(page.getByText("Attachment (no longer available)")).toHaveCount(1);
+  await page.getByRole("textbox", { name: "Message Tomo" }).fill("Show me the look");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const image = page.locator("article.message.assistant").filter({ hasText: "Here is the look." }).getByRole("img", { name: "Image" });
+  const width = () => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth).catch(() => 0);
+  await browserExpect.poll(width).toBe(640);
+  rmSync(dir, { recursive: true, force: true });
+  await page.reload();
+  await browserExpect.poll(width).toBe(640);
+  await browserExpect(page.getByText("Attachment (no longer available)")).toHaveCount(1);
+  await browserExpect(page.locator("main")).not.toContainText("名字");
+});
+
 it("a non-image file the agent sends (MEDIA:<path>.md) is a card with name and size: Download hands over its bytes, Preview renders its Markdown; kept on reload", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

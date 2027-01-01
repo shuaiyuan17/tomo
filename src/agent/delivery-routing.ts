@@ -18,7 +18,7 @@ import type { ReplyTarget, SaidBlock } from "../sessions/types.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { DOORBELL_CHANNEL_NAME, type DeliveryTarget, type Doorbell } from "./doorbell.js";
 import type { SpaceFeed } from "./space-feed.js";
-import { extractAttachments } from "./text-utils.js";
+import { extractAttachments, UNSEEN } from "./text-utils.js";
 
 export interface DeliveryRoutingDeps {
   router: Pick<OwnerRouter, "ownerSessionKey" | "dmReplyTarget">;
@@ -117,7 +117,7 @@ export class DeliveryRouting {
         .split("\n")
         .map((line) => (line.startsWith(DELIVERY_FAILED_MARKER.trimEnd()) ? line.slice(DELIVERY_FAILED_MARKER.trimEnd().length).trimStart() : line))
         .join("\n");
-      const text = extractAttachments(unmarked, () => true).cleanText
+      const text = extractAttachments(unmarked, UNSEEN).cleanText
         .split("\n")
         .filter((line) => line.trim())
         .join("\n")

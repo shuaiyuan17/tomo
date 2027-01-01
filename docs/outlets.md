@@ -11,12 +11,24 @@ Every path by which text or a file leaves Tomo for a person, the properties each
 
 | | Property |
 |---|---|
-| P1 | An attachment tag is acted on only where the model wrote it and the syntax allows it (`findAttachmentTags`: capitals, opening a line at most three spaces in, outside code, an absolute path to a file). A tag-shaped line in text the model did not write (an error, a notice) sends no file, and reads as words. |
+| P1 | An attachment tag is acted on only where the model wrote it and the syntax allows it (`findAttachmentTags`: capitals, opening a line at most three spaces in, outside code, an absolute path to a file; [where the path ends](#where-an-attachment-path-ends)). A tag-shaped line in text the model did not write (an error, a notice) sends no file, and reads as words. |
 | P2 | No bare sentinel reaches a person: no message that is only `NO_REPLY` or ends on the `NO_REPLY` a turn closed with, no harness envelope uncut (the scaffold filter), no fabricated inbound marker unmarked (the marker guard), no record of the CLI's own (its interruption note) shown as a turn. |
 | P3 | A third party's error text (an OAuth provider's) never reaches a person; a classified reason in the owner's language does. The API's and the CLI's own error line is shown on purpose, under Tomo's translated prefix. |
 | P4 | A file is judged by the audience of the session that sends it: never a private one from a barred turn, at any outlet that carries files; and the owner's own turn may send what the owner's policy allows (the Shelf), at every such outlet. |
 | P5 | What went out as a file reads back as that file in the conversation record (web history, Tomo for iOS), never as its path; what went out as words reads back as words. |
 | P6 | A group's chat is shown nothing of a private operation: a harness message posted there carries fixed words and codes only, never a path, an argument, a reason or a brief. |
+
+## Where an attachment path ends
+
+One rule, in `findAttachmentTags` (`src/agent/text-utils.ts`), for `MEDIA:` and for a `STICKER:` path:
+
+1. In quotes, at the closing quote (`\"` is a quote in the name).
+2. Unquoted, at the end of the line, when the whole rest of the line names a file that is there: a name with spaces. This wins over a file named by the first word alone.
+3. Otherwise at the first whitespace; what follows is words. When that names no file either, the line is words.
+
+Rules 2 and 3 need the disk, and the file may be gone when the record is read. So the sender settles it for each block as it goes out (`quoteBareTags`): an unquoted path whose end the words alone do not give is put in quotes, in what is sent and in what is recorded, and every later reader (`UNSEEN`) takes the same path. A turn's joined record holds each block as it was settled (`recordBlocks`). A record without the quotes goes by its words: a line is one path only when it plainly is (`ONE_PATH`: a word with no extension, then one word ending in a picture's, a video's or a PDF's); anything else is a path and words.
+
+A path the turn may not read is never looked for. It is judged by the rules' own candidates, each as the whole path that would be opened, and withheld whether or not it is there: the whole line, unless its first word has an extension (then what follows is a caption). One check says so for the send, the record and the note about text that was not delivered (`attachableIn`). `tagShapedValues`, the guard over a whole `send_message`, gives both candidates of an unquoted path, so it holds every value `findAttachmentTags` can give (`tests/attachment-paths-with-spaces.test.ts`).
 
 ## The table
 

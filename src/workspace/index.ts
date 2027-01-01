@@ -391,7 +391,7 @@ To send an image or file, start a line with the tag and the file's absolute path
 MEDIA:/path/to/file.png
 \`\`\`
 
-The harness strips the tag and sends the file. Nearby text becomes its caption. Only a tag in capitals that opens a line, outside code blocks and inline code, naming a file that exists, is acted on; anything else (a mention in a sentence, a relative path, a missing file) goes out as plain text. The same holds for \`STICKER:\`.
+The harness strips the tag and sends the file. Nearby text becomes its caption. A path with spaces goes in quotes (\`MEDIA:"/path/to/my file.png"\`), or with nothing after it on its line. Only a tag in capitals that opens a line, outside code blocks and inline code, naming a file that exists, is acted on; anything else (a mention in a sentence, a relative path, a missing file) goes out as plain text. The same holds for \`STICKER:\`.
 
 To send a sticker, include one of:
 

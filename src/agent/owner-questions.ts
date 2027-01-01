@@ -13,7 +13,7 @@ import { DOORBELL_CHANNEL_NAME } from "./doorbell.js";
 import type { SessionStore } from "../sessions/index.js";
 import { answerRecorded } from "./web-requests.js";
 import type { ProactiveSendService } from "./proactive-send.js";
-import { extractAttachments } from "./text-utils.js";
+import { extractAttachments, UNSEEN } from "./text-utils.js";
 
 /** The question a task waits on now. */
 interface TaskQuestion { id: string; askedAt: number; title: string; text: string }
@@ -167,7 +167,7 @@ export class OwnerQuestions {
     if ("error" in asked) return asked;
     const { question, choices, task, own } = asked;
     const text = questionForOwner(ownerT("questions"), question, choices, task?.title);
-    const { mediaPaths, stickerIds } = extractAttachments(text, () => true);
+    const { mediaPaths, stickerIds } = extractAttachments(text, UNSEEN);
     if (mediaPaths.length + stickerIds.length > 0) return { error: "a question holds no files. Send the file first (send_message), then ask." };
     const outgoing = prepareToolText(text);
     if (outgoing.kind !== "send" || outgoing.scaffoldCut) return { error: "the question holds a line of harness framing. Write only what the owner should read." };

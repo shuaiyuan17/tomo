@@ -19,11 +19,11 @@ import {
   parseRawSessionKey,
   rawSessionKey,
 } from "../sessions/keys.js";
-import { extractAttachments, isExistingFile, type AttachableCheck } from "./text-utils.js";
+import { extractAttachments, isExistingFile, quoteBareTags, quotedTag } from "./text-utils.js";
 import { HARNESS_FRAMING, prepareToolText } from "./block-render.js";
 import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
-import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
+import { attachableIn, groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
 import { markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
 import { noteDirectSend } from "./send-attempts.js";
@@ -198,7 +198,8 @@ export class ProactiveSendService {
     if (!feed || !target) return { ok: false, error: "Nothing was posted: this project's conversation is not there to write to." };
     const fabricated = finalised.fabricatedMarkers;
     recordFabricatedMarkers(spaceKey, fabricated);
-    const { cleanText, mediaPaths } = extractAttachments(finalised.text);
+    const text = quoteBareTags(finalised.text, isExistingFile);
+    const { cleanText, mediaPaths } = extractAttachments(text);
     const mediaRef = randomUUID();
     const filed: string[] = [];
     const refused: string[] = [];
@@ -212,7 +213,7 @@ export class ProactiveSendService {
     // What the phone is told of: the words, or for files alone their names.
     await target.channel.send({ chatId: target.chatId, text: !cleanText ? filed.join(", ") : fabricated.length > 0 ? markFabricatedText(cleanText) : cleanText });
     try {
-      feed.appendAssistantRecord(spaceKey, `[proactive] ${finalised.text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : options?.question !== undefined ? [{ asks: options.question }] : []));
+      feed.appendAssistantRecord(spaceKey, `[proactive] ${text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : options?.question !== undefined ? [{ asks: options.question }] : []));
     } catch (err) {
       log.warn({ err, spaceKey }, "Post: the message could not be recorded");
       return { ok: false, error: `Nothing was posted: the message could not be recorded (${shortErrorMessage(err)}).` };
@@ -248,7 +249,6 @@ export class ProactiveSendService {
       log.info({ target, callerSessionKey }, "Direct send skipped: the text is NO_REPLY");
       return { ok: true, note: "Note: the message was NO_REPLY, so nothing was sent and nothing was recorded." };
     }
-    const text = finalised.text;
     const cutNote = finalised.scaffoldCut ? `Note: the message went out shorter than written: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.` : undefined;
     // Judged by the caller session's live turns, as the attachment bar below
     // (a sub-session by its owning scope); no caller is a group's. Before
@@ -356,9 +356,8 @@ export class ProactiveSendService {
     const barredPath = callerSessionKey !== undefined
       ? (p: string) => this.deps.isAttachmentBarred(callerSessionKey, p)
       : isPrivateAttachmentPath;
-    // A path the caller may not read is refused whether or not a file is
-    // there, so the refusal does not tell it which private files exist.
-    const attachable: AttachableCheck = callerBarred ? (p) => barredPath(p) || isExistingFile(p) : isExistingFile;
+    const attachable = attachableIn({ blockPrivateMedia: () => callerBarred, attachmentBarred: barredPath });
+    const text = quoteBareTags(finalised.text, attachable);
     const { cleanText, mediaPaths, stickerIds } = extractAttachments(text, attachable);
     // What a non-web send delivered is filed for the web view under this ref,
     // which the transcript record carries (see Channel.mirrorMedia).
@@ -431,7 +430,7 @@ export class ProactiveSendService {
       const missing = new Set(mediaPaths.filter((p) => !existsSync(p)));
       for (const [index, path] of mediaPaths.entries()) {
         // The transcript keeps the tag's path as the model wrote it.
-        const segment: DeliverySegment = { text: `MEDIA:"${path}"`, delivered: false, value: path };
+        const segment: DeliverySegment = { text: quotedTag("media", path), delivered: false, value: path };
         attachments.push({ label: path, segment });
         if (groupedFiles.has(index)) {
           segment.delivered = true;
@@ -448,7 +447,7 @@ export class ProactiveSendService {
         }
       }
       for (const stickerId of stickerIds) {
-        const segment: DeliverySegment = { text: `STICKER:${stickerId}`, delivered: false, value: stickerId };
+        const segment: DeliverySegment = { text: /[\s"]/.test(stickerId) ? quotedTag("sticker", stickerId) : `STICKER:${stickerId}`, delivered: false, value: stickerId };
         attachments.push({ label: stickerId, segment });
         try {
           await channel.send({ chatId: replyTarget.chatId, sticker: stickerId, text: "" });

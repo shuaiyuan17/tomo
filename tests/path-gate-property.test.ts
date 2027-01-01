@@ -521,7 +521,7 @@ describe("the spellings follow the disk", () => {
 });
 
 /** The judging functions: a module that calls one judges a path it, or something it hands it to, then opens. */
-const JUDGES = /(?<!\w)(?<!this\.)(realResolve|kernelRealPath|landsInPrivate|landsIn|landsInWriteRoot|insideOnEveryReading|namesByNumber|groupPathDenial|attachmentBarredFor|isAttachmentBarred|isPrivateAttachmentPath|webAttachmentRefused|isAmbiguousPath|policyPathProblem|parseShelfPath|openNoFollow|isInsideExact|realDir|resolveRequestedPath|assessGroupPermission|memoryPathParts|refusePlace)\s*\(/;
+const JUDGES = /(?<!\w)(?<!this\.)(realResolve|kernelRealPath|landsInPrivate|landsIn|landsInWriteRoot|insideOnEveryReading|namesByNumber|groupPathDenial|attachmentBarredFor|isAttachmentBarred|attachmentBar|isPrivateAttachmentPath|webAttachmentRefused|isAmbiguousPath|policyPathProblem|parseShelfPath|openNoFollow|isInsideExact|realDir|resolveRequestedPath|assessGroupPermission|memoryPathParts|refusePlace)\s*\(/;
 
 /** Modules that name a judge but neither judge nor open: each passes a row's judge to a row's opener, or only validates a shape. */
 const NOT_A_GATE: Record<string, string> = {

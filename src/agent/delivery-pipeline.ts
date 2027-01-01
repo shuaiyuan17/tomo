@@ -273,6 +273,23 @@ export interface DeliverOptions {
 }
 
 /**
+ * The one check for what a turn's text attaches. A path barred to the turn
+ * counts whether or not a file is there, and is never looked for: the outcome
+ * must not tell which private files exist.
+ */
+export function attachableIn({ blockPrivateMedia, attachmentBarred = isPrivateAttachmentPath }: Pick<DeliverOptions, "blockPrivateMedia" | "attachmentBarred">): AttachableCheck {
+  return (path) => (blockPrivateMedia?.() && attachmentBarred(path) ? "barred" : isExistingFile(path));
+}
+
+/** What a turn of `key` may attach, asked when each block goes out. */
+export function attachmentBar(
+  access: { isPrivateMemoryBarred(key: string): boolean; isAttachmentBarred(key: string, path: string): boolean },
+  key: string,
+): Required<Pick<DeliverOptions, "blockPrivateMedia" | "attachmentBarred">> {
+  return { blockPrivateMedia: () => access.isPrivateMemoryBarred(key), attachmentBarred: (path) => access.isAttachmentBarred(key, path) };
+}
+
+/**
  * Ships a turn's blocks as each completes. One sender per turn: the one-shot
  * reply target has to survive until some block takes it.
  */
@@ -393,10 +410,7 @@ export class DeliveryPipeline {
           if (verdict === undefined) verdicts.set(path, verdict = (options.attachmentBarred ?? isPrivateAttachmentPath)(path));
           return verdict;
         };
-        // On a barred turn a path it may not read is a tag (withheld) whether
-        // or not a file is there: going out as text only when missing would
-        // tell the turn which private files exist.
-        const attachable: AttachableCheck = barred ? (path) => isBarred(path) || isExistingFile(path) : isExistingFile;
+        const attachable = attachableIn({ blockPrivateMedia: () => barred, attachmentBarred: isBarred });
         const { cleanText, mediaPaths, stickerIds } = extractAttachments(block, attachable);
         if (mediaPaths.length === 0 && stickerIds.length === 0) {
           // No tags stripped, so no blank line to collapse: ship it verbatim.

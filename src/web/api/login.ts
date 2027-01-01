@@ -34,7 +34,7 @@ export async function bootstrapInfo(server: WebServer, session: string) {
     capabilities: {
       streamBootstrap: true, ...(roomPage ? { homePage: roomPage.version } : {}), screen: !!deps.screen, takeover: !!deps.takeover,
       uploads: !!deps.uploadsDir && uploadKinds.images, files: !!deps.uploadsDir && uploadKinds.files,
-      maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes, shelfDelete: deps.data.shelfDeletable(), shelfPin: deps.data.shelfDeletable(), shelfAsk: deps.data.shelfDeletable(),
+      maxImageBytes: MAX_UPLOAD_BYTES, maxFileBytes, shelfDelete: deps.data.shelfDeletable(), shelfPin: deps.data.shelfDeletable(), shelfAsk: deps.data.shelfDeletable(), shelfQuote: deps.data.shelfDeletable(),
       todoActions: deps.data.todosWritable(), todoAsk: deps.data.todosWritable(), spaces: true, decisions: true,
     },
   };

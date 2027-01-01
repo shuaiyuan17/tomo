@@ -115,6 +115,12 @@ function toProject(key: string, message: unknown): ToolActivity | undefined {
   const said = letter(message);
   return said && { kind: "project_message", targetId: webSessionId(key), ...said };
 }
+/** A project's `send_message` to another, named by its title or its key: a key is never shown either. */
+function projectMessage(input: ToolInput): ToolActivity | undefined {
+  const to = line(input.to), said = letter(input.text), key = to?.toLowerCase() ?? "";
+  if (!to || !said) return undefined;
+  return { kind: "project_message", ...(isSpaceSessionKey(key) ? { targetId: webSessionId(key) } : { target: to }), ...said };
+}
 
 /**
  * What each internal tool's call asked for, read from its raw input: one
@@ -141,6 +147,7 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
     return { kind, ...optional("id", line(input.id)) };
   },
   send_message: (input, kind) => {
+    if (input.target === undefined) return projectMessage(input);
     const target = line(input.target);
     if (!target || typeof input.message !== "string") return undefined;
     if (isSpaceSessionKey(target)) return toProject(target, input.message);
@@ -290,8 +297,8 @@ export function failureReason(name: string, output: string): string | undefined 
   // A refusal some tools return as JSON (request_permission: {status: "denied", reason}): its reason.
   const reason = json(text)?.reason;
   if (typeof reason === "string" && reason.trim()) return clean(firstLine(reason.trim()), ACTIVITY_LINE_LIMIT).text;
-  // A refusal that begins with a project's key, or with a note's reference: no word to a person.
-  if (tool === "send_message") return clean(firstLine(text.replace(/^(?:space:c\d+|"[^"\s]*#\d+") is /, "That is ")), ACTIVITY_LINE_LIMIT).text || undefined;
+  // A refusal that begins with a project's key, or with a note's reference, or lists projects with their keys: no word to a person.
+  if (tool === "send_message") return clean(firstLine(text.replace(/^(?:space:c\d+|"[^"\s]*#\d+") is /, "That is ").replace(/ \(space:c\d+\)/g, "").replace(/ called "space:[^"]*"/i, " called that")), ACTIVITY_LINE_LIMIT).text || undefined;
   return text ? clean(firstLine(text), ACTIVITY_LINE_LIMIT).text : undefined;
 }
 
@@ -433,6 +440,8 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
   },
   send_message: (text) => {
     if (/^OK\. (?:Left|Your answer is left) for the coordinator of "/.test(text)) return {};
+    const peer = /^Sent to "(.*)" \((space:[^\s)]+)\)\. /.exec(text);
+    if (peer) return { to: { title: peer[1]!, sessionId: webSessionId(peer[2]!) } };
     const m = /^OK \((?:direct|delegate)\)\.(?: (.+))?$/s.exec(text);
     return m ? noted((m[1] ?? "").replace(ROUTED_NOTE, "")) : undefined;
   },

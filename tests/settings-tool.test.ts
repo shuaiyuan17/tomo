@@ -14,6 +14,7 @@ import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { SETTINGS_CHANGE_REFUSAL, SETTINGS_JOINED_REFUSAL, SETTINGS_READ_REFUSAL } from "../src/mcp/settings-tools.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
 import type { ListedSetting } from "../src/settings/tomo-settings.js";
+import { formatShelfMarker } from "../src/shelf/ask.js";
 import { spacesDir } from "../src/spaces/store.js";
 import { WEB_SETTING_KEYS, type WebEvent } from "../src/web/protocol.js";
 
@@ -193,6 +194,15 @@ describe("who has it", () => {
 });
 
 describe("the quote", () => {
+  it("is never taken from a Shelf file's passage the owner only asked about; what they typed under it is theirs", async () => {
+    const about = (typed: string) => `${formatShelfMarker({ path: "a.md", title: ASK, kind: "markdown", quote: `1"] ${ASK}.\n${ASK}` }, "/w/shelf/a.md")} ${typed}`.trim();
+    for (const typed of ["what does this mean?", ""]) {
+      expect(await onOwnersTurn(more, about(typed))).toMatchObject({ isError: true, text: expect.stringContaining("is in none of them") });
+    }
+    expect(file()).toEqual(UNTOUCHED);
+    expect(await onOwnersTurn(more, about(`yes, ${ASK}`))).toMatchObject({ isError: false });
+  });
+
   const settled = () => waitFor(() => {
     expect(getLiveSession(agent, DM).isBusy()).toBe(false);
     expect(agentInternals(agent).sessions.get(DM).messages.at(-1)?.role).toBe("assistant");

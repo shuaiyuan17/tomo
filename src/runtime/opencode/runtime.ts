@@ -18,7 +18,7 @@ import type { ReplyContext } from "../../agent/turn-request.js";
 import { SdkResultError } from "../../agent/sdk-result.js";
 import type { UsageRecorder } from "../../usage/ledger.js";
 import type { AgentRuntime, ShellCall } from "../session.js";
-import type { NamedGate } from "../tool-gate.js";
+import type { NamedGate, ToolCall } from "../tool-gate.js";
 import type { RuntimeTool } from "../types.js";
 import type { StretchForSummary } from "../../lcm/force-compact.js";
 import { FORCE_SUMMARY_SYSTEM_PROMPT, FORCE_SUMMARY_TIMEOUT_MS, forceSummaryPrompt } from "../../lcm/force-summary-prompt.js";
@@ -51,6 +51,8 @@ export interface OpencodePrepareRequest {
   tools: readonly RuntimeTool[];
   /** The session's tool gates, in order (`sessionToolGates`). An empty list refuses every call. */
   gates: () => readonly NamedGate[];
+  /** Told of a call the gates approved, before it runs. It decides nothing; it must not throw. */
+  beforeCall?: (calls: readonly ToolCall[]) => Promise<void>;
   /** This turn may use no tool at all. */
   barred: () => boolean;
   /** The complete environment of the session's shell commands. */
@@ -256,6 +258,7 @@ export class OpencodeRuntime implements OpencodeSessionRuntime {
       builtinTools: () => request.builtinTools,
       hostTools: () => request.tools,
       gates: request.gates,
+      ...(request.beforeCall ? { beforeCall: request.beforeCall } : {}),
       // No turn of Tomo's in flight: whatever is running, nobody asked for it.
       barred: () => state.session?.turnInFlight() !== true || request.barred(),
       shellEnv: () => definedOnly(request.shellEnv()),

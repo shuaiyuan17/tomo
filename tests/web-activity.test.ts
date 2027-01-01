@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { ACTIVITY_TEXT_LIMIT, failureReason, toolActivity, toolOutcome } from "../src/web/activity.js";
-import { pairOutputs, toolItemsFromLine } from "../src/web/session-tools.js";
+import { ownerToolTitle, pairOutputs, toolItemsFromLine } from "../src/web/session-tools.js";
 import { readLine } from "../src/web/subagent-reader.js";
 import { clearSecretValuesForTests, registerSecretValue } from "../src/credentials/redactor.js";
 import { toolTitle } from "../src/agent/tool-summary.js";
@@ -214,6 +214,23 @@ describe("toolActivity reads the raw input", () => {
     // Delegated: passed on verbatim, so shown verbatim.
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).toMatchObject({ text: "Send them MEDIA:/tmp/b.pdf" });
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).not.toHaveProperty("media");
+  });
+  it("send_message to another project: the title it was asked by, or none when it named a key; the project it went to from the result", () => {
+    expect(toolActivity(I("send_message"), { to: "garden", text: "The list is ready.", wake: true }))
+      .toEqual({ kind: "project_message", target: "garden", text: "The list is ready.", chars: 18 });
+    // A key is the daemon's name for it: only the page's own id goes out.
+    const byKey = toolActivity(I("send_message"), { to: "Space:c2", text: "hi" });
+    expect(byKey).toEqual({ kind: "project_message", targetId: webSessionId("space:c2"), text: "hi", chars: 2 });
+    expect(JSON.stringify(byKey)).not.toMatch(/space:c2/i);
+    for (const bad of [{ to: "garden" }, { text: "hi" }, { to: 4, text: "hi" }]) expect(toolActivity(I("send_message"), bad)).toBeUndefined();
+    const went = toolOutcome(I("send_message"), 'Sent to "The "Garden" (2)" (space:c2). It reads it on its next turn.');
+    expect(went).toEqual({ to: { title: 'The "Garden" (2)', sessionId: webSessionId("space:c2") } });
+    expect(failureReason(I("send_message"), '"gar" fits more than one project: "Garden" (space:c2), "Garage" (space:c3). Nothing was sent.'))
+      .toBe('"gar" fits more than one project: "Garden", "Garage". Nothing was sent.');
+    const unknown = failureReason(I("send_message"), 'send_message failed: No other project is called "space:c99". There are: "Garden" (space:c2). Nothing was sent.');
+    expect(unknown).toBe('No other project is called that. There are: "Garden". Nothing was sent.');
+    expect(ownerToolTitle(I("send_message"), { to: "garden", text: "hi" })).toBe("Message to garden");
+    expect(ownerToolTitle(I("send_message"), { to: "space:c2", text: "hi" })).toBe("Message to a project");
   });
   it("send_message: that it went to the app is no warning; whatever else the tool notes is", () => {
     const outcome = (notes: string) => toolOutcome(I("send_message"), `OK (direct). ${notes}`);

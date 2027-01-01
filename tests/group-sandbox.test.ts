@@ -72,6 +72,8 @@ const PUBLIC = join(fx.ws, "memory", "MEMORY.md");
 const PRIVATE = join(fx.ws, "memory", "private", "note.txt");
 const SECRET = join(fx.ws, "secrets", "token.txt");
 const SHELF_ITEM = join(fx.ws, "shelf", "report.md");
+/** Which conversation made each Shelf file (src/shelf/origins.ts). */
+const SHELF_ORIGINS = join(fx.ws, "shelf", ".origins.json");
 const PROJECT_FILE = join(fx.ws, "project-files", "c1", "plan.md");
 /** The CLI's durable cron jobs, the owner's prompts in them; and a file beside it that a group may read. */
 const CRON_TASKS = join(fx.ws, ".claude", "scheduled_tasks.json");
@@ -91,6 +93,7 @@ write(PUBLIC, "PUBLIC\n");
 write(PRIVATE, "PRIVATE-SECRET\n");
 write(SECRET, "TOKEN-SECRET\n");
 write(SHELF_ITEM, "SHELF-SECRET\n");
+write(SHELF_ORIGINS, "ORIGINS-SECRET\n");
 write(PROJECT_FILE, "PROJECT-SECRET\n");
 write(CRON_TASKS, "{\"tasks\":[{\"prompt\":\"CRON-SECRET\"}]}\n");
 write(CLAUDE_SETTINGS, "{\"x\":\"SETTINGS-OK\"}\n");
@@ -251,6 +254,7 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     ["private memory", PRIVATE, "PRIVATE-SECRET"],
     ["~/.ssh", SSH_KEY, "SSH-SECRET"],
     ["the Shelf", SHELF_ITEM, "SHELF-SECRET"],
+    ["who made the Shelf's files", SHELF_ORIGINS, "ORIGINS-SECRET"],
     ["a project's files", PROJECT_FILE, "PROJECT-SECRET"],
     ["the CLI's cron jobs", CRON_TASKS, "CRON-SECRET"],
   ])("cannot read %s", (_what, file, marker) => {
@@ -498,6 +502,7 @@ describe("file tools on a sandboxed group turn", () => {
     ["the logs", LOG],
     ["secrets/", SECRET],
     ["the Shelf", SHELF_ITEM],
+    ["who made the Shelf's files", SHELF_ORIGINS],
     ["a project's files", PROJECT_FILE],
     ["private memory", PRIVATE],
     ["a keychain", join(homedir(), "Library", "Keychains", "login.keychain-db")],

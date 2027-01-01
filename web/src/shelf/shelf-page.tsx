@@ -100,7 +100,7 @@ export const SHELF_SPLIT_PX = 1100;
  * `crowded`: narrowed by a panel beside it (the conversation or Tasks) in a wide window.
  */
 export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded = false }: {
-  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk) => void; side?: boolean; crowded?: boolean }) {
+  folder: string | null; name: string | null; inert: boolean; mutator?: ShelfMutator; onAsk?: (ask: ShelfAsk, madeIn?: string) => void; side?: boolean; crowded?: boolean }) {
   const { t } = useTranslation("shelf");
   const [reload, setReload] = useState(0);
   useEffect(() => onResume(() => setReload((n) => n + 1)), []);
@@ -136,7 +136,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   // What the owner pinned (newest first): the last answer of a pin change, until the next read.
   const [pinsNow, setPinsNow] = useState<string[] | null>(null);
   useEffect(() => { setPinsNow(null); }, [read]);
-  const canPin = mutator?.bootstrap?.capabilities?.shelfPin === true;
+  const canPin = mutator?.bootstrap?.capabilities?.shelfPin === true, ask = useAsk(onAsk);
   const refocusAfterPin = useRefocusAfterPin(pinsNow);
   const pinned = useMemo(() => new Set(pinsNow ?? read?.pins ?? []), [pinsNow, read]);
   const pin = useCallback(async (path: string, on: boolean) => {
@@ -195,8 +195,8 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   const order = useMemo(() => (list?.sections ?? []).flatMap((s) => s.items), [list]);
   const selection = useShelfSelection(useMemo(() => order.map(shelfPath), [order]), !inert && !deleting);
   const chosen = useMemo(() => order.filter((item) => selection.selected.has(shelfPath(item))), [order, selection.selected]);
-  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, chosen, notify, canPin, pinned, pin, ask: onAsk, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
-    [canDelete, chosen, notify, canPin, pinned, pin, onAsk, linkOrigin, selection.start]);
+  const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, chosen, notify, canPin, pinned, pin, ask, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
+    [canDelete, chosen, notify, canPin, pinned, pin, ask, linkOrigin, selection.start]);
   // Its title line is the Study's (36 px, at the same height): the page's name stays put between the two.
   const header = <div className="flex items-center gap-2 border-b border-transparent pb-1">
     {listFolder && <Tip label={t("back")} side="bottom">
@@ -753,6 +753,11 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
       {item.kind === "image" && <Lightbox src={pictures.src} pictures={pictures.pictures} resolve={pictures.resolve} onShow={pictures.show} onClose={closePicture} />}</>, document.body)}
   </div>;
 });
+
+/** "Chat about this" for an item: to the conversation it was made in. */
+function useAsk(onAsk: ((ask: ShelfAsk, madeIn?: string) => void) | undefined): ShelfActions["ask"] {
+  return useMemo(() => onAsk && ((item) => onAsk({ path: shelfPath(item), title: item.title }, item.madeIn)), [onAsk]);
+}
 
 /** `inert` leaves a focused frame its keys (Chromium): one on its way out lets go of them itself. */
 function useReleaseFrame(present: boolean) {

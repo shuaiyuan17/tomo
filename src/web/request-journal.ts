@@ -141,7 +141,7 @@ function receivedEntry(record: Extract<JournalRecord, { op: "recv" }>): Entry {
     ...(Array.isArray(record.files) && record.files.every(isFiledFile) ? { files: record.files.slice(0, 6) } : {}),
     ...(record.reply !== undefined && webReplySchema.safeParse(record.reply).success ? { reply: record.reply } : {}),
     ...(isShelfRef(record.shelf) ? { shelf: { path: record.shelf.path, ...(typeof record.shelf.title === "string" ? { title: record.shelf.title } : {}),
-      ...(typeof record.shelf.kind === "string" ? { kind: record.shelf.kind } : {}) } } : {}),
+      ...(typeof record.shelf.kind === "string" ? { kind: record.shelf.kind } : {}), ...(typeof record.shelf.quote === "string" ? { quote: record.shelf.quote } : {}) } } : {}),
     ...(isTodoRef(record.todo) ? { todo: { id: record.todo.id, title: record.todo.title } } : {}) };
 }
 

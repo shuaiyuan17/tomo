@@ -187,7 +187,8 @@ describe("the main conversation's answer to a project's note", () => {
     const refused = await call(GROUP, "send_message", { target: PROJECT, message: "m", reply_to: "c1#1" });
     expect(refused.isError).toBe(true);
     expect(refused.text).not.toMatch(/project|note/i);
-    expect(toolsOf(OTHER).map((t) => t.name)).not.toContain("send_message");
+    // What a project's own `send_message` takes names no note.
+    expect(Object.keys((toolsOf(OTHER).find((t) => t.name === "send_message") as unknown as { inputSchema: object }).inputSchema)).toEqual(["to", "text", "wake"]);
     expect(notesOf(PROJECT)).toEqual([]);
     // Still open after every refusal.
     expect((await answer1("c1#1")).isError).toBe(false);
@@ -317,7 +318,7 @@ describe("a note or an answer that was left is not lost", () => {
     const wakes: string[] = [];
     const off = new ProjectNotes({ ...FAKES, spaces: () => agent.webSpaces().list(), ownerKey: () => DM, store: projectNoteStore(mockConfig.dbPath), now: Date.now,
       queueForMain: (key, note, also) => queue().queueNoteWith(key, note, also), canWake: () => false, wake: (key) => wakes.push(key) });
-    const tool = mainNotifyTool(off, PROJECT) as unknown as SdkTool;
+    const tool = mainNotifyTool(off, PROJECT, () => true) as unknown as SdkTool;
     const said = await tool.handler({ text: "Merge PR 12.", wake: true }, OWN_THREAD_CALL);
     expect(said.content[0]!.text).toBe("Left. It did not wake the main conversation: nothing wakes it while background tasks are turned off, so it is read on its next turn, when the owner next writes there.");
     expect(toolOutcome("mcp__tomo-internal__main_notify", said.content[0]!.text)).toEqual({});

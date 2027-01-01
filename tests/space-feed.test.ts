@@ -303,6 +303,7 @@ describe("the task a push is about, per conversation", () => {
     const records = [
       { role: "assistant", content: "[proactive] Old   words.", channel: "app", timestamp: 100 },
       { role: "assistant", content: "Left by the main conversation.", channel: "app", timestamp: 200, fromMain: true },
+      { role: "assistant", content: "[proactive] Left by another project.", channel: "app", timestamp: 200, fromProject: { id: "c2", title: "Garden" } },
       { role: "user", content: "The owner's words.", channel: "web", timestamp: 200 },
       { role: "assistant", content: "[proactive] New\nwords.", channel: "app", timestamp: 200 },
       { role: "assistant", content: "The turn's own reply.", channel: "app", timestamp: 200 },
@@ -317,6 +318,7 @@ describe("the task a push is about, per conversation", () => {
     expect(feed.saidSince("space:c1", "Old words.", 100)).toBe(true);
     // What the main conversation left, and what the owner wrote, are not Tomo's words there.
     expect(feed.saidSince("space:c1", "Left by the main conversation.", 0)).toBe(false);
+    expect(feed.saidSince("space:c1", "Left by another project.", 0)).toBe(false);
     expect(feed.saidSince("space:c1", "The owner's words.", 0)).toBe(false);
     // The turn's own reply, recorded as it was written, is not a tool's line: it is not compared with itself.
     expect(feed.saidSince("space:c1", "The turn's own reply.", 0)).toBe(false);
@@ -515,5 +517,19 @@ describe("OpenCode housekeeping", () => {
 
     expect(context).not.toHaveBeenCalled();
     expect(handleCronMessage).not.toHaveBeenCalled();
+  });
+
+  it("records what another project left, and a line of the harness's told quietly, without ringing a phone; an open page hears of both", () => {
+    const pushed: string[] = [], changed: string[] = [], recorded: unknown[] = [];
+    const feed = new SpaceFeed({
+      sessions: { append: (key, m) => { recorded.push([key, m.role, m.content, m.fromProject]); return 0 as never; }, get: () => ({ messages: [] }) as never },
+      doorbell: { pushAlone: (text) => { pushed.push(text); } }, pushBell: { waitingTask: () => undefined }, changed: (key) => { changed.push(key); },
+    });
+    const from = { id: "c2", title: "Garden" };
+    feed.fromProject("space:c1", "The list is ready.", from);
+    feed.tell("space:c1", "The two have stopped." as never);
+    expect(recorded).toEqual([["space:c1", "assistant", "The list is ready.", from], ["space:c1", "assistant", "[proactive] The two have stopped.", undefined]]);
+    expect(changed).toEqual(["space:c1", "space:c1"]);
+    expect(pushed).toEqual([]);
   });
 });

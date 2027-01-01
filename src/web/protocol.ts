@@ -11,6 +11,7 @@ import type { HomeScene } from "../home/scene.js";
 import type { ServedModel } from "../home/model.js";
 import type { HomeStatus } from "../home/status.js";
 import type { ShelfKind, ShelfRef } from "../shelf/files.js";
+import { shelfAskSchema } from "../shelf/ask-schema.js";
 import type { ToolPicture } from "./tool-images.js";
 import type { Locale } from "../i18n/locales.js";
 import type { ContextSection } from "../lcm/stats.js";
@@ -61,9 +62,8 @@ export const messageInputSchema = z.object({
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
   /** `reply`: replying to (or, with `reaction`, reacting to) an earlier message. `shelf`: asking about a
    *  Shelf file (`<name>` or `<folder>/<name>`): the message names it to the agent and shows its card.
-   *  `todo`: about an open todo, in the same way. */
-  reply: webReplySchema.optional(), shelf: z.object({ path: z.string().min(1).max(512) }).strict().optional(),
-  todo: z.object({ id: z.string().regex(TODO_ID) }).strict().optional(),
+   *  `shelf.quote`: the passage selected in it. `todo`: about an open todo, in the same way. */
+  reply: webReplySchema.optional(), shelf: shelfAskSchema.optional(), todo: z.object({ id: z.string().regex(TODO_ID) }).strict().optional(),
   /** The client it came from, when not the browser: set by the HTTP layer from
    *  `X-Tomo-Client` only (a body's own value is dropped), for the inbound stamp. */
   client: z.literal("ios").optional(),
@@ -91,7 +91,7 @@ export interface WebSession {
   /**
    * When Tomo last said something this conversation shows (ms, the server's clock): the `at` of the last `block`
    * event, or of the last recorded message of Tomo's (a reply on any channel, a notice). Not moved by the owner's
-   * messages, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
+   * messages, what the main conversation or another project left in a project, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
    * `null`: nothing said yet, or not known (no registry entry, or said before the server kept it). Absent from an older server.
    */
   lastReplyAt: number | null;
@@ -129,8 +129,9 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * `picked`: the owner's message picked an option; `content` is the line Tomo reads about it.
  * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
  * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
+ * `fromProject`: another project's coordinator left it on this project's page (its title now, or its last one once deleted).
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked" | "asks"> { id: string; group?: WebGroupLine; decision?: WebDecision; picked?: WebPickedAnswer; pictureSizes?: Record<string, [width: number, height: number]> }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked" | "asks" | "fromProject"> { id: string; fromProject?: WebProjectRef; group?: WebGroupLine; decision?: WebDecision; picked?: WebPickedAnswer; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 /** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }
@@ -483,8 +484,8 @@ export interface WebRateLimit {
   at: number;
 }
 // ---- Tomo's home (see src/home/scene.ts) ----
-/** A file in `<workspace>/shelf/` or one of its folders; file routes take `<folder>/<name>` (shelfPath). */
-export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
+/** A file in `<workspace>/shelf/` or one of its folders; file routes take `<folder>/<name>` (shelfPath). `madeIn`: the session id of the project it was made in, where "Chat about this" goes; absent: the owner's own conversation. */
+export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number; madeIn?: string }
 /** A folder on the Shelf (one level only): how many files it has, its newest file's time (absent when empty), its files; `truncated` when fewer are listed than it holds. */
 export interface WebShelfFolder { name: string; count: number; updatedAt?: number; items: WebShelfItem[]; truncated?: true }
 /**
@@ -589,7 +590,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean; decisions?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; shelfQuote?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean; decisions?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */

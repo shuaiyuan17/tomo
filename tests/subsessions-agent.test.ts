@@ -12,6 +12,8 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
+import { formatReplyContextMarker } from "../src/channels/text-utils.js";
+import { ownerSaidLately } from "../src/sessions/owner-said.js";
 import { DurableInbox, INBOX_STALE_NOT_PROCESSED } from "../src/agent/durable-inbox.js";
 import { sharedTomoDb } from "../src/db/index.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -386,6 +388,17 @@ describe("sub-sessions through the Agent", () => {
       await agent.stop();
     });
 
+    it("a message handed back from a task that is gone holds only what the owner typed, not the message it replies to", async () => {
+      const { agent, channel } = await boot();
+      mockSdk.responseFn = () => "ok";
+      const typed = "/s s4 are you done?";
+      await channel.simulateMessage(owner(typed, { text: `${formatReplyContextMarker("Turn steering off")} ${typed}` }));
+      await waitFor(() => expect(ownerPrompts().length).toBeGreaterThan(0));
+      expect(ownerPrompts()[0].text).toContain("Turn steering off");
+      expect(ownerSaidLately(agentInternals(agent).sessions.get("dm:alex").messages).map((m) => m.text)).toEqual(["are you done?"]);
+      await agent.stop();
+    });
+
     it("replays an inbox record left by the retired direct mode (an owner reply caught in a task's send) to the owner's session, as a plain message", async () => {
       resetConfig({
         identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }],
@@ -448,6 +461,15 @@ describe("sub-sessions through the Agent", () => {
       inbox.accept("telegram", message, { sessionKey, replyTarget: { channelName: "telegram", chatId: "12345" }, ...(sessionKey === "dm:alex" ? { identityName: "alex" } : {}) });
       inbox.close();
     };
+
+    it("recorded in the owner's conversation, holds only what they typed, not the message it replies to", async () => {
+      leaveInInbox(makeMsg({ id: "late", chatId: "12345", senderId: "12345", text: `${formatReplyContextMarker("Turn steering off")} use plan B` }));
+      const agent = await staleBoot("imessage");
+      const { messages } = agentInternals(agent).sessions.get("dm:alex");
+      expect(messages.find((m) => m.role === "user")?.content).toMatch(/too old to deliver after the restart[^]*Turn steering off/);
+      expect(ownerSaidLately(messages).map((m) => m.text)).toEqual(["use plan B"]);
+      await agent.stop();
+    });
     const pendingInbox = () => new DurableInbox({ dbPath: mockConfig.dbPath, readOnly: true }).pending();
     const transcript = (key: string) => {
       const file = join(mockConfig.sessionsDir, `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}.jsonl`);

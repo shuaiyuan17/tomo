@@ -11,8 +11,6 @@ export interface ActivityEnv {
   sessions: readonly WebSession[];
   /** The conversation the chat shows. */
   sessionId?: string;
-  /** It is the owner's own conversation. */
-  ownerConversation?: boolean;
   /** Opens the Tasks rail on that sub-session; absent where there is no rail. */
   openTask?: (id: string) => void;
 }

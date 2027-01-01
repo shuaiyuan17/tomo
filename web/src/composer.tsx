@@ -106,7 +106,7 @@ interface Outgoing { requestId: string; session?: string; text: string; sentKeys
 function messageInput(mine: Outgoing, targetId: string, sent: Required<Pick<MessageInput, "images" | "files" | "refiled">>): MessageInput {
   const { images, files, refiled } = sent;
   return { requestId: mine.requestId, targetId, text: mine.text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(refiled.length ? { refiled } : {}),
-    ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}), ...(!mine.asking ? {} : "todo" in mine.asking ? { todo: { id: mine.asking.todo } } : { shelf: { path: mine.asking.path } }) };
+    ...(mine.replyTo ? { reply: { text: mine.replyTo.text } } : {}), ...(!mine.asking ? {} : "todo" in mine.asking ? { todo: { id: mine.asking.todo } } : { shelf: { path: mine.asking.path, ...(mine.asking.quote ? { quote: mine.asking.quote } : {}) } }) };
 }
 
 const COMPOSER_MAX_HEIGHT = 240;
@@ -150,7 +150,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   // Another conversation: the reply strip is gone with the one it was for (at once: nothing plays on a switch),
   // and each conversation keeps its own draft, so text written in a space is never sent to another.
   const [replySession, setReplySession] = useState(sessionId);
-  /** What the next send asks about (a Shelf file, a todo): the owner's own conversation only. */
+  /** What the next send asks about (a Shelf file or a passage in it, a todo). */
   const [asking, setAsking] = useState<Ask | null>(null);
   /** The last one handed over by its page, not one back with its conversation (which takes no focus). */
   const [asked, setAsked] = useState<Ask | null>(null);
@@ -169,13 +169,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
       asks.current.delete(sessionId);
     }
   }
-  const ownConversation = !!session && session.kind === "dm" && session.writable && session.id === bootstrap?.ownerId;
   useEffect(() => {
-    if (!ownConversation || away) return;
-    const take = () => { const ask = takeAsk(); if (ask) { setAsking(ask); setAsked(ask); } };
+    if (!writable || away) return;
+    const take = () => { const ask = takeAsk(sessionId); if (ask) { setAsking(ask); setAsked(ask); } };
     take();
     return onAsk(take);
-  }, [ownConversation, away]);
+  }, [writable, sessionId, away]);
   // The field takes focus once the conversation shows (the menu it was asked from has let go of it by then).
   useEffect(() => {
     if (!asked) return;
@@ -579,7 +578,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
       {AskingIcon && <AskingIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
       <div className="min-w-0 flex-1">
         <span className="block text-micro font-medium text-muted-foreground">{askingLabel}</span>
-        <span className="block truncate text-meta leading-snug text-foreground/80">{asking.title}</span></div>
+        {!askingTodo && asking.quote && <span data-ask-quote="" className="mt-0.5 mb-1 line-clamp-2 text-meta leading-snug text-foreground [overflow-wrap:anywhere]">{asking.quote}</span>}
+        <span className={cn("block truncate text-meta leading-snug", !askingTodo && asking.quote ? "text-muted-foreground" : "text-foreground/80")}>{asking.title}</span></div>
       <Button type="button" variant="quiet" size="icon-xs" aria-label={askingTodo ? i18n.t("chat:composer.cancelTodo") : i18n.t("chat:composer.cancelAsk")} onClick={() => { setAsking(null); input.current?.focus(); }}
         className="rounded-full"><X className="size-3.5" strokeWidth={2} /></Button></div>}</Reveal>
     <form ref={form} onSubmit={(e) => void send(e)} className={cn("composer relative isolate", COMPOSER_FORM)}>

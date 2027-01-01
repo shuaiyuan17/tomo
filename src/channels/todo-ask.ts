@@ -1,4 +1,5 @@
 import { neutralizeMarkerDelimiters } from "./text-utils.js";
+import { OPENS } from "../sessions/leading-markers.js";
 import type { WebTodoRef } from "../web/protocol.js";
 import type { TodoItem } from "../todos/store.js";
 
@@ -20,5 +21,5 @@ export function todoRef(item: TodoItem): WebTodoRef {
  */
 export function formatTodoMarker(item: TodoItem): string {
   const quoted = (text: string) => `"${neutralizeMarkerDelimiters(text.replace(/\s+/g, " ").trim()).replace(/"/g, "'")}"`;
-  return `[Asking about a todo: ${quoted(item.title)} (todo:${item.id}), waiting on ${WAITING[item.waiting_on]}. Next step: ${quoted(item.next)}.${item.ref ? ` Ref: ${quoted(item.ref)}.` : ""}]`;
+  return `${OPENS.todo}: ${quoted(item.title)} (todo:${item.id}), waiting on ${WAITING[item.waiting_on]}. Next step: ${quoted(item.next)}.${item.ref ? ` Ref: ${quoted(item.ref)}.` : ""}]`;
 }

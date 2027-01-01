@@ -71,7 +71,9 @@ export function seedCostLedger(tomoHome: string, options: CostFixtureOptions = {
     // A busier weekday, a quieter weekend, and the odd heavy day.
     const load = (weekday === 0 || weekday === 6 ? 0.6 : 1) * (random() < 0.12 ? 2.6 : between(0.6, 1.4));
     const add = (hour: number, row: Omit<UsageLedgerRow, "v" | "ts" | "tokens">) => {
-      const ts = dayStart + hour * 3_600_000 + Math.floor(between(0, 3_590_000));
+      const at = hour * 3_600_000 + Math.floor(between(0, 3_590_000));
+      // Today is a whole day's turns fitted into the time it has had: the page is as full just after midnight as in the evening.
+      const ts = dayStart + (back === 0 ? Math.floor(at * (now - dayStart) / DAY) : at);
       if (ts > now) return;
       const cost = overcounted && random() < 0.08 ? row.costUsd * between(15, 40) : row.costUsd;
       rows.push({ v: 1, ts, tokens: { input: Math.round(cost * 900), output: Math.round(cost * 4_000), cacheRead: Math.round(cost * 220_000), cacheCreated: Math.round(cost * 9_000) },
@@ -104,15 +106,6 @@ export function seedCostLedger(tomoHome: string, options: CostFixtureOptions = {
         durationMs: Math.round(between(15_000, 90_000)), numTurns: 6, tools: Math.round(between(2, 12)) });
     }
     add(3, { sessionKey: "dm:owner", source: "system", costUsd: between(0.3, 0.9), durationMs: 20_000, numTurns: 2, tools: 1 });
-  }
-  // Just after midnight today has nothing yet; a page that opens on today still needs a few turns to show.
-  const todayStart = midnight.getTime();
-  if (rows.filter((r) => r.ts >= todayStart).length < 4) {
-    for (let k = 1; k <= 4; k++) {
-      const ts = todayStart + Math.floor(((now - todayStart) * k) / 5);
-      rows.push({ v: 1, ts, sessionKey: "dm:owner", source: "owner", trigger: pick(OWNER_TRIGGERS), costUsd: Math.round(between(0.4, 3) * 10_000) / 10_000,
-        tokens: { input: 900, output: 4_000, cacheRead: 220_000, cacheCreated: 9_000 }, durationMs: Math.round(between(6_000, 45_000)), numTurns: 3, tools: Math.round(between(0, 8)) });
-    }
   }
   if (options.tasks !== false) {
     // Inside the history only: a short ledger stays as many days long as it says.

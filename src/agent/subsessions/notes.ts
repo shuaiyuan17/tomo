@@ -54,6 +54,12 @@ export function isProjectAskNote(note: string): boolean {
   return tag !== undefined && tag.startsWith('<tomo-event type="project-note"') && /\bname="[^":]+:ask:\d+"/.test(tag);
 }
 
+/** A message another project's coordinator left that woke this one (ProjectPeers.send with `wake`): any other waits for the next turn. */
+export function isPeerWakeNote(note: string): boolean {
+  const tag = /^<tomo-event\b[^>]*>/.exec(noteHead(note))?.[0];
+  return tag !== undefined && tag.startsWith('<tomo-event type="project-peer"') && /\bname="[^":]+:ask:\d+"/.test(tag);
+}
+
 /** The main conversation's word that a task a project started for it has ended. */
 export function isTaskEndedNote(note: string): boolean {
   return noteHead(note).startsWith('<tomo-event type="project-task-ended"');

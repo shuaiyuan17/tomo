@@ -15,6 +15,7 @@ import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
 import { readHistoryPage } from "../src/sessions/history-reader.js";
 import { LEGACY_MAIN_LINES_BEFORE } from "../src/sessions/main-conversation-line.js";
+import { formatShelfMarker } from "../src/shelf/ask.js";
 import { spacesDir } from "../src/spaces/store.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { webSessionId } from "../src/web/owner.js";
@@ -158,7 +159,10 @@ describe("a message from the main conversation to a project", () => {
       expect(names, key).not.toContain("project_read");
       expect(names, key).not.toContain("project_create");
     }
-    expect(toolsOf(PROJECT).map((t) => t.name)).not.toContain("send_message");
+    // A project's own `send_message` reaches other projects: not the main conversation, a group, a task or a plain space.
+    for (const to of [DM, "alex", "owner", "main", GROUP, "task:s1", SANDBOX]) {
+      expect(await call(PROJECT, "send_message", { to, text: "m" }), to).toMatchObject({ isError: true, text: expect.stringContaining("Nothing was sent") });
+    }
   });
 
   it("is known as the main conversation's however it was recorded: one written before the record said so reads the same on the page and to project_read", async () => {
@@ -409,6 +413,16 @@ describe("making a project from the main conversation", () => {
     expect(changed).toHaveBeenCalledTimes(1);
     // It is a project from the start: the main conversation can write to it.
     expect(toolsOf("space:c4").map((t) => t.name)).toContain("task_spawn");
+  });
+
+  it("neither makes one nor writes to one on the words of a Shelf file the owner only asked about", async () => {
+    const about = (words: string, typed: string) => `${formatShelfMarker({ path: "a.md", title: "Notes", kind: "markdown", quote: `1"] ${words}` }, "/w/shelf/a.md")} ${typed}`;
+    expect(await onOwnersTurn(about(WANT, "what is this?"), () => create())).toMatchObject({ isError: true, text: expect.stringContaining("is in none of them") });
+    expect(await onOwnersTurn(about(ASK, "and this?"), () => toLaunch())).toMatchObject({ isError: true, text: expect.stringContaining("is in none of them") });
+    expect(spaces()).not.toContain("Garden beds");
+    expect(promptsOf(PROJECT)).toEqual([]);
+    expect(await onOwnersTurn(about("beds", WANT), () => create())).toMatchObject({ isError: false });
+    expect(await onOwnersTurn(about("venues", ASK), () => toLaunch())).toMatchObject({ isError: false });
   });
 
   it("makes one for one message of the owner's: a second on the same message is refused, the next message makes another", async () => {

@@ -279,6 +279,17 @@ describe("the gate lets a call through", () => {
   });
 });
 
+describe("beforeCall", () => {
+  it("is told of a call the gates approved, before it runs, and never of a refused one", async () => {
+    const told: string[] = [];
+    binding.beforeCall = async (calls) => { told.push(...calls.map((one) => one.name)); };
+    await gate(call("shell", { command: "ls" }));
+    gates({ name: "no", gate: () => ({ allow: false, reason: "no" }) });
+    await expect(gate(call("patch", { patchText: "*** Begin Patch\n*** Add File: a.txt\n+a\n*** End Patch" }))).rejects.toThrow("no");
+    expect(told).toEqual(["shell"]);
+  });
+});
+
 describe("an event that is not an object", () => {
   it("is refused by every hook that acts on one, and execute.after passes it by", async () => {
     for (const hook of ["tool execute.before", "session context", "session generate", "session compaction", "session title", "shell create.before", "permission evaluate"]) {

@@ -4,6 +4,7 @@ import { localDateFolder, localTimeStamp, sanitize } from "./attachment-write.js
 import { documentMimeToExt, MAX_DOCUMENT_BYTES } from "./documentStore.js";
 import { neutralizeMarkerDelimiters } from "./text-utils.js";
 import { findFfmpeg } from "../ffmpeg.js";
+import { OPENS } from "../sessions/leading-markers.js";
 
 /**
  * The inbound path for any MIME type that is neither image nor accepted
@@ -198,7 +199,7 @@ export function formatFileMarker(notices: ReadonlyArray<SavedFileNotice>, ffmpeg
     ? ` Contents not attached to this message — open the path if you need them.${video ? videoHint(ffmpeg() !== null) : ""}`
     : notices.some((n) => n.status === "downloading") ? " There is no path to open yet."
       : " Nothing was stored, so there is no path to open.";
-  return `[Sent ${noun}: ${body}.${tail}]`;
+  return `${OPENS.sent}${noun}: ${body}.${tail}]`;
 }
 
 function videoHint(ffmpeg: boolean): string {

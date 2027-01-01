@@ -160,5 +160,6 @@ describe("the pin route", () => {
     expect(pinsOnDisk().pins).toEqual(["Trip/plan.md"]);
     expect((await web.get("/api/v1/bootstrap")).json<{ capabilities: { shelfPin?: boolean } }>().capabilities.shelfPin).toBe(true);
     expect((await web.get("/api/v1/bootstrap")).json<{ capabilities: { shelfAsk?: boolean } }>().capabilities.shelfAsk).toBe(true);
+    expect((await web.get("/api/v1/bootstrap")).json<{ capabilities: { shelfQuote?: boolean } }>().capabilities.shelfQuote).toBe(true);
   });
 });

@@ -41,6 +41,8 @@ import { isSilentReply } from "./agent/text-utils.js";
 import { onOwnerInstructionsUntellable, ownerInstructionsNow } from "./agent/owner-instructions.js";
 import { homedir } from "node:os";
 import { groupToolsNotice } from "./agent/group-tools-notice.js";
+import { watchShelfOrigins } from "./agent/shelf-origins.js";
+import { watchBus } from "./watch/bus.js";
 
 /** How long a deleted space's running turn has to end at the soft stop before its session is closed under it. */
 const SPACE_STOP_TIMEOUT_MS = 10_000;
@@ -54,6 +56,10 @@ export class Agent {
     needsClaude: (key) => !this.parts.runtime.providerModels.sessionOn(key),
     ownerKey: () => this.parts.router.ownerSessionKey(),
     notifyOwner: (text) => this.notifyOwner(text),
+  });
+  /** Ends the watch over who makes the Shelf's files (agent/shelf-origins.ts). */
+  private readonly detachShelfOrigins = watchShelfOrigins(watchBus, {
+    workspaceDir: config.workspaceDir, parentOf: (id) => this.parts.subsessions?.get(id)?.parentKey,
   });
   private channelHealthListener: ((channel: string, health: ChannelHealth) => void) | undefined;
 
@@ -639,6 +645,7 @@ export class Agent {
     await this.parts.forceCompactor.stop();
     // Unsubscribing again (a second stop) is a no-op.
     this.parts.detachRunningAgents?.();
+    this.detachShelfOrigins();
     await boundedShutdownStep("task backends", ACP_SHUTDOWN_TIMEOUT_MS, () => this.parts.subsessionWiring.stopBackends());
     this.credentialBroker?.shutdown();
     this.permissionBroker.shutdown();

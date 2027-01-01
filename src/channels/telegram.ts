@@ -18,6 +18,7 @@ import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
 import { CHAT_COMMANDS, CHAT_COMMAND_NAMES, LOCALIZED_CHAT_COMMAND_MENUS, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { errorMessage } from "../error-text.js";
+import { OPENS } from "../sessions/leading-markers.js";
 import { realPathOf, replyFiles, shelfLinksFor, type ShelfLinkOptions } from "./shelf-links.js";
 import { downloadAudio, downloadDocument, downloadPhoto, downloadToStore, TELEGRAM_DOWNLOAD_LIMIT_BYTES, type TelegramDownloadContext } from "./telegram-downloads.js";
 
@@ -112,7 +113,7 @@ function formatUnsupportedDocumentNotice(
 ): string {
   const name = fileName ? sanitizeAttachmentFilename(fileName, mimeType) : "unnamed";
   const mime = mimeType ? formatMimeToken(mimeType) : "no mime";
-  return `[Sent an unsupported document: ${name} (${mime})]`;
+  return `${OPENS.sent}an unsupported document: ${name} (${mime})]`;
 }
 
 /** Telegram `group` and `supergroup` chats are groups; `private` and `channel` are not. */
@@ -314,7 +315,7 @@ export class TelegramChannel implements Channel {
       // Same admission check as the photo path: nothing is fetched for a chat the agent will refuse.
       const admitted = this.isAdmitted(chatId);
       const caption = this.cleanMention(ctx.message.caption ?? "");
-      let markers = isVoice ? "[Sent a voice message]" : "[Sent an audio file]";
+      let markers = isVoice ? `${OPENS.sent}a voice message]` : `${OPENS.sent}an audio file]`;
       if (admitted) {
         const { notice, transcribePath, cleanup } = await downloadAudio(this.downloads(), media.file_id, mimeType, filename, media.file_size, chatId, isGroupChatType(ctx.chat.type));
         try {
@@ -526,7 +527,7 @@ export class TelegramChannel implements Channel {
       sticker.isAnimated ? "animated=true" : undefined,
       sticker.isVideo ? "video=true" : undefined,
     ].filter(Boolean);
-    return `[Sent a Telegram sticker: ${parts.join(", ")}; resend=STICKER:${sticker.fileId}]`;
+    return `${OPENS.sent}a Telegram sticker: ${parts.join(", ")}; resend=STICKER:${sticker.fileId}]`;
   }
 
   /** Read at each download, so it sees the channel as it is then. */

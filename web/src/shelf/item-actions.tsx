@@ -1,7 +1,6 @@
 import { createContext, useContext, useState } from "react";
 import type { TFunction } from "i18next";
 import { AlertCircle, CircleCheck, Download, Ellipsis, Link2, MessageCircleQuestion, Pin, PinOff, Trash2 } from "lucide-react";
-import type { ShelfAsk } from "../ask.js";
 import type { WebShelfItem } from "../../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -108,8 +107,8 @@ export interface ShelfActions {
   /** "Select" in an item's menu: choosing by taps begins with it (selection.tsx). */
   select?: (path: string) => void;
   canPin: boolean; pinned: ReadonlySet<string>; pin: (path: string, pinned: boolean) => Promise<void>;
-  /** "Chat about this": to the owner's conversation, the file in its composer (absent: no owner conversation). */
-  ask?: (ask: ShelfAsk) => void;
+  /** "Chat about this": to the conversation the file was made in, the file in its composer (absent: no owner conversation). */
+  ask?: (item: WebShelfItem) => void;
   /** The origin a copied link names (the Tailscale Serve address when the server has one), else this page's. */
   linkOrigin?: string;
 }
@@ -139,7 +138,7 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
         <Ellipsis className="size-4" strokeWidth={1.75} /></button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-48 rounded-xl p-1" onCloseAutoFocus={(e) => { if (!document.activeElement || document.activeElement === document.body) return; e.preventDefault(); }}>
-      {actions.ask && <><DropdownMenuItem className={row} data-shelf-ask="" onSelect={() => actions.ask?.({ path: shelfPath(item), title: item.title })}>
+      {actions.ask && <><DropdownMenuItem className={row} data-shelf-ask="" onSelect={() => actions.ask?.(item)}>
         <MessageCircleQuestion strokeWidth={1.75} />{t("actions.ask")}</DropdownMenuItem><DropdownMenuSeparator /></>}
       <DropdownMenuItem className={row} onSelect={onDownload}><Download strokeWidth={1.75} />{t("actions.download")}</DropdownMenuItem>
       <DropdownMenuItem className={row} onSelect={() => void copyLink()}><Link2 strokeWidth={1.75} />{t("actions.copyLink")}</DropdownMenuItem>

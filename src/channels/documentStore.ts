@@ -8,6 +8,7 @@ import {
   writeWithoutOverwrite,
 } from "./attachment-write.js";
 import { formatSavedAndPending } from "./imageStore.js";
+import { OPENS } from "../sessions/leading-markers.js";
 
 export interface DocumentSaveMeta {
   /** Logical session or chat identifier (e.g. "dm_alex", "tg_12345"). */
@@ -83,7 +84,7 @@ export function buildDocumentPath(
 export function formatDocumentMarker(intendedCount: number, savedPaths: string[], pendingCount = 0): string {
   if (intendedCount <= 0) return "";
   const noun = intendedCount === 1 ? "a document" : `${intendedCount} documents`;
-  return `[Sent ${noun}${formatSavedAndPending(savedPaths, pendingCount, intendedCount)}]`;
+  return `${OPENS.sent}${noun}${formatSavedAndPending(savedPaths, pendingCount, intendedCount)}]`;
 }
 
 /**

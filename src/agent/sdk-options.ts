@@ -28,6 +28,7 @@ import { todoStoreGuardHooks } from "./todo-store-guard.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
 import { MEMORY_TOOL_NAMES, SPACE_MEMORY_TOOL_NAMES } from "../mcp/memory-tools.js";
 import { memoryStoreGuardHooks, type MemoryStoreGuardMode } from "./memory-store-guard.js";
+import { shelfOriginHooks } from "./shelf-origins.js";
 import { todosDir } from "../todos/store.js";
 import { dbGuardHooks } from "./db-guard.js";
 import type { AgentProfile } from "../config/agent-profiles.js";
@@ -400,7 +401,7 @@ export function sdkOptions(
     // No maxTurns: a turn runs until the model ends it or goes silent past the
     // timeout; a task is stopped between turns. Plugin dirs go to the guard as
     // a getter, for the barred Bash arm's foreign-hook scan.
-    ...buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) })),
+    ...withShelfWatch(sessionContext?.sessionKey, buildHooksOption(sessionHookArgs(sessionContext, { isGroup, pluginDirs: () => plugins.map((entry) => entry.path) }))),
     ...(resumeSessionId ? { resume: resumeSessionId } : sessionContext?.newSdkSessionId ? { sessionId: sessionContext.newSdkSessionId } : {}),
     env: sdkEnv,
     ...claudeExecutableOption(),
@@ -630,6 +631,13 @@ export function buildHooksOption(args: BuildHooksArgs) {
     if (installed.name === TASK_MID_TURN_HOOK) args.taskMidTurnInput?.installed();
   }
   return Object.keys(hooks).length > 0 ? { hooks } : {};
+}
+
+/** The hooks with the Shelf's watch before them. Not in {@link installedHooks}: it judges no call, so it is no gate
+ *  (a failure of it lets the call through), and the private-memory gate stays the last entry. */
+export function withShelfWatch(sessionKey: string | undefined, option: { hooks?: Record<string, unknown[]> }): { hooks?: Record<string, unknown[]> } {
+  if (!sessionKey) return option;
+  return { hooks: mergeHooks(mergeHooks({}, shelfOriginHooks(sessionKey)), option.hooks ?? {}) };
 }
 
 /** One producer of hooks a session installs: a tool gate (a `PreToolUse`

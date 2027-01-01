@@ -1,5 +1,6 @@
 import { log } from "../logger.js";
 import { neutralizeMarkerDelimiters } from "../channels/text-utils.js";
+import { OPENS } from "../sessions/leading-markers.js";
 import type { SpeechEngine } from "./speech.js";
 
 /**
@@ -38,8 +39,8 @@ export function formatVoiceTranscriptMarker(transcript: VoiceTranscript): string
   const locale = neutralizeMarkerDelimiters(transcript.locale).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || "unknown";
   const points = Array.from(neutralizeMarkerDelimiters(transcript.text).replace(/\s+/g, " ").trim());
   const text = points.length > MAX_TRANSCRIPT_CHARS ? `${points.slice(0, MAX_TRANSCRIPT_CHARS).join("")}…` : points.join("");
-  if (!text) return `[Voice message, transcribed on-device (${locale}): no speech recognized]`;
-  return `[Voice message, transcribed on-device (${locale}, may contain recognition errors): "${text}"]`;
+  if (!text) return `${OPENS.voice} (${locale}): no speech recognized]`;
+  return `${OPENS.voice} (${locale}, may contain recognition errors): "${text}"]`;
 }
 
 /**

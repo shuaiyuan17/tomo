@@ -3,6 +3,7 @@ import type { Channel, IncomingMessage } from "../../channels/types.js";
 import { log } from "../../logger.js";
 import type { OwnerRouter, SessionResolution } from "../../router.js";
 import { taskIdFromSessionKey, taskSessionKey } from "../../sessions/keys.js";
+import { OPENS } from "../../sessions/leading-markers.js";
 import type { DurableInbox } from "../durable-inbox.js";
 import { parseTaskAddress, type TaskAddress } from "./address.js";
 import { taskCommandReply } from "./commands.js";
@@ -137,7 +138,7 @@ export class TaskOwnerRouting {
           : "could not be reached (its task list is unreadable)";
     log.info({ task: where, reason: result.reason }, "Message for a sub-session goes to the owner's session instead");
     const owner = this.router.resolve(channel.name, message.chatId, false);
-    const note = `[The owner sent this to sub-session ${where}, which ${why}; it reached you instead.]`;
+    const note = `${OPENS.toTask} ${where}, which ${why}; it reached you instead.]`;
     return { redirect: { message: { ...message, text: `${note}\n${message.text}` }, resolution: owner } };
   }
 }

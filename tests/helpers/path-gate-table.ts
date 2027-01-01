@@ -248,7 +248,7 @@ export const GATES: GateRow[] = [
     judge: "parseShelfPath, folderPath, ordinaryFile",
     opens: "openNoFollow (O_NOFOLLOW, realpath equal, inode equal); trash renames by path after a re-check, the landing verified",
     shape: "descriptor",
-    modules: ["src/shelf/files.ts", "src/shelf/trash.ts", "src/shelf/pins.ts", "src/shelf/ask.ts", "src/channels/shelf-links.ts", "src/web/api/shelf.ts"],
+    modules: ["src/shelf/files.ts", "src/shelf/trash.ts", "src/shelf/pins.ts", "src/shelf/origins.ts", "src/shelf/ask.ts", "src/channels/shelf-links.ts", "src/web/api/shelf.ts"],
     hardLinks: "refused",
     cell: "covered: names, not paths, then a descriptor; tests/shelf.test.ts, tests/shelf-trash.test.ts, tests/shelf-link-attachments.test.ts",
   },

@@ -108,7 +108,7 @@ describe("a message accepted while another conversation is on screen", () => {
 describe("a Shelf file asked about, and another conversation opened before sending", () => {
   const strip = () => host.querySelector('[role=group][aria-label="Chatting about a Shelf file"]')?.textContent ?? "";
   const frame = () => act(async () => { await new Promise((done) => requestAnimationFrame(done)); });
-  const ask = async () => { await act(async () => askAbout({ path: "plan.md", title: "Kyoto plan" })); await frame(); };
+  const ask = async () => { await act(async () => askAbout({ path: "plan.md", title: "Kyoto plan" }, "owner")); await frame(); };
 
   it("waits in the owner's conversation with the draft, never goes with a space's message, and takes no focus when it is back", async () => {
     await show(owner);
@@ -131,6 +131,17 @@ describe("a Shelf file asked about, and another conversation opened before sendi
     expect(document.activeElement).not.toBe(field());
     await press();
     expect(posts[1]!.input).toMatchObject({ targetId: "owner", text: "what is missing?", shelf: { path: "plan.md" } });
+  });
+
+  it("asked in a project, waits for that project's composer and no other's", async () => {
+    await show(owner);
+    await act(async () => askAbout({ path: "plan.md", title: "Kyoto plan", quote: "Three days." }, "space-1"));
+    expect(strip()).toBe("");
+    await show(space);
+    expect(strip()).toContain("Three days.");
+    await write("why three?");
+    await press();
+    expect(posts[0]!.input).toMatchObject({ targetId: "space-1", shelf: { path: "plan.md", quote: "Three days." } });
   });
 
   it("let go after it came back, it does not come back again", async () => {

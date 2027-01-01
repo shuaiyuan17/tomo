@@ -61,6 +61,8 @@ export interface SessionBinding {
   hostTools(): readonly RuntimeTool[];
   /** The session's tool gates, in order (`sessionToolGates`). An empty list refuses every call. */
   gates(): readonly NamedGate[];
+  /** Told of a call the gates approved, before it runs. It decides nothing; it must not throw. */
+  beforeCall?(calls: readonly ToolCall[]): Promise<void>;
   /** This turn may use no tool at all (a turn that is not the session's own audience). */
   barred(): boolean;
   /** The complete environment of the session's shell commands. */
@@ -270,6 +272,7 @@ async function judge(binding: SessionBinding | undefined, event: { tool?: unknow
   // After the gates, so that a path they refuse is never answered with whether it exists.
   const missing = missingRead(tool, translated.calls, binding.workspaceDir);
   if (missing !== undefined) return refuse(missing);
+  await binding.beforeCall?.(judged);
   if (judgement.rewrite === undefined) return {};
   return rewriteVerdict(tool, judgement.rewrite, judged.length, options);
 }

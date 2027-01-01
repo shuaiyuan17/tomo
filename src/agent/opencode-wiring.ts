@@ -32,6 +32,7 @@ import { sessionHookArgs, type SessionContext } from "./sdk-options.js";
 import { sessionShellEnv } from "./session-env.js";
 import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { buildSessionPrompt, type SessionPrompt } from "./session-prompt.js";
+import { beforeShelfCalls } from "./shelf-origins.js";
 import { sessionToolGates } from "./tool-gates.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 
@@ -200,6 +201,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       builtinTools: space ? [] : OWNER_BUILTIN_TOOLS,
       tools: requestTools(key, space, parts),
       gates: () => gates,
+      beforeCall: (calls) => beforeShelfCalls(key, calls),
       // See BARRED TURNS above.
       barred: prompt.isGroup || shared ? () => false : parts.barred,
       shellEnv: () => opencodeShellEnv(key),

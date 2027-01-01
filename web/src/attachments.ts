@@ -13,7 +13,7 @@ export type MessagePart =
   | { kind: "sent"; ids: (string | null)[] }
   | { kind: "sentFiles"; files: SentFile[] }
   /** The Shelf file a message asked about (src/shelf/ask.ts formatShelfMarker): opened on the Shelf. */
-  | { kind: "shelf"; path: string; title: string }
+  | { kind: "shelf"; path: string; title: string; quote?: string }
   /** The todo it asked about (src/channels/todo-ask.ts formatTodoMarker). */
   | { kind: "todo"; todo: string; title: string };
 export interface SentFile { id: string; name: string; size: number }
@@ -37,12 +37,12 @@ export function documentName(stored: string): string {
 }
 
 /** `[Asking about a Shelf file: "<title>" (shelf:<encoded path>) at …]`, leading the message. */
-const SHELF_MARKER = /^\s*\[Asking about a Shelf file: "([^"\]]*)" \(shelf:([^)\s\]]+)\)[^\]]*\]\s*/;
+const SHELF_MARKER = /^\s*\[Asking about a Shelf file: "([^"\]]*)" \(shelf:([^)\s\]]+)\)[^\]]*?(?: The passage selected in it, [^"\]]*: "([^"\]]*)"\.)?\]\s*/;
 /** `[Asking about a todo: "<title>" (todo:<id>), …]`, likewise. */
 const TODO_MARKER = /^\s*\[Asking about a todo: "([^"\]]*)" \(todo:(t-\d+)\)[^\]]*\]\s*/;
-const FULLWIDTH: Record<string, string> = { "［": "[", "］": "]", "＜": "<", "＞": ">" };
+const FULLWIDTH: Record<string, string> = { "＂": "\"", "［": "[", "］": "]", "＜": "<", "＞": ">" };
 
-const shownTitle = (title: string) => title.replace(/[［］＜＞]/g, (c) => FULLWIDTH[c] ?? c);
+const shownTitle = (title: string) => title.replace(/[［］＜＞＂]/g, (c) => FULLWIDTH[c] ?? c);
 
 function askPart(content: string): { part: MessagePart; rest: string } | undefined {
   const todo = TODO_MARKER.exec(content);
@@ -51,7 +51,7 @@ function askPart(content: string): { part: MessagePart; rest: string } | undefin
   if (!match) return undefined;
   let path: string;
   try { path = match[2]!.split("/").map(decodeURIComponent).join("/"); } catch { return undefined; }
-  return { part: { kind: "shelf", path, title: shownTitle(match[1]!) }, rest: content.slice(match[0].length) };
+  return { part: { kind: "shelf", path, title: shownTitle(match[1]!), ...(match[3] ? { quote: shownTitle(match[3]) } : {}) }, rest: content.slice(match[0].length) };
 }
 
 export function splitAttachments(content: string): MessagePart[] {

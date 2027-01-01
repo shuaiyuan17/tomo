@@ -311,11 +311,30 @@ describe("a space", () => {
     expect(events.flatMap((e) => e.type === "block" ? [[e.sessionId, e.text]] : [])).toContainEqual([spaceId, "LATE-REPLY"]);
   });
 
-  it("takes no file from an earlier message, and nothing from the Shelf", async () => {
+  it("takes no file from an earlier message, and none from the Shelf", async () => {
     web.createSpace("Rewrite");
     expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, refiled: ["/tmp/x.pdf"] }))).toBe("400 space_attachments");
     // Nor a Shelf file to ask about: it has no tool to open it with, and the path names the owner's files.
     expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, shelf: { path: "notes.md" } }))).toBe("400 space_attachments");
+  });
+
+  it("takes a passage quoted from a Shelf file as words, told that it cannot open the file, and gets no tool by it", async () => {
+    mkdirSync(join(mockConfig.workspaceDir, "shelf"), { recursive: true });
+    writeFileSync(join(mockConfig.workspaceDir, "shelf", "notes.md"), "# Notes\n\nWater at dusk.\n");
+    web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), shelfWorkspace: mockConfig.workspaceDir });
+    agent.addChannel(web);
+    web.createSpace("Rewrite");
+    const shelf = { path: "notes.md", quote: "Water at dusk." };
+    await web.receive({ requestId: randomUUID(), text: "why?", targetId: spaceId, shelf }); await drainQueue(agent);
+    const said = store().get(SPACE).messages[0]!.content;
+    expect(said).toContain("You cannot open the file here.");
+    expect(said).toContain('"Water at dusk."');
+    expect(said).not.toContain(mockConfig.workspaceDir);
+    expect(mockSdk.optionsBySession.filter((o) => o.sessionKey === SPACE).at(-1)!.options).toMatchObject({ tools: [] });
+    // The passage opens the door to nothing else.
+    for (const more of [{ files: [{ id: "a".repeat(32), name: "a.pdf", type: "application/pdf" }] }, { refiled: ["/tmp/x.pdf"] }, { todo: { id: "t-1" } }]) {
+      expect(await refusal(web.receive({ requestId: randomUUID(), text: "", targetId: spaceId, shelf, ...more }))).toBe("400 space_attachments");
+    }
   });
 
   it("is not admitted by the router while the space does not exist", async () => {

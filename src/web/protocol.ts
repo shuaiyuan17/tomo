@@ -11,6 +11,7 @@ import type { HomeScene } from "../home/scene.js";
 import type { ServedModel } from "../home/model.js";
 import type { HomeStatus } from "../home/status.js";
 import type { ShelfKind, ShelfRef } from "../shelf/files.js";
+import { shelfAskSchema } from "../shelf/ask-schema.js";
 import type { ToolPicture } from "./tool-images.js";
 import type { Locale } from "../i18n/locales.js";
 import type { ContextSection } from "../lcm/stats.js";
@@ -61,9 +62,8 @@ export const messageInputSchema = z.object({
   refiled: z.array(z.string().min(1).max(4096)).min(1).max(6).optional(),
   /** `reply`: replying to (or, with `reaction`, reacting to) an earlier message. `shelf`: asking about a
    *  Shelf file (`<name>` or `<folder>/<name>`): the message names it to the agent and shows its card.
-   *  `todo`: about an open todo, in the same way. */
-  reply: webReplySchema.optional(), shelf: z.object({ path: z.string().min(1).max(512) }).strict().optional(),
-  todo: z.object({ id: z.string().regex(TODO_ID) }).strict().optional(),
+   *  `shelf.quote`: the passage selected in it. `todo`: about an open todo, in the same way. */
+  reply: webReplySchema.optional(), shelf: shelfAskSchema.optional(), todo: z.object({ id: z.string().regex(TODO_ID) }).strict().optional(),
   /** The client it came from, when not the browser: set by the HTTP layer from
    *  `X-Tomo-Client` only (a body's own value is dropped), for the inbound stamp. */
   client: z.literal("ios").optional(),
@@ -484,8 +484,8 @@ export interface WebRateLimit {
   at: number;
 }
 // ---- Tomo's home (see src/home/scene.ts) ----
-/** A file in `<workspace>/shelf/` or one of its folders; file routes take `<folder>/<name>` (shelfPath). */
-export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number }
+/** A file in `<workspace>/shelf/` or one of its folders; file routes take `<folder>/<name>` (shelfPath). `madeIn`: the session id of the project it was made in, where "Chat about this" goes; absent: the owner's own conversation. */
+export interface WebShelfItem { name: string; folder?: string; kind: ShelfKind; title: string; size: number; updatedAt: number; madeIn?: string }
 /** A folder on the Shelf (one level only): how many files it has, its newest file's time (absent when empty), its files; `truncated` when fewer are listed than it holds. */
 export interface WebShelfFolder { name: string; count: number; updatedAt?: number; items: WebShelfItem[]; truncated?: true }
 /**
@@ -590,7 +590,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean; decisions?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; shelfQuote?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean; decisions?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */

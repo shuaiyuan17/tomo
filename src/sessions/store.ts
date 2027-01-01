@@ -19,6 +19,7 @@ import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DEFAULT_RUNTIME, SESSION_RUNTIMES, type RuntimeId } from "../runtime/ids.js";
 import { usableSeq, usableTimestamp, sortByRecordTime } from "./transcript-order.js";
 import { readSaid } from "./said-blocks.js";
+import { leftFromElsewhere } from "./main-conversation-line.js";
 import * as transcriptSearch from "./transcript-search.js";
 import type { RecallScanBudget, TranscriptRecall } from "./transcript-search.js";
 import {
@@ -230,7 +231,8 @@ export class SessionStore {
     // Every record of Tomo's passes through here, on any channel: the one
     // point that knows a reply, a notice or an error became part of the
     // history. The time is the one a history page gives the record's last block.
-    if (message.role === "assistant" && showsAsReply(message.content)) {
+    // What was left for a project from elsewhere is not said to the owner.
+    if (message.role === "assistant" && !leftFromElsewhere(message) && showsAsReply(message.content)) {
       this.noteReply(key, readSaid(message.content, message.timestamp, message.said)?.at(-1)?.at ?? message.timestamp);
     }
 

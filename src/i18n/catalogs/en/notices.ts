@@ -209,6 +209,8 @@ export const notices = {
   takeover: {
     ring: "Tomo needs you to take over the browser: {{site}}. Reason (written by the agent): {{reason}}\nOpen the web UI to take over. The request expires in 10 minutes.",
   },
+  /** On a project's page: it and another project wrote to each other as often as they may on their own. */
+  exchangeStopped: "This project and “{{title}}” have sent each other {{count}} messages without a word from you, so they have stopped there. Write in either one and they can go on.",
   update: "Tomo v{{latest}} is available (current: v{{current}}).\nRun: tomo update",
   group: {
     activated: "Tomo activated in this group.",

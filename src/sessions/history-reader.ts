@@ -6,9 +6,9 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import { isDmSessionKey } from "./keys.js";
 import { SessionStore } from "./store.js";
-import { mainConversationLine } from "./main-conversation-line.js";
+import { leftByProject, mainConversationLine } from "./main-conversation-line.js";
 import { summonedGroupLine, type SummonedGroupLine } from "./summoned-group-line.js";
-import type { PickedAnswer, SaidBlock, SessionMessage } from "./types.js";
+import type { LeftByProject, PickedAnswer, SaidBlock, SessionMessage } from "./types.js";
 import { readSaid } from "./said-blocks.js";
 
 /** Another `v` reads as `history_changed`, so paging restarts instead of using a mismatched tie-break. */
@@ -51,6 +51,7 @@ interface CandidateRecord {
   group?: SummonedGroupLine;
   groupChat?: string;
   fromMain?: true;
+  fromProject?: LeftByProject;
   picked?: PickedAnswer;
   asks?: number;
 }
@@ -113,6 +114,8 @@ function candidateRecord(m: SessionMessage, at: { fileName: string; ordinal: num
   // What the main conversation left a project: its text alone, marked, however the record was written.
   const left = mainConversationLine(key, m);
   if (left !== undefined) return { ...candidate, content: left, fromMain: true };
+  const project = leftByProject(key, m);
+  if (project) return { ...candidate, fromProject: project };
   const read = isDmSessionKey(key) ? summonedGroupLine(m) : undefined;
   if (read) {
     candidate.group = read.line;

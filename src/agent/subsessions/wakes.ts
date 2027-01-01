@@ -73,7 +73,7 @@ interface LimitWait {
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
 /** The message wake's prompt for a space (a project's coordinator, mostly), which speaks on its own page and to no chat. */
-const SPACE_CHECK = "Something was left for you; it is in a note above (from the owner's main conversation, from a sub-session of yours, or from the harness about one). Act on it as that note says. What the owner should hear of it, say in your reply: a message for them, what came of a report. A question of a sub-session is for you: answer it with task_message, or ask the owner here first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact).";
+const SPACE_CHECK = "Something was left for you; it is in a note above (from the owner's main conversation, from another project, from a sub-session of yours, or from the harness about one). Act on it as that note says. What the owner should hear of it, say in your reply: a message for them, what came of a report. A question of a sub-session is for you: answer it with task_message, or ask the owner here first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact).";
 
 export class SubsessionWakes {
   /** Sessions with a sub-session mirror note in flight: one at a time (see takeMirrorNote). */

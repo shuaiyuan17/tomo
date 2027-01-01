@@ -41,7 +41,12 @@ export interface SessionMessage {
   groupOrigin?: SummonedGroupOrigin;
   /** What the owner's main conversation left a project (a project's record only): Tomo's words there, not the coordinator's (sessions/main-conversation-line.ts). */
   fromMain?: true;
+  /** Another project's coordinator left it (a project's record only): that project, neither the owner nor this one's coordinator (sessions/main-conversation-line.ts). */
+  fromProject?: LeftByProject;
 }
+
+/** The project whose coordinator left a message: `title` is what it was called then. */
+export interface LeftByProject { id: string; title: string }
 
 /**
  * Where a summoned group's message recorded in the owner's transcript was
@@ -184,7 +189,7 @@ export interface SessionEntry {
   lastActiveAt: number;
   /**
    * When Tomo last said something this conversation's history shows (ms): a web block's `at`, else its
-   * record's last `said` time or timestamp. Of the key, not the link: a new active entry carries it on.
+   * record's last `said` time or timestamp. Not for what the main conversation or another project left there. Of the key, not the link: a new active entry carries it on.
    * Only `noteReply` moves it, and only forward. Absent: nothing said yet, or said before this was kept.
    */
   lastReplyAt?: number;

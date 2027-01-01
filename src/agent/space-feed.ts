@@ -8,7 +8,10 @@
  * the space by whoever records the message (Channel.mirrorMedia).
  */
 import type { Channel, OutgoingMessage } from "../channels/types.js";
+import type { OwnerText } from "../i18n/index.js";
 import type { SessionStore } from "../sessions/index.js";
+import { leftFromElsewhere } from "../sessions/main-conversation-line.js";
+import type { LeftByProject } from "../sessions/types.js";
 import { SEND_MARKER } from "../sessions/send-marker.js";
 import { webSessionId } from "../web/owner.js";
 import { DOORBELL_CHANNEL_NAME, RecordedOutlet, type DeliveryTarget, type Doorbell } from "./doorbell.js";
@@ -71,13 +74,25 @@ export class SpaceFeed {
     this.deps.changed?.(spaceKey);
   }
 
+  /** Put what another project's coordinator left the space on its page, marked as that (`fromProject`); as {@link fromMain} otherwise. */
+  fromProject(spaceKey: string, text: string, from: LeftByProject): void {
+    this.deps.sessions.append(spaceKey, { role: "assistant", content: text, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now(), fromProject: from });
+    this.deps.changed?.(spaceKey);
+  }
+
+  /** A line of the harness's on the space's page that rings no phone. Throws when it could not be recorded. */
+  tell(spaceKey: string, text: OwnerText): void {
+    this.deps.sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() });
+    this.deps.changed?.(spaceKey);
+  }
+
   /** Did a tool put `text` (white space aside) on the space's page at or after `since` (a record with the send marker)? A turn's closing words that repeat its own `post` are not said twice; the turn's own reply, recorded block by block, is not what is asked about. */
   saidSince(spaceKey: string, text: string, since: number): boolean {
     const plain = (words: string): string => words.replace(SEND_MARKER, "").replace(/\s+/g, " ").trim();
     const wanted = plain(text);
     if (!wanted) return false;
     try {
-      return this.deps.sessions.get(spaceKey).messages.some((m) => m.role === "assistant" && m.fromMain !== true && m.timestamp >= since && SEND_MARKER.test(m.content) && plain(m.content) === wanted);
+      return this.deps.sessions.get(spaceKey).messages.some((m) => m.role === "assistant" && !leftFromElsewhere(m) && m.timestamp >= since && SEND_MARKER.test(m.content) && plain(m.content) === wanted);
     } catch { return false; }
   }
 

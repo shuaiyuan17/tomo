@@ -19,7 +19,7 @@ import { isRecord } from "../is-record.js";
 import { groupSpending } from "../permissions/group-policy.js";
 import { webSessionId, webUploadKey } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
-import { displayAttachmentFilename } from "../channels/fileStore.js";
+import { fileNoticeNames } from "../channels/fileStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "./outgoing-media.js";
@@ -225,25 +225,6 @@ export function attachmentPaths(content: string): string[] {
   return out;
 }
 
-/**
- * What the sender called each file a message's file markers name, by its
- * stored path: the stored name is ASCII, so only the notice still says it.
- * The name may hold spaces and parentheses, never ";" or "/": it ends at the
- * "(type, size)" before " saved to". Says nothing of which paths may be
- * opened: that is {@link attachmentPaths} and the gates. A typed marker can
- * imitate one, so the name is cleaned again as a sender's is.
- */
-export function attachmentNames(content: string): Map<string, string> {
-  const out = new Map<string, string>();
-  const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
-  for (const match of lead.matchAll(/\[Sent (?:a file|\d+ files)(: [^\]]*)\]/g)) {
-    for (const [, name, path] of match[1]?.matchAll(/(?:^:\s*|;\s*)([^;]+?) \([^()]*\) saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)/g) ?? []) {
-      if (name !== undefined && path !== undefined && out.size < MAX_MESSAGE_FILES) out.set(path, displayAttachmentFilename(name, undefined));
-    }
-  }
-  return out;
-}
-
 /** `HHMMSS_<session>_<rest>`, the session part whole, case-insensitive. */
 export function isAttachmentFiledFor(filename: string, sessionKeys: readonly string[]): boolean {
   const rest = /^\d{6}_(.+)$/.exec(filename.toLowerCase())?.[1];
@@ -257,7 +238,7 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
 /** Adds the files a message's markers name that were filed under `filedAs`, and what the sender called each. */
 function admitFiles(content: string, filedAs: readonly string[], files: Set<string>, names: Map<string, string>): void {
   for (const path of attachmentPaths(content)) if (isAttachmentFiledFor(basename(path), filedAs)) files.add(path);
-  for (const [path, name] of attachmentNames(content)) if (files.has(path)) names.set(path, name);
+  for (const [path, name] of fileNoticeNames(content)) if (files.has(path)) names.set(path, name);
 }
 
 /**
@@ -597,7 +578,7 @@ export class WebData {
   private media = new Map<string, Set<string>>();
   /** The same for inbound files and documents (attachmentFile). */
   private files = new Map<string, Set<string>>();
-  /** What the sender called a file `files` lists, by session and stored path (attachmentNames). Absent: the stored name is all there is. */
+  /** What the sender called a file `files` lists, by session and stored path (fileNoticeNames). Absent: the stored name is all there is. */
   private fileNames = new Map<string, Map<string, string>>();
 
   /**

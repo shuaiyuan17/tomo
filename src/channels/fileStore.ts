@@ -266,6 +266,25 @@ export function formatFileMarker(notices: ReadonlyArray<SavedFileNotice>, ffmpeg
   return `[Sent ${noun}: ${body}.${tail}]`;
 }
 
+/**
+ * What the sender called each saved file the file markers at the start of a
+ * message name, by its stored path: the stored name is ASCII, so only the
+ * notice still says it. The name may hold spaces and parentheses, never ";"
+ * or "/": it ends at the "(type, size)" before " saved to". Says nothing of
+ * which paths may be opened: the web's gates decide that. A typed marker can
+ * imitate one, so the name is cleaned again as a sender's is.
+ */
+export function fileNoticeNames(content: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const lead = /^(?:\s*\[[^\]]*\])*/.exec(content)?.[0] ?? "";
+  for (const match of lead.matchAll(/\[Sent (?:a file|\d+ files)(: [^\]]*)\]/g)) {
+    for (const [, name, path] of match[1]?.matchAll(/(?:^:\s*|;\s*)([^;]+?) \([^()]*\) saved to (\/.+?)(?=; |\. Contents |\. Nothing |\.?$)/g) ?? []) {
+      if (name !== undefined && path !== undefined) out.set(path, displayAttachmentFilename(name, undefined));
+    }
+  }
+  return out;
+}
+
 function videoHint(ffmpeg: boolean): string {
   return ffmpeg
     ? " To look inside a video, extract frames with ffmpeg and read those; its audio track can be extracted the same way and transcribed."

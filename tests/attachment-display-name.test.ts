@@ -4,13 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { request, type IncomingMessage as HttpIncoming } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { buildFilePath, displayAttachmentFilename, formatFileMarker, sanitizeAttachmentFilename } from "../src/channels/fileStore.js";
+import { buildFilePath, displayAttachmentFilename, fileNoticeNames, formatFileMarker, sanitizeAttachmentFilename } from "../src/channels/fileStore.js";
 import { WebChannel } from "../src/channels/web.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { WatchBus } from "../src/watch/bus.js";
 import { contentDisposition } from "../src/web/api/route.js";
-import { attachmentNames, attachmentPaths, WebData } from "../src/web/data.js";
+import { attachmentPaths, WebData } from "../src/web/data.js";
 import { startWebHttp } from "../src/web/http.js";
 import { webSessionId } from "../src/web/owner.js";
 import { stageUpload } from "../src/web/uploads.js";
@@ -21,8 +21,7 @@ const CHINESE = "季度销售库存盘点表8月.xlsx";
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 const points = (text: string) => Array.from(text).length;
 /** Nothing a marker's grammar or a terminal reads as more than a letter. */
-// eslint-disable-next-line no-control-regex
-const UNSAFE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF[\]<>;/\\]/;
+const UNSAFE = /[\p{Cc}\u2028\u2029\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF[\]<>;/\\]/u;
 
 describe("displayAttachmentFilename: the name people and the agent read", () => {
   it("keeps Chinese, Japanese, accents, spaces and parentheses", () => {
@@ -177,7 +176,7 @@ describe("the notice and the browser's card", () => {
       { name: "大きい動画 (1).mov", size: "3.0 GB" },
       { name: "notes [draft].md", size: "10 B" },
     ]);
-    expect([...attachmentNames(marker)]).toEqual([[saved, CHINESE], ["/w/memory/incoming-files/2026-12-31/120001_web_owner_Q3_____final_v2_.pdf", "Q3 报告 (final v2).pdf"],
+    expect([...fileNoticeNames(marker)]).toEqual([[saved, CHINESE], ["/w/memory/incoming-files/2026-12-31/120001_web_owner_Q3_____final_v2_.pdf", "Q3 报告 (final v2).pdf"],
       ["/w/memory/incoming-files/2026-12-31/120002_web_owner_a__b__c__d.txt", "a (b, c) d.txt"]]);
   });
   it("a record written with an underscore name reads as it always did", () => {
@@ -185,7 +184,7 @@ describe("the notice and the browser's card", () => {
     expect(splitAttachments(old)[0]).toMatchObject({ kind: "attachment", files: [
       { name: "__________8_.xlsx", size: "4.2 KB", path: saved }, { name: "notes.md", size: "12 B", path: "/w/memory/incoming-files/2026-12-31/120003_web_owner_notes.md" }] });
     expect(attachmentPaths(old)).toEqual([saved, "/w/memory/incoming-files/2026-12-31/120003_web_owner_notes.md"]);
-    expect(attachmentNames(old).get(saved)).toBe("__________8_.xlsx");
+    expect(fileNoticeNames(old).get(saved)).toBe("__________8_.xlsx");
     expect(splitAttachments("[Sent a file: big.zip (application/zip, 3.0 GB) NOT saved — over the 2.0 GB limit. Nothing was stored, so there is no path to open.]")[0])
       .toMatchObject({ kind: "attachment", files: [{ name: "big.zip", size: "3.0 GB" }] });
   });

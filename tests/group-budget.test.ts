@@ -239,7 +239,7 @@ describe("the Cost page's groups", () => {
       const describeSession = (key: string) => ({ label: key === GROUP ? "Team" : key === OTHER ? "Quiet" : key, kind: "group" as const });
       const base = { from: "2026-03-01", to: "2026-03-10", timeZone: "Asia/Tokyo", now, describeSession };
       const report = buildCostReport(new LedgerReader(dir), { ...base,
-        groupOf: (key) => (key.startsWith("telegram:") ? key : key === "task:s7" ? GROUP : undefined),
+        groupOf: ({ sessionKey: key }) => (key.startsWith("telegram:") ? key : key === "task:s7" ? GROUP : undefined),
         dailyBudgets: new Map([[GROUP, 5], [OTHER, 1]]) });
       expect(report.groups).toEqual([
         { label: "Team", costUsd: 3.5, turns: 3, todayUsd: 1.5, dailyUsd: 5 },

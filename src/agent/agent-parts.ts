@@ -191,7 +191,7 @@ export function buildAgentParts(state: AgentState) {
   });
   /** The owner's spaces (src/spaces/): their titles and instructions. */
   const spaces = new SpaceStore(config.tomoHome);
-  const usageLedger = new UsageLedger(usageDataDir(config.tomoHome));
+  const usageLedger = new UsageLedger(usageDataDir(config.tomoHome), (taskKey) => subsessionsNow()?.parentKeyOf(taskKey));
   const usage = sessionUsage(sessions, usageLedger);
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests. */
   const quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });

@@ -581,8 +581,8 @@ it("a subagent's thinking folds, an image output is a chip, and unreadable lines
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
     { taskId: "b1", taskType: "local_agent", subagentType: "Explore", description: "Check the screenshot", ambient: false, background: true, startedAt: Date.now() },
   ] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await page.getByRole("button", { name: /Check the screenshot/ }).click();
+  await page.getByTestId("conversation-work").getByRole("button").click();
+  await page.getByRole("dialog").getByRole("button", { name: /Check the screenshot/ }).click();
   const transcript = page.getByLabel("Subagent transcript");
   await browserExpect(transcript).toContainText("It shows the login page.");
   await browserExpect(transcript).toContainText("Some entries could not be read.");

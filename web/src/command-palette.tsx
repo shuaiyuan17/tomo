@@ -149,7 +149,7 @@ function CommandPaletteDialog({
       onSelect: run(() => onOpenSession(s.id)),
     }));
     const actionItems: CommandItem[] = [
-      { id: "action-tasks", group: "actions", label: t("command.toggleTasks"), keywords: "tasks rail subagents", icon: <ListChecks className="size-4" strokeWidth={1.75} />, onSelect: run(onToggleTasks) },
+      { id: "action-tasks", group: "actions", label: t("command.toggleTasks"), keywords: "tasks rail", icon: <ListChecks className="size-4" strokeWidth={1.75} />, onSelect: run(onToggleTasks) },
       { id: "theme-system", group: "actions", label: t("theme.system"), keywords: "theme color", icon: <SunMoon className="size-4" strokeWidth={1.75} />, active: theme === "system", onSelect: run(() => onTheme("system")) },
       { id: "theme-light", group: "actions", label: t("theme.light"), keywords: "theme color", icon: <Sun className="size-4" strokeWidth={1.75} />, active: theme === "light", onSelect: run(() => onTheme("light")) },
       { id: "theme-dark", group: "actions", label: t("theme.dark"), keywords: "theme color", icon: <Moon className="size-4" strokeWidth={1.75} />, active: theme === "dark", onSelect: run(() => onTheme("dark")) },

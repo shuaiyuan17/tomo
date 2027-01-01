@@ -26,6 +26,7 @@ import { pendingKey } from "./inline-tools.js";
 import { applyRestored, dismissAfterAcceptedSend, draftAfterSend, HELD_SEND_MS, missingAttachments, pressedContent, samePressed, type PressedContent, resendAfterDraftChange, resendAfterSend, streamOutcome, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
 import { quoteWords } from "./quote-words.js";
+import { ConversationWork } from "./conversation-work.js";
 import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
 import { SuggestionChip } from "./suggestion-chip.js";
@@ -646,8 +647,9 @@ const StatusLine = memo(function StatusLine({ store, sessionId, own, note, lates
   const spoken = composerStatusSpoken(input);
   const text = composerStatus(input);
   // The line is always there, as a rule with nothing to say: a suggestion is offered in that empty room.
-  return <div className="relative flex min-h-7 items-baseline gap-3 pb-2">
-    <div className={cn("feedback min-w-0 flex-1 text-meta text-muted-foreground tabular-nums transition-opacity duration-(--motion-move) [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{text}</div>
-    <SuggestionChip text={text ? undefined : suggestion} scope={sessionId} onPick={onPick} />
+  return <div className="@container/work relative flex min-h-7 items-baseline gap-3 pb-2">
+    <div className="relative flex min-w-0 flex-1 self-stretch"><div className={cn("feedback min-w-0 flex-1 text-meta text-muted-foreground tabular-nums transition-opacity duration-(--motion-move) [overflow-wrap:anywhere]", settle.fading && "opacity-0", composerStatusIsProblem(input) && "text-destructive")} role="status" aria-live="polite">{spoken && <span className="sr-only">{spoken} </span>}{text}</div>
+    <SuggestionChip text={text ? undefined : suggestion} scope={sessionId} onPick={onPick} /></div>
+    <ConversationWork key={sessionId} store={store} sessionId={sessionId} />
   </div>;
 });

@@ -4,17 +4,15 @@ import type { WebDecision, WebSession, WebSubsession, WebTask } from "../../src/
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
-import { Switch } from "@/components/ui/switch";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { measureExit, useAppeared, useExiting } from "./motion.js";
-import type { TaskControl } from "./subagent-view.js";
 import { isProseDescription, isShellTask, shellLabel } from "./shell.js";
 import { chunk } from "./chunk.js";
 import { lazyView } from "./lazy-view.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
-import { type PlacedRow, type TaskRow, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railTaskRows, rowElapsed, rowKey, startedRows, stateLabel, taskKind } from "./tasks.js";
+import { type TaskRow, subsessionWork, formatElapsed, lastStep, modelLabel, rowElapsed, rowKey, startedRows, stateLabel, taskKind } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, PlaceTitlesContext, railSubsessionSplit, rowPlace, subsessionAsk, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
@@ -28,6 +26,7 @@ import { AgentMark, CloudMark } from "./model-badge.js";
 import { FoldingGroup, useGroupClosed, type GroupFold } from "./rail-group.js";
 import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
+import { useOpenedTask } from "./use-opened-task.js";
 
 const loadSubagentView = chunk(() => import("./subagent-view.js"));
 const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
@@ -35,20 +34,19 @@ const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
 /** `revision`: an open chat re-reads on it. */
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone; /** What the page was last told of each question with options, and the pick of one on a task's page. */ decisions?: Record<number, WebDecision>; choose?: ChooseOption }
 
-/** The list offers nothing to act on; an opened task of the owner conversation can be stopped or backgrounded (`control`). */
-export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub, onShowAmbient }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
+/**
+ * The sub-sessions, and under them (`footer`) what is scheduled. What a conversation runs itself is on its message box
+ * (conversation-work.tsx); a sub-session's own work (`tasks`) is on its page, read-only.
+ */
+export function TasksPanel({ tasks, sessions, onClose, footer, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; subsessions?: RailSubsessions;
   /** When the page keeps it (a card's "Open task"); otherwise the rail keeps its own. */
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
   /** Asking again for the one already open still brings it to the front. */
-  openSubRequest?: number;
-  /** Told whether watchers are listed, for the topbar's count; false again once the rail closes. */
-  onShowAmbient?: (shown: boolean) => void }) {
-  const { t, i18n: { language } } = useTranslation("tasks");
-  const [showAmbient, setShowAmbient] = useState(false);
-  useEffect(() => { onShowAmbient?.(showAmbient); return () => onShowAmbient?.(false); }, [showAmbient, onShowAmbient]);
+  openSubRequest?: number }) {
+  const { t } = useTranslation("tasks");
   const listGutter = useScrollbarInPadding<HTMLDivElement>();
   const [openFolds, setOpenFolds] = useState<Record<string, boolean>>({});
-  const [opened, setOpened] = useState<{ sessionId: string; taskId: string }>();
+  const { task: openTask, open: setOpened } = useOpenedTask(tasks);
   const [cameBack, setCameBack] = useState(false);
   /** Back from one of its own tasks, its kept view slides back in. */
   const [backToSub, setBackToSub] = useState<string>();
@@ -56,7 +54,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const openedSub = onOpenSub ? openedFromOutside : ownOpenedSub;
   const setOpenedSub = onOpenSub ?? setOwnOpenedSub;
   // Opened from outside, it replaces a subagent view left open, so Back leads to the list (keyed on the request count: the id may be the same).
-  useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest]);
+  useEffect(() => { if (openedFromOutside !== undefined) setOpened(undefined); }, [openedFromOutside, openSubRequest, setOpened]);
   /** Not kept: the rail opens tidy again. */
   const [showEarlier, setShowEarlier] = useState(false);
   const [askingClosed, closeAsking] = useGroupClosed("asking");
@@ -67,14 +65,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const lastSub = useRef<WebSubsession | undefined>(undefined);
   const openSub = openedSub !== undefined ? subsessions?.tasks.find((task) => task.id === openedSub) ?? (lastSub.current?.id === openedSub ? lastSub.current : undefined) : undefined;
   lastSub.current = openSub;
-  // The board drops a task a minute after it ends; an open view keeps its last copy.
   const lastOpened = useRef<WebTask | undefined>(undefined);
-  const openTask = opened && (tasks.find((t) => t.sessionId === opened.sessionId && t.taskId === opened.taskId)
-    ?? (lastOpened.current && { ...lastOpened.current, state: lastOpened.current.state === "running" ? "ended" as const : lastOpened.current.state }));
   lastOpened.current = openTask;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a conversation without a title is named in the active language
-  const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient, language]);
-  const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
   const { asking, working, done, earlier } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const titles = useMemo(() => new Map(sessions.map((session) => [session.id, session.title])), [sessions]);
   const card = (task: WebSubsession, motion?: string) => <SubsessionCard key={task.id} task={task} place={rowPlace(task, titles)} motion={motion} onOpen={() => setOpenedSub(task.id)} />;
@@ -90,29 +82,23 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     [askingIds, workingIds, doneIds, earlier, showEarlier, askingClosed, workingClosed, doneClosed]);
   const kept = (rows: Array<{ item: WebSubsession; exiting: boolean }>) => rows.filter(({ item, exiting }) => !(exiting && drawnElsewhere.has(item.id)));
   const shown = { asking: kept(useExiting(asking, subsessionKey)), working: kept(useExiting(working, subsessionKey)), done: kept(useExiting(done, subsessionKey)) };
-  const { working: workingRows, done: doneRows } = useMemo(() => railTaskRows(view.groups), [view.groups]);
-  const workingLines = useShownRows(workingRows, "rail-working", doneClosed ? [] : doneRows);
-  const doneLines = useShownRows(doneRows, "rail-done", workingClosed ? [] : workingRows);
   const folds = {
     asking: { closed: askingClosed, onClosed: closeAsking, count: asking.length },
-    working: { closed: workingClosed, onClosed: closeWorking, count: working.length + workingRows.length },
-    done: { closed: doneClosed, onClosed: closeDone, count: done.length + earlier.length + doneRows.reduce((sum, row) => sum + (row.folded?.length ?? 1), 0) },
+    working: { closed: workingClosed, onClosed: closeWorking, count: working.length },
+    done: { closed: doneClosed, onClosed: closeDone, count: done.length + earlier.length },
   } satisfies Record<string, GroupFold>;
   /** Where a row is drawn now: its own button, or the fold it is in ("N earlier" too), or the heading of its group while that is closed. */
   const findRow = (id: string) => {
-    const has = (subs: WebSubsession[], rows: PlacedRow[]) => subs.some((task) => subRailKey(task) === id) || rows.some((row) => (row.folded ?? [row.task]).some((task) => railKey(task) === id));
-    const group = has(asking, []) ? "asking" : has(working, workingRows) ? "working" : has([...done, ...earlier], doneRows) ? "done" : undefined;
+    const has = (subs: WebSubsession[]) => subs.some((task) => subRailKey(task) === id);
+    const group = has(asking) ? "asking" : has(working) ? "working" : has([...done, ...earlier]) ? "done" : undefined;
     if (group && folds[group].closed) return document.querySelector<HTMLElement>(`[data-rail-toggle="${group}"]`);
     const button = (attribute: string, value: string) => document.querySelector<HTMLElement>(`:not(.motion-exit) > button[${attribute}="${CSS.escape(value)}"]`);
-    const commands = doneRows.find((row) => row.folded?.some((task) => railKey(task) === id));
-    const fold = commands ? foldIdOf(commands) : earlier.some((task) => subRailKey(task) === id) ? EARLIER : undefined;
-    return button("data-rail-row", id) ?? (fold === undefined ? null : button("data-rail-fold", fold));
+    return button("data-rail-row", id) ?? (has(earlier) ? button("data-rail-fold", EARLIER) : null);
   };
-  useRowFocusKept(`${membership}|${workingRows.map((row) => row.key).join(" ")}|${doneRows.map((row) => row.key).join(" ")}`, findRow);
+  useRowFocusKept(membership, findRow);
   const subMotion = (id: string, exiting: boolean, fresh: Set<string>) => exiting ? "motion-exit pointer-events-none" : fresh.has(id) ? "motion-drop" : undefined;
   const cards = (rows: Array<{ item: WebSubsession; exiting: boolean }>, appeared: Set<string>) => rows.map(({ item: task, exiting }) => card(task, subMotion(task.id, exiting, appeared)));
-  const nothing = shown.asking.length + shown.working.length + shown.done.length + workingLines.length + doneLines.length + earlier.length === 0;
-  const overNow = useRef<string | undefined>(undefined);
+  const nothing = shown.asking.length + shown.working.length + shown.done.length + earlier.length === 0;
   /** The row whose view Back closes: the keyboard was on Back, which goes away with it. */
   const backTo = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -123,43 +109,36 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     // Not from anywhere else it is: only from the page, or a box round the list (Safari focuses no button it clicks).
     if (row && (!document.activeElement || document.activeElement.contains(row))) row.focus();
   });
-  const handleBackFromTask = useCallback(() => { backTo.current = lastOpened.current && railKey(lastOpened.current); setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
+  const handleBackFromTask = useCallback(() => { backTo.current = lastOpened.current && railKey(lastOpened.current); setBackToSub(lastSub.current?.id); setOpened(undefined); }, [setOpened]);
   const handleBackFromSub = useCallback(() => { backTo.current = lastSub.current && subRailKey(lastSub.current); setCameBack(true); setBackToSub(undefined); setOpenedSub(undefined); }, [setOpenedSub]);
-  const handleOpenTask = useCallback((task: WebTask) => setOpened({ sessionId: task.sessionId, taskId: task.taskId }), []);
   const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon-sm" aria-label={t("close")} onClick={onClose}
     className="max-phone:size-10 active:bg-pressed [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
-  // A sub-session's own tasks are read-only here (Stop and "to background" are the owner conversation's).
   // What the opened task started is not in the list: it is here, one level, each of them opened the same way.
-  const started = openTask ? startedRows(tasks, openTask, showAmbient) : [];
+  const started = openTask ? startedRows(tasks, openTask, false) : [];
   const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
     <div className="absolute top-0 right-1 z-10">{close}</div>
-    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={handleBackFromTask}
-      started={started.length > 0 ? <GroupRows scope={`started/${openTask.sessionId}/${openTask.taskId}`} rows={started} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} /> : undefined} /></ChunkBoundary>
+    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} onBack={handleBackFromTask}
+      started={started.length > 0 ? <GroupRows scope={`started/${openTask.sessionId}/${openTask.taskId}`} rows={started} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={setOpened} /> : undefined} /></ChunkBoundary>
   </div>;
   const openSubId = openSub?.id;
   const work = useMemo(() => (openSubId ? subsessionWork(tasks, openSubId) : undefined), [tasks, openSubId]);
   // Under one of its own tasks the sub-session's view stays mounted, hidden: what is being written to it is still there on Back.
-  const over = !!openTask && openTask.subsessionId !== undefined && openTask.subsessionId === openSub?.id;
-  overNow.current = over ? openSub?.id : undefined;
-  if (openSub && subsessions && (!openTask || over)) return <PlaceTitlesContext.Provider value={titles}>
+  const over = !!openTask && openTask.subsessionId === openSub?.id;
+  if (openSub && subsessions) return <PlaceTitlesContext.Provider value={titles}>
     {over && taskView}
     <div className={cn("relative flex min-h-0 flex-1 flex-col", over ? "hidden" : backToSub === openSub.id && "motion-from-left")}>
       <div className="absolute top-0 right-1 z-10">{close}</div>
       <SubsessionView key={openSub.id} summary={openSub} revision={subsessions.revision} send={subsessions.send} done={subsessions.done} decisions={subsessions.decisions} choose={subsessions.choose}
-        work={work && work.running > 0 ? { running: work.running, latest: work.latest, rows: <GroupRows scope={`sub/${openSub.id}`} rows={work.rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} /> } : undefined}
+        work={work && work.running > 0 ? { work, rows: <GroupRows scope={`sub/${openSub.id}`} rows={work.rows} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={setOpened} /> } : undefined}
         onBack={handleBackFromSub} />
     </div>
   </PlaceTitlesContext.Provider>;
-  if (taskView) return taskView;
   return <PlaceTitlesContext.Provider value={titles}><section className={cn("flex min-h-0 flex-1 flex-col", cameBack && "motion-from-left")} aria-labelledby="tasks-heading">
     <div className="mb-1.5 flex items-center justify-between gap-3 pr-1 pl-2.5">
       <h2 id="tasks-heading" className="m-0 text-title font-semibold">{t("heading")}</h2>
       {close}
     </div>
-    {ambient && <label className="mb-2.5 flex cursor-pointer items-center justify-between gap-2 px-2.5 text-meta text-muted-foreground">
-      <span>{view.hiddenAmbient ? t("watchersCount", { count: view.hiddenAmbient }) : t("watchers")}</span>
-      <Switch size="sm" checked={showAmbient} onCheckedChange={setShowAmbient} /></label>}
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={listGutter} data-rail-list className={cn("min-h-0 flex-1 overflow-y-auto pt-1 focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
         {nothing ? <Empty className="mx-1 my-2 border-0 bg-transparent px-4 py-6 shadow-none">
@@ -170,16 +149,14 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
         </Empty>
           : <>
             <RailGroup id="asking" label={t("subsession.asking")} fold={folds.asking} asks shown={shown.asking.length > 0}>{cards(shown.asking, fresh.asking)}</RailGroup>
-            <RailGroup id="working" label={t("subsession.working")} fold={folds.working} shown={shown.working.length + workingLines.length > 0}
-              after={<TaskRows lines={workingLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />}>{cards(shown.working, fresh.working)}</RailGroup>
-            <RailGroup id="done" label={t("subsession.done")} fold={folds.done} shown={shown.done.length + doneLines.length + earlier.length > 0}
-              after={<><TaskRows lines={doneLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />
-                {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-rail-fold={EARLIER} data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
+            <RailGroup id="working" label={t("subsession.working")} fold={folds.working} shown={shown.working.length > 0}>{cards(shown.working, fresh.working)}</RailGroup>
+            <RailGroup id="done" label={t("subsession.done")} fold={folds.done} shown={shown.done.length + earlier.length > 0}
+              after={earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-rail-fold={EARLIER} data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                   className={FOLD_ROW}>
                   <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: earlier.length, n: formatNumber(earlier.length) })}</button>
                   <Collapsible open={showEarlier}><CollapsibleContent>
                     <ul className="m-0 mt-0.5 list-none space-y-0.5 p-0">{earlier.map((task) => card(task))}</ul>
-                  </CollapsibleContent></Collapsible></div>}</>}>{cards(shown.done, fresh.done)}</RailGroup>
+                  </CollapsibleContent></Collapsible></div>}>{cards(shown.done, fresh.done)}</RailGroup>
           </>}
         {footer}
       </div>
@@ -190,8 +167,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
 
 /**
  * One of the rail's three groups, by state: "Needs you", "Working", "Done". Under its label the tasks in it,
- * then (`after`) the subagents and commands in that state and, under "Done", the fold of earlier days. A group
- * with nothing in it is not drawn, label and all; a closed one goes with its last row, not once that has closed up.
+ * then (`after`), under "Done", the fold of earlier days. A group with nothing in it is not drawn, label and all; a closed one goes with its last row, not once that has closed up.
  */
 function RailGroup({ id, label, fold, asks, shown, children, after }: { id: "asking" | "working" | "done"; label: string; fold: GroupFold; asks?: boolean; shown: boolean; children: ReactNode[]; after?: ReactNode }) {
   if (fold.closed ? fold.count === 0 : !shown) return null;
@@ -224,7 +200,7 @@ const DOT = <> <span aria-hidden="true">·</span> </>;
  * the line, and the small line: its state, what it is (`meta`: kind, model), and the step it is on
  * (`detail`). A kind and a model's name are cut to a length of their own (NAME, MODEL_NAME).
  */
-function RowText({ mark, title, dim, state, time, meta, detail, place }: { mark: MarkStatus; title: ReactNode; dim: boolean; state: ReactNode; time: ReactNode; meta: ReactNode[]; detail?: ReactNode; place?: string }) {
+function RowText({ mark, title, dim, state, time, meta, detail }: { mark: MarkStatus; title: ReactNode; dim: boolean; state: ReactNode; time: ReactNode; meta: ReactNode[]; detail?: ReactNode }) {
   const parts = meta.filter((part) => part !== null && part !== undefined && part !== false);
   return <><StatusMark status={mark} />
     <span className="block min-w-0 flex-1">
@@ -235,8 +211,7 @@ function RowText({ mark, title, dim, state, time, meta, detail, place }: { mark:
         <span data-row-meta className="fade-end min-w-0 flex-1">
           <span data-row-state className={cn("font-medium", WORD[mark])}>{state}</span>
           {parts.map((part, i) => <Fragment key={i}>{DOT}{part}</Fragment>)}
-          {detail ? <>{DOT}<span data-row-detail>{detail}</span></> : null}</span>
-        {place !== undefined ? <>{" "}<span data-row-group className={PLACE}>{place}</span></> : null}</span>
+          {detail ? <>{DOT}<span data-row-detail>{detail}</span></> : null}</span></span>
     </span></>;
 }
 /** Whose a row is, at the end of its small line: a project's name or a group's, cut short. */
@@ -263,8 +238,7 @@ function LastActive({ at, working }: { at: number; working: boolean }) {
     {working || minutes < 1 ? t("subsession.activeNow") : formatAge(minutes)}</time>;
 }
 
-const TaskCard = memo(function TaskCard({ task, onOpen, motion, childrenRunning, settledAt, place }: { task: WebTask; onOpen: (task: WebTask) => void; motion?: string;
-  /** The conversation it belongs to, by name; none for the owner's own. */ place?: string;
+const TaskCard = memo(function TaskCard({ task, onOpen, motion, childrenRunning, settledAt }: { task: WebTask; onOpen: (task: WebTask) => void; motion?: string;
   childrenRunning?: boolean; settledAt?: number }) {
   const { t } = useTranslation("tasks");
   const step = lastStep(task);
@@ -280,7 +254,7 @@ const TaskCard = memo(function TaskCard({ task, onOpen, motion, childrenRunning,
         meta={[<span data-task-kind className={NAME}>{taskKind(task)}</span>,
           task.model && <span data-row-model title={task.model} className={MODEL_NAME}>{modelLabel(task.model)}</span>,
           running && task.background && <span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span>]}
-        detail={childrenRunning && task.state !== "running" ? <span data-testid="task-children-running">{t("childrenRunning")}</span> : running ? step : undefined} place={place} />
+        detail={childrenRunning && task.state !== "running" ? <span data-testid="task-children-running">{t("childrenRunning")}</span> : running ? step : undefined} />
     </button>
   </li>;
 });
@@ -290,7 +264,7 @@ const TaskCard = memo(function TaskCard({ task, onOpen, motion, childrenRunning,
  * ends; a subagent ends), so the row the keyboard was on is taken away and focus would fall to the page.
  * This puts it on the row's new place (`find`). `groups`: changes whenever a row changes group.
  */
-function useRowFocusKept(groups: string, find: (id: string) => HTMLElement | null) {
+export function useRowFocusKept(groups: string, find: (id: string) => HTMLElement | null) {
   // The row the keyboard is on as this render begins, before its element is taken away: read anew each
   // time, so a row that had focus once and lost it since (to the page, or anywhere else) is never called back.
   const focused = useRef<string | undefined>(undefined);
@@ -376,63 +350,47 @@ function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: numbe
   return { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) };
 }
 
-/** Two or more finished shell commands one task started, folded into one row; its end says whose they are when not the owner's own. Opened, the commands follow it. */
-function FoldedShells({ id, count, open, onToggle, motion, place }: { id: string; count: number; open: boolean; onToggle: () => void; motion?: string; place?: string }) {
+/** Two or more finished shell commands one task started, folded into one row. Opened, the commands follow it. */
+function FoldedShells({ id, count, open, onToggle, motion }: { id: string; count: number; open: boolean; onToggle: () => void; motion?: string }) {
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} className={motion}>
     <button type="button" data-press="row" data-rail-fold={id} aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
-      <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} /><span className="min-w-0 flex-1 truncate">{i18n.t("tasks:foldedShells", { count })}</span>
-      {place !== undefined ? <>{" "}<span data-row-group className={cn(PLACE, "text-micro")}>{place}</span></> : null}</button>
+      <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} /><span className="min-w-0 flex-1 truncate">{i18n.t("tasks:foldedShells", { count })}</span></button>
   </li>;
 }
 
 /** A row as laid out on screen: a task's, or a fold of finished commands. */
-interface Line { key: string; motion?: string; task?: WebTask; place?: string; fold?: { count: number; open: boolean; id: string };
+interface Line { key: string; motion?: string; task?: WebTask; fold?: { count: number; open: boolean; id: string };
   childrenRunning?: boolean; settledAt?: number }
 
 const subsessionKey = (task: WebSubsession) => task.id;
 /** A subagent or a command among every conversation's: ids are only unique within one. */
-const railKey = (task: WebTask) => `${task.sessionId}/${task.subsessionId ?? ""}/${task.taskId}`;
+export const railKey = (task: WebTask) => `${task.sessionId}/${task.subsessionId ?? ""}/${task.taskId}`;
 const subRailKey = (task: WebSubsession) => `task/${task.id}`;
 /** The fold of earlier days, among the folds (`foldIdOf`, which always has a "/"). */
 const EARLIER = "earlier";
 /** A fold among every conversation's. */
-const foldIdOf = (row: TaskRow) => `${row.task.sessionId}/${row.task.subsessionId ?? ""}/${row.foldKey}`;
+export const foldIdOf = (row: TaskRow) => `${row.task.sessionId}/${row.task.subsessionId ?? ""}/${row.foldKey}`;
 const lineKey = (row: TaskRow) => `${row.task.sessionId}/${rowKey(row)}`;
-type ListedRow = TaskRow & { place?: string };
-type ShownRow = { item: ListedRow; exiting: boolean; motion?: string };
 
 /**
- * A list's rows as drawn: new ones drop in, leaving ones stay to fade and collapse. Not those that
- * went to `elsewhere` (the rail's other group): they are drawn there.
+ * Rows of subagents and commands, one level: a conversation's or a sub-session's own work, or what an opened
+ * task started. New ones drop in, leaving ones stay to fade and collapse.
  */
-function useShownRows(rows: ListedRow[], scope: string, elsewhere?: PlacedRow[]): ShownRow[] {
-  const appeared = useAppeared(rows.map(lineKey), scope, true, { anywhere: elsewhere !== undefined });
-  const shown = useExiting(rows, lineKey);
-  const moved = new Set(elsewhere?.map(lineKey));
-  return shown.filter(({ item, exiting }) => !(exiting && moved.has(lineKey(item))))
-    .map((row) => ({ ...row, motion: row.exiting ? "motion-exit pointer-events-none" : appeared.has(lineKey(row.item)) ? "motion-drop" : undefined }));
-}
-
-/** The rows of one list that is not the rail's: a sub-session's own work, what an opened task started. */
-function GroupRows({ scope, rows, ...rest }: { scope: string; rows: TaskRow[] } & Omit<Parameters<typeof TaskRows>[0], "lines">) {
-  return <TaskRows lines={useShownRows(rows, scope)} {...rest} />;
-}
-
-/** Rows of subagents and commands, one level. A row of another conversation than the owner's ends with that conversation's name (`place`), a fold and the commands in it too. */
-function TaskRows({ lines: shown, openFolds, setOpenFolds, onOpen }: {
-  lines: ShownRow[]; openFolds: Record<string, boolean>;
+export function GroupRows({ scope, rows, openFolds, setOpenFolds, onOpen }: { scope: string; rows: TaskRow[]; openFolds: Record<string, boolean>;
   setOpenFolds: (update: (old: Record<string, boolean>) => Record<string, boolean>) => void; onOpen: (task: WebTask) => void }) {
-  const lines = shown.flatMap(({ item: row, motion }): Line[] => {
+  const appeared = useAppeared(rows.map(lineKey), scope, true, { anywhere: false });
+  const lines = useExiting(rows, lineKey).flatMap(({ item: row, exiting }): Line[] => {
     const key = lineKey(row);
-    if (!row.folded) return [{ key, task: row.task, motion, childrenRunning: row.childrenRunning, settledAt: row.settledAt, place: row.place }];
+    const motion = exiting ? "motion-exit pointer-events-none" : appeared.has(key) ? "motion-drop" : undefined;
+    if (!row.folded) return [{ key, task: row.task, motion, childrenRunning: row.childrenRunning, settledAt: row.settledAt }];
     const foldId = foldIdOf(row);
     const open = !!openFolds[foldId];
-    return [{ key, fold: { count: row.folded.length, open, id: foldId }, motion, place: row.place },
-      ...(open ? row.folded.map((task) => ({ key: railKey(task), task, place: row.place })) : [])];
+    return [{ key, fold: { count: row.folded.length, open, id: foldId }, motion },
+      ...(open ? row.folded.map((task) => ({ key: railKey(task), task })) : [])];
   });
   if (!lines.length) return null;
-  return <ul className="m-0 list-none space-y-0.5 p-0 [ul+&]:mt-0.5">{lines.map((line) => line.fold
-    ? <FoldedShells key={line.key} id={line.fold.id} motion={line.motion} count={line.fold.count} open={line.fold.open} place={line.place}
+  return <ul className="m-0 list-none space-y-0.5 p-0">{lines.map((line) => line.fold
+    ? <FoldedShells key={line.key} id={line.fold.id} motion={line.motion} count={line.fold.count} open={line.fold.open}
         onToggle={() => { const id = line.fold!.id; setOpenFolds((old) => ({ ...old, [id]: !old[id] })); }} />
-    : <TaskCard key={line.key} motion={line.motion} task={line.task!} childrenRunning={line.childrenRunning} settledAt={line.settledAt} place={line.place} onOpen={onOpen} />)}</ul>;
+    : <TaskCard key={line.key} motion={line.motion} task={line.task!} childrenRunning={line.childrenRunning} settledAt={line.settledAt} onOpen={onOpen} />)}</ul>;
 }

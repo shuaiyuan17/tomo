@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { COMPOSER_FIELD, COMPOSER_FORM, COMPOSER_SEND } from "./composer-frame.js";
-import { ArrowLeft, ArrowUp, Check, ChevronUp } from "lucide-react";
-import type { WebDecision, WebSubsession, WebSubsessionDetail, WebTask } from "../../src/web/protocol.js";
+import { ArrowLeft, ArrowUp, Check } from "lucide-react";
+import type { WebDecision, WebSubsession, WebSubsessionDetail } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,8 +11,9 @@ import { Text } from "./markdown.js";
 import { LinkedProject, ShelfLinksInline } from "./shelf-link.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { ModelBadge } from "./model-badge.js";
-import { isShellTask, shellLabel } from "./shell.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
+import type { TaskWork } from "./tasks.js";
+import { WorkLine } from "./work-line.js";
 import { SplitPage } from "./subsession-split.js";
 import type { ChooseOption } from "./question.js";
 import { endsWithQuestion, ownerWroteLast } from "./task-story.js";
@@ -48,8 +49,7 @@ const doneErrorKey = (error: unknown): keyof typeof DONE_ERRORS =>
 
 type Status = "loading" | "ready" | "gone" | "error";
 
-/** `latest`: the newest of those running. */
-export interface SubsessionWork { running: number; latest: WebTask | undefined; rows: ReactNode }
+export interface SubsessionWork { work: TaskWork; rows: ReactNode }
 
 /** One sub-session in the Tasks rail; writing to it is `/s <id> …` in the DM. Re-read on `revision`. What is shown, and where: task-story.ts, subsession-split.tsx. */
 export function SubsessionView({ summary, revision, onBack, send, done, decisions, choose, work }: { summary: WebSubsession; revision: number; onBack: () => void; send?: SubsessionSend; done?: SubsessionDone; decisions?: Record<number, WebDecision> | undefined; choose?: ChooseOption | undefined;
@@ -177,16 +177,12 @@ export function SubsessionView({ summary, revision, onBack, send, done, decision
 }
 
 /** What it runs in the background, in one line on the composer: always in sight, and the page is not pushed down by it. Opens upwards. */
-function WorkDock({ running, latest, rows }: SubsessionWork) {
+function WorkDock({ work, rows }: SubsessionWork) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
   return <section aria-label={t("subsession.work.heading")} data-testid="subsession-work" className="mx-2.5 mb-0.5 border-t">
     <Reveal open={open}><div className="-mx-2.5 max-h-[32vh] overflow-y-auto pt-1">{rows}</div></Reveal>
-    <button type="button" data-press="row" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-      className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-1 py-1.5 text-left text-meta text-muted-foreground transition-colors hover:text-foreground">
-      <StatusMark status="running" /><span className="shrink-0">{t("subsession.work.running", { count: running })}</span>
-      <span className="min-w-0 flex-1 truncate opacity-80">{!open && latest ? isShellTask(latest.taskType) ? shellLabel(latest.description) : latest.description : null}</span>
-      <ChevronUp aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-(--motion-move)", open && "rotate-180")} /></button>
+    <WorkLine work={work} open={open} aria-expanded={open} onClick={() => setOpen((v) => !v)} className="w-full py-1.5" />
   </section>;
 }
 

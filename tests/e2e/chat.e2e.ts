@@ -461,15 +461,19 @@ it("shows tasks in a pinnable rail; on narrow screens it is a keyboard-safe over
     { taskId: "a1", taskType: "local_agent", subagentType: "Explore", description: "Map the repo", ambient: false, background: true, startedAt: Date.now(), summary: "Reading src/web" },
     { taskId: "f1", taskType: "local_agent", description: "Check the tests", ambient: false, background: false, startedAt: Date.now() },
   ] });
-  const toggle = page.getByRole("button", { name: /^Tasks, 2 running$/ });
+  // What the conversation started is on its message box: the rail has none of it, nor its number.
+  const toggle = page.getByRole("button", { name: "Tasks", exact: true });
   await browserExpect(toggle).toHaveAttribute("aria-pressed", "false");
   // Desktop: pinned rail, not modal, persisted across reloads.
   await toggle.click();
-  await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toContainText("Reading src/web");
+  await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toContainText("No tasks right now.");
+  await page.getByTestId("conversation-work").getByRole("button").click();
+  await browserExpect(page.getByRole("dialog", { name: "Running in the background" })).toContainText("Reading src/web");
   // Only the task that outlives the reply is tagged; the one the turn is waiting on is not.
   await browserExpect(page.getByTestId("task-background")).toHaveCount(1);
   await browserExpect(page.getByRole("button", { name: /Map the repo/ }).getByTestId("task-background")).toHaveText("background");
   await browserExpect(page.getByRole("button", { name: /Check the tests/ })).not.toContainText("background");
+  await page.keyboard.press("Escape");
   await browserExpect(page.locator("main#conversation")).not.toHaveAttribute("inert", "");
   await page.reload();
   await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toBeVisible();
@@ -526,8 +530,9 @@ it("opens a task to read its subagent transcript, expands a tool call, and goes 
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
     { taskId: "a1", taskType: "local_agent", subagentType: "Explore", description: "Review the release", ambient: false, background: true, startedAt: Date.now() },
   ] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await page.getByRole("button", { name: /Review the release/ }).click();
+  await page.getByTestId("conversation-work").getByRole("button").click();
+  const work = page.getByRole("dialog", { name: "Running in the background" });
+  await work.getByRole("button", { name: /Review the release/ }).click();
   const transcript = page.getByLabel("Subagent transcript");
   await browserExpect(transcript).toContainText("Checking the release notes.");
   // The prompt is the Brief, fixed above the transcript, and not repeated in it.
@@ -544,8 +549,8 @@ it("opens a task to read its subagent transcript, expands a tool call, and goes 
   await transcript.getByRole("button", { name: /Read a file, ran a search/ }).click();
   await transcript.getByRole("button", { name: /Read \/repo\/CHANGELOG\.md/ }).click();
   await browserExpect(transcript).toContainText("## 0.12.0 entries");
-  await page.getByRole("button", { name: "Back to tasks" }).click();
-  await browserExpect(page.getByRole("button", { name: /Review the release/ })).toBeVisible();
+  await work.getByRole("button", { name: "Back", exact: true }).click();
+  await browserExpect(work.getByRole("button", { name: /Review the release/ })).toBeVisible();
 });
 
 /** A box's left and right edges, in whole pixels. */
@@ -565,8 +570,9 @@ it("an opened owner task can be moved to the background and stopped; a group's t
   const task = (background: boolean) => ({ taskId: "f1", taskType: "local_agent", description: "Check the tests", ambient: false, background, toolUseId: "toolu_f1", startedAt: Date.now() });
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task(false)] });
   watchBus.publish({ type: "tasks", sessionKey: "telegram:-1", tasks: [{ ...task(false), taskId: "g1", description: "Group work" }] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await page.getByRole("button", { name: /Check the tests/ }).click();
+  await page.getByTestId("conversation-work").getByRole("button").click();
+  const work = page.getByRole("dialog", { name: "Running in the background" });
+  await work.getByRole("button", { name: /Check the tests/ }).click();
   const move = page.getByRole("button", { name: "Move to background" });
   const stop = page.getByRole("button", { name: "Stop task" });
   // Refused by the SDK (it had just finished): said quietly, nothing else changes.
@@ -579,14 +585,19 @@ it("an opened owner task can be moved to the background and stopped; a group's t
   // The daemon reports it in the background: the offer goes, the tag shows, Stop stays.
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task(true)] });
   await browserExpect(move).toHaveCount(0);
-  await browserExpect(page.getByRole("complementary", { name: "Tasks" })).toContainText("Working · background");
+  await browserExpect(work).toContainText("Working · background");
   await stop.click();
   await browserExpect.poll(() => calls.at(-1)).toBe("stop dm:owner f1");
   // Ended: nothing left to act on.
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [{ ...task(true), status: "stopped" }] });
   await browserExpect(stop).toHaveCount(0);
-  await page.getByRole("button", { name: "Back to tasks" }).click();
-  await page.getByRole("button", { name: /Group work/ }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Session/ }).click();
+  await page.getByRole("menuitemradio", { name: /Test group/ }).click();
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
+  await browserExpect(page.getByRole("button", { name: /^Session/ })).toBeFocused();
+  await page.getByTestId("conversation-work").getByRole("button").click();
+  await work.getByRole("button", { name: /Group work/ }).click();
   await browserExpect(page.getByRole("heading", { name: "Group work" })).toBeVisible();
   await browserExpect(stop).toHaveCount(0);
   await browserExpect(move).toHaveCount(0);
@@ -598,8 +609,8 @@ it("a shell task: its Output card lines up with the Command card above it", asyn
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [
     { taskId: "b1", taskType: "local_bash", description: "Bring the watcher back up after restart", ambient: false, background: true, startedAt: Date.now() },
   ] });
-  await page.getByRole("button", { name: /^Tasks/ }).click();
-  await page.getByRole("button", { name: /Bring the watcher back up/ }).click();
+  await page.getByRole("button", { name: /1 running in the background/ }).click();
+  await page.getByRole("dialog", { name: "Running in the background" }).getByRole("button", { name: /Bring the watcher back up/ }).click();
   const command = page.getByRole("region", { name: "Command" });
   await browserExpect(command).toContainText("/tmp/merge-seq.sh");
   const output = page.getByText("352 already merged").locator("xpath=ancestor::div[contains(@class,'border')][1]");

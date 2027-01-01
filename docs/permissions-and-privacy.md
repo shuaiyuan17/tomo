@@ -186,7 +186,7 @@ The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `t
 { "groupPolicies": { "telegram:-1001234567890": { "budget": { "dailyUsd": 2 }, "model": "sonnet" } } }
 ```
 
-- `budget.dailyUsd`: caps the group's chat and the background tasks it started per day, midnight to midnight in your time zone (the person record's, or the machine's). Spend is the usage ledger's list-price estimate, as on the Cost page (which lists each group's spend, today and over the period, beside its budget).
+- `budget.dailyUsd`: caps the group's chat and the background tasks it started per day, midnight to midnight in your time zone (the person record's, or the machine's). Spend is the usage ledger's list-price estimate, as on the Cost page (a group's row there opens to today's spend beside its budget).
   - Once over: the next message gets one fixed line ("This chat has used up today's allowance. I'll be back tomorrow.") and you one private notice; other messages that day are recorded and unanswered; nothing is said twice, a restart included.
   - A running turn finishes, so do started background tasks (reports still come); the group's scheduled jobs are skipped until the next day. A summoned group's turns count as yours. An unreadable ledger counts the day as spent.
 - `model`: the group's model unless someone sets one with `/model`; `/status` and `/model` show it; an idle conversation picks a change up at its next message.

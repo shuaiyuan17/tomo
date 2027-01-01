@@ -18,7 +18,7 @@ function Chip({ text, onPick }: { text: string; onPick: (text: string) => void }
   // On its way out it is no longer offered: hidden from assistive technology, not focusable or clickable.
   const present = useIsPresent();
   return <m.div data-slot="suggestion" initial={entrance({ opacity: 0 })} animate={{ opacity: 1, transition: FADE.in }} exit={{ opacity: 0, transition: FADE.out }}
-    aria-hidden={present ? undefined : true} inert={!present || undefined} className="absolute bottom-2 left-0 flex max-w-full">
+    aria-hidden={present ? undefined : true} inert={!present || undefined} className="absolute -bottom-0.5 left-0 flex max-w-full">
     <button type="button" data-press="control" onClick={() => onPick(text)} title={i18n.t("chat:composer.suggestion")}
       className="flex h-[30px] min-w-0 max-w-full items-center rounded-full border border-border/65 bg-card/55 px-3 text-left text-meta text-muted-foreground transition-[color,background-color,border-color,box-shadow,scale] hover:border-border hover:bg-card hover:text-foreground hover:shadow-(--shadow-card) focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
       <span className="truncate">{text}</span></button></m.div>;

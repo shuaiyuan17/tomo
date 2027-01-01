@@ -97,6 +97,11 @@ export class SpaceStore {
     return this.readIndex().spaces.filter(live);
   }
 
+  /** Every space there ever was: a deleted one keeps its name, for what was recorded while it was there. */
+  listWithDeleted(): Space[] {
+    return this.readIndex().spaces;
+  }
+
   get(id: string): Space | undefined {
     return this.list().find((s) => s.id === id);
   }

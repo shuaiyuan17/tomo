@@ -81,9 +81,9 @@ It does not undo tools, file changes, messages already sent, or persistent memor
 
 ### `/tasks`
 
-`/tasks` (or `/task`, any case; `/tasks@yourbot` in Telegram groups) gives the same list as the web UI's Tasks panel (subagents, background shells, monitors, workflows; watchers left out), one plain-text line each — every running task, then the five that ended most recently today (✗ marks a failure). `/tasks all` lists every task that ended today.
+`/tasks` (or `/task`, any case; `/tasks@yourbot` in Telegram groups) lists what the chat runs, as the line above the message box does in the web UI (subagents, background shells, monitors, workflows; watchers left out), one plain-text line each — every running task, then the five that ended most recently today (✗ marks a failure). `/tasks all` lists every task that ended today.
 
-Your DM shows your own session's tasks, after the sub-sessions that are working or waiting for you (never in a group). A group shows only that group's own tasks, never your DM's or another group's — except in a summoned group, where you (the owner) get your own session's list, since the summoned turns run there: it goes to your private DM, and the group sees only "Sent to your DM." It reads the web UI's task board, so it needs the web UI enabled (`web.enabled`, on by default); history starts when Tomo starts. In the web chat itself, `/tasks` is ordinary text (the panel is right there).
+Your DM shows your own session's tasks, after the sub-sessions that are working or waiting for you (never in a group). A group shows only that group's own tasks, never your DM's or another group's — except in a summoned group, where you (the owner) get your own session's list, since the summoned turns run there: it goes to your private DM, and the group sees only "Sent to your DM." It reads the web UI's task board, so it needs the web UI enabled (`web.enabled`, on by default); history starts when Tomo starts. In the web chat itself, `/tasks` is ordinary text (the line is right there).
 
 ### `/s`
 

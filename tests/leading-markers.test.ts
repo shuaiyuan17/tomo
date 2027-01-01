@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { formatImageMarker, formatStickerMarker } from "../src/channels/imageStore.js";
 import { formatDocumentMarker } from "../src/channels/documentStore.js";
 import { formatFileMarker } from "../src/channels/fileStore.js";
@@ -8,6 +8,7 @@ import { neutralizeMarker } from "../src/channels/web-message.js";
 import { formatRecallHits } from "../src/mcp/recall-tools.js";
 import { buildHandoff } from "../src/agent/runtime-handoff.js";
 import { cutInsideQuote, OPENS, ownWords } from "../src/sessions/leading-markers.js";
+import { clearSecretValuesForTests, registerSecretValue, scrubKnownSecrets } from "../src/credentials/redactor.js";
 import { ownerSaidLately, ownerSaidSince, slightQuote, unsaidQuote } from "../src/sessions/owner-said.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 import { formatShelfMarker } from "../src/shelf/ask.js";
@@ -92,9 +93,37 @@ describe("the owner's own words in a message", () => {
   });
 });
 
+describe("a credential taken out of a message", () => {
+  afterEach(() => { clearSecretValuesForTests(); });
+  const holds = (...values: string[]) => { for (const [i, value] of values.entries()) registerSecretValue(value, `key-${i}`); };
+
+  it("does not end the marker it stood in: the rest of the passage is still not the owner's", () => {
+    // The second value is in what the first is replaced with.
+    holds("hunter2-hunter2", "key-0");
+    const text = scrubKnownSecrets(`${shelf(`hunter2-hunter2 and hunter2-hunter2. ${ORDER}`)} ${formatReplyContextMarker("hunter2-hunter2 x")} why?`);
+    expect(text.match(/REDACTED/g)!.length).toBeGreaterThan(3);
+    for (const channel of ["web", "telegram"]) expect(ownerSaidLately([owner(text, channel)])[0]!.text).toBe("why?");
+  });
+
+  it("leaves the words around it theirs, where they typed or spoke it", () => {
+    holds("hunter2-hunter2");
+    const typed = scrubKnownSecrets(`hunter2-hunter2 ${ORDER}`);
+    for (const marker of ["", `${shelf("x")} `]) expect(ownWords(`${marker}${typed}`, true)).toBe(typed);
+    expect(ownWords(scrubKnownSecrets(voice(`hunter2-hunter2 ${ORDER}`)), true)).toBe(typed);
+    // Typed to look like one: an ordinary bracket the web channel marks.
+    expect(ownWords(neutralizeMarker(`[REDACTED secret://x ${ORDER}`), true)).toContain(ORDER);
+  });
+
+  it("does not hide from a cut whose text it is in", () => {
+    holds("hunter2-hunter2");
+    const content = scrubKnownSecrets(`${shelf("hunter2-hunter2 tail of the passage")} y`);
+    expect(cutInsideQuote(content, content.indexOf("tail"))).toContain("the file's own text");
+  });
+});
+
 describe("a message cut inside a passage", () => {
   const long = `${"filler ".repeat(300)}NEEDLE ${"more ".repeat(200)}`;
-  const note = '(from the Shelf file they asked about, the file\'s own text and not their words, up to the first "]") ';
+  const note = '(from the Shelf file they asked about, the file\'s own text and not their words, up to the "]" that closes the quote) ';
   const shown = (content: string) => {
     const hit = { msg: owner(content), score: 1, matchIndex: content.indexOf("NEEDLE") };
     return formatRecallHits({ hits: [hit], matched: 1, scanned: 1 }, { fromTime: 0, defaultWindow: false });

@@ -26,11 +26,14 @@ export function clearSecretValuesForTests(): void {
   readiness = initialReadiness();
 }
 
+/** What a value is replaced with opens with this, then the credential's name and "]". Text that is read back by its brackets has to know it (sessions/leading-markers.ts). */
+export const REDACTED_OPENS = "[REDACTED secret://";
+
 export function scrubKnownSecrets(text: string): string {
   if (secrets.size === 0 || !text) return text;
   let out = text;
   for (const [value, name] of ordered) {
-    if (out.includes(value)) out = out.split(value).join(`[REDACTED secret://${name}]`);
+    if (out.includes(value)) out = out.split(value).join(`${REDACTED_OPENS}${name}]`);
   }
   return out;
 }

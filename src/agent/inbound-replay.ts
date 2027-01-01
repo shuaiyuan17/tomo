@@ -7,6 +7,7 @@ import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, sessionKind, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { OPENS } from "../sessions/leading-markers.js";
 import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } from "./block-transcript.js";
@@ -155,7 +156,7 @@ export class InboxReplay {
           }
           recordAt = owner;
           const typed = message.text;
-          message = { ...message, text: `[The owner sent this to sub-session ${id}; it was too old to deliver after the restart.]\n${message.text}` };
+          message = { ...message, text: `${OPENS.toTask} ${id}; it was too old to deliver after the restart.]\n${message.text}` };
           // And the owner's session is told, so the owner hears it may never
           // have arrived. Only once that note is on disk is the record closed;
           // otherwise the next start tries again.

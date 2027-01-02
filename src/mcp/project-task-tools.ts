@@ -8,7 +8,7 @@ import { projectMessages, type ProjectMessage } from "../spaces/task-messages.js
 import { SpaceStore } from "../spaces/store.js";
 import type { SubsessionService } from "../agent/subsessions/service.js";
 import { buildTaskSelfTools, progressView } from "./subsession-tools.js";
-import { needsOwner, reportNumber, unsettled, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { needsOwner, reportNumber, TERMINAL_STATUSES, unsettled, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RuntimeTool, RuntimeToolArgs } from "../runtime/types.js";
 import type { TomoToolPorts } from "./caller-scope.js";
 import { defineTool, textResult } from "./define-tool.js";
@@ -150,7 +150,7 @@ export function projectTaskTools(ports: TomoToolPorts, key: string, space: strin
       if ((a.context_message_ids?.length ?? 0) > 8) return fail("At most eight context messages.");
       if (a.message_id && a.project_post_id) return fail("Choose one root: message_id or project_post_id.");
       if (a.message_id) {
-        const existing = service.list(key).find(r => r.projectTask?.root === a.message_id);
+        const existing = service.list(key).find(r => r.projectTask?.root === a.message_id && !TERMINAL_STATUSES.has(r.status));
         if (existing) return started(existing, false);
       }
       const source = a.message_id ? load([a.message_id])?.[0] : undefined;

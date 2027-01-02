@@ -12,7 +12,7 @@ import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } 
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags, extractAttachments, hasAttachmentTag, trimBlock } from "../text-utils.js";
-import { isPeerWakeNote, isProjectAskNote, isProjectMessageNote, isProjectReplyNote, isReportNote, isTaskEndedNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
+import { isPeerWakeNote, isProjectAskNote, isProjectMessageNote, isProjectReplyNote, isReportNote, isTaskEndedNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type NoteKind, type SpeakKind } from "./notes.js";
 import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
@@ -60,8 +60,8 @@ export class TaskSpeech {
   });
 
   /** A message sent as unprompted news, whatever the turn carries (no tool calls this; task_reply picks the kind). */
-  async notify(key: string, text: string): Promise<SpeakResult> {
-    return this.speak(key, "notify", text);
+  async notify(key: string, text: string, news: "notify" | "update" = "notify"): Promise<SpeakResult> {
+    return this.speak(key, news, text);
   }
 
   /**
@@ -69,9 +69,9 @@ export class TaskSpeech {
    * otherwise unprompted news. That decides only the note's heading and whether
    * a panel answer stays in the panel.
    */
-  async reply(key: string, text: string): Promise<SpeakResult> {
+  async reply(key: string, text: string, news: "notify" | "update" = "notify"): Promise<SpeakResult> {
     const record = this.host.safeByKey(key);
-    return this.speak(key, record && this.answersOwner(record) ? "reply" : "notify", text);
+    return this.speak(key, record && this.answersOwner(record) ? "reply" : news, text);
   }
 
   /** task_ask: sent first, then the task waits for the answer; a failed send leaves the status unchanged. */
@@ -125,7 +125,7 @@ export class TaskSpeech {
     return { ...result, waiting: true };
   }
 
-  speak(key: string, kind: SpeakKind, text: string): SpeakResult {
+  speak(key: string, kind: NoteKind, text: string): SpeakResult {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
@@ -139,8 +139,8 @@ export class TaskSpeech {
     }
     // An answer to the owner's message from the web task panel stays there.
     // Not one with a file: the panel shows text only, so the main session sends it.
-    const via = (kind === "reply" || kind === "fallback") && !carriesAttachment(body) && this.answersPanel(record) ? "panel" : "main";
-    return via === "panel" ? this.keepInPanel(record, kind, body) : this.handToMain(record, kind, body);
+    if ((kind === "reply" || kind === "fallback") && !carriesAttachment(body) && this.answersPanel(record)) return this.keepInPanel(record, kind, body);
+    return this.handToMain(record, kind, body);
   }
 
   /** Did the owner write every owner input of this turn in the panel? Only then does the answer stay there. */
@@ -211,7 +211,7 @@ export class TaskSpeech {
    * runs right after the save with no await; if it declines, the note goes.
    * `bare`: the question without its options, for the task's conversation: its page shows those as rows.
    */
-  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, bare?: string): SpeakResult {
+  private handToMain(record: SubsessionRecord, kind: NoteKind, body: string, commit?: (name: string, at: number) => boolean, bare?: string): SpeakResult {
     const at = this.host.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
@@ -288,8 +288,9 @@ export class TaskSpeech {
       // The note is the durable copy; the record's log is for task_progress and
       // the panel (marked so the mirror does not show it twice).
       this.host.safely(() => this.store.update(record.id, (r) => {
-        r.sent.push({ at, kind, text: body, via: "main" });
-        pushConversation(r, { at, from: "task", kind, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
+        const said = kind === "update" ? "notify" : kind;
+        r.sent.push({ at, kind: said, text: body, via: "main" });
+        pushConversation(r, { at, from: "task", kind: said, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
     if (kind === "notify" && !record.projectTask) {

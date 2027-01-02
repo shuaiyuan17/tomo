@@ -511,10 +511,10 @@ export class SubsessionService {
   // ---------------------------------------------------------------------
 
   /** A message sent as unprompted news (TaskSpeech.notify). */
-  async notify(key: string, text: string): Promise<SpeakResult> { return this.speech.notify(key, text); }
+  async notify(key: string, text: string, news?: "notify" | "update"): Promise<SpeakResult> { return this.speech.notify(key, text, news); }
 
   /** task_reply, the task's one way to speak (TaskSpeech.reply). */
-  async reply(key: string, text: string): Promise<SpeakResult> { return this.speech.reply(key, text); }
+  async reply(key: string, text: string, news?: "notify" | "update"): Promise<SpeakResult> { return this.speech.reply(key, text, news); }
 
   /** task_ask: a question for the owning session, which answers it or asks the owner (TaskSpeech.ask). */
   async ask(key: string, question: string, choices?: Choices): Promise<SpeakResult> { return this.speech.ask(key, question, choices); }
@@ -1233,14 +1233,16 @@ export class SubsessionService {
     const marker = /^\[(needs_you|ready|progress)\]\s*/i.exec(text);
     const activity = marker?.[1]?.toLowerCase();
     if (marker) text = text.slice(marker[0].length).trim() || text;
+    // Only what the task itself marks as progress may wait for the owner's return.
+    const news = activity === "progress" ? "notify" : "update";
     if (row.status === "finished" && !this.reopen(key).ok) {
-      await this.reply(key, text);
+      await this.reply(key, text, news);
       return;
     }
     if (activity === "needs_you") {
       await this.ask(key, text);
     } else if (activity === "progress" || (!activity && ((this.deps.cronJobCount(key) ?? 0) > 0 || this.backendFor(row).hasBackgroundWork?.(row)))) {
-      await this.notify(key, text);
+      await this.notify(key, text, news);
     } else {
       this.finish(key, text, activity === "ready" ? text : undefined);
     }

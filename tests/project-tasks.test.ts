@@ -176,6 +176,17 @@ describe("a project's coordinator", () => {
     expect(JSON.parse((await call(PROJECT, "list_tasks", { state: "done" })).text).total).toBe(1);
   });
 
+  it("starts anew from a message whose task was cancelled, and from no other", async () => {
+    agentInternals(agent).sessions.append(PROJECT, { role: "user", content: "Check the record.", channel: "web", timestamp: 1 });
+    answer(() => new Promise<string>(() => {}));
+    const start = async () => JSON.parse((await call(PROJECT, "start_task", { title: "Check the record", message_id: "1" })).text) as unknown;
+    expect(await start()).toMatchObject({ task_id: "s1", created: true });
+    expect(await start()).toMatchObject({ task_id: "s1", created: false });
+    expect((await call(PROJECT, "cancel_task", { task_id: "s1" })).isError).toBe(false);
+    expect(await start()).toMatchObject({ task_id: "s2", created: true });
+    expect(await start()).toMatchObject({ task_id: "s2", created: false });
+  });
+
   it("groups independent tasks on one post and validates context by sender", async () => {
     agentInternals(agent).sessions.append(PROJECT, { role: "user", content: "Compare the venues and draft a page.", channel: "web", timestamp: 1 });
     const post = await call(PROJECT, "post_message", { text: "Two parallel tasks." });
@@ -260,12 +271,39 @@ describe("a project's coordinator", () => {
     expect(projectTurns()[0]).toContain(`"activity":"${activity}"`);
   });
 
+  /** A task whose first turn leaves a check-back and says `said`. */
+  const waitingOnCheckBack = async (said: string) => {
+    leave();
+    answer(() => {
+      new CronStore(mockConfig.dbPath).add({ name: "look-again", sessionKey: "task:s1", message: "Look again.", schedule: { kind: "every", everyMs: 3_600_000 }, enabled: true } as never);
+      return said;
+    });
+    await call(PROJECT, "start_task", { title: "Read the file", instructions: "Read it." });
+    await waitFor(() => expect(seenBy(PROJECT)).toContain('"activity"'));
+  };
+
+  it("wakes for what a task says unmarked while a check-back is pending, and leaves the task open", async () => {
+    await waitingOnCheckBack("Which key should I use? I cannot go on without one.");
+    await waitFor(() => expect(projectTurns()).toHaveLength(1));
+    expect(projectTurns()[0]).toContain("Which key should I use?");
+    expect(projectTurns()[0]).toContain('"activity":"update"');
+    await waitFor(() => expect(agent.subsessions!.get("s1")).toMatchObject({ status: "waiting", waitingOn: "external" }));
+  });
+
+  it("holds what a task marks as progress while a check-back is pending", async () => {
+    await waitingOnCheckBack("[progress] Halfway.");
+    await waitFor(() => expect(agent.subsessions!.get("s1")?.status).toBe("waiting"));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(projectTurns()).toEqual([]);
+    expect(peekPendingNotes(agent, PROJECT).join()).toContain('"activity":"progress"');
+  });
+
   it("takes nothing but a note that says progress for progress", () => {
     spawn(PROJECT);
     const record = { ...agent.subsessions!.get("s1")!, projectTask: { start: "{}", messages: [] } };
     expect(isProgressNote(formatMessageNote(record, "notify", "Halfway.", "n"))).toBe(true);
     for (const note of [
-      ...(["ask", "reply", "fallback"] as const).map(kind => formatMessageNote(record, kind, '"activity":"progress"', "n")),
+      ...(["ask", "reply", "fallback", "update"] as const).map(kind => formatMessageNote(record, kind, '"activity":"progress"', "n")),
       formatNoticeNote("It failed.", { kind: "failed", reason: "r", ended: true }, "n", record),
       formatNoticeNote("It is paused.", { kind: "quota", reason: "r" }, "n", record),
       formatReportNote({ ...record, status: "finished", report: "Done." }),

@@ -9,8 +9,11 @@ import { MAIN_RELEASABLE_PAUSES, type SubsessionRecord } from "./types.js";
 /** Which task tool the words came from (`fallback`: the turn's own text, when it sent no task_reply). */
 export type SpeakKind = "notify" | "reply" | "ask" | "fallback";
 
+/** What a note says the words are: how they were said, or `update`, a project task's news that it did not mark as progress. */
+export type NoteKind = SpeakKind | "update";
+
 /** A message note's name: the task, the tool, the highest input seq its turn answers, and a digest of the words. */
-export function messageNoteName(id: string, kind: SpeakKind, body: string, through: number): string {
+export function messageNoteName(id: string, kind: NoteKind, body: string, through: number): string {
   return `${id}:${kind}:${through}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
 }
 
@@ -76,9 +79,10 @@ export function reportNoteNameOf(note: string): string | undefined {
 /**
  * What a project's task note is about: `progress` is the one kind that can
  * wait until the owner is back, so whatever else a task says is named apart
- * from it (`answer`: its words to the owner's own message).
+ * from it (`answer`: its words to the owner's own message; `update`: words it
+ * did not mark while its work goes on, which may hold a question).
  */
-export type TaskActivity = "progress" | "answer" | "needs_you" | "ready" | "result";
+export type TaskActivity = "progress" | "update" | "answer" | "needs_you" | "ready" | "result";
 
 /** The body of a project's task note. */
 export function taskActivityBody(taskId: string, activity: TaskActivity, fields: Record<string, unknown>): string {
@@ -97,7 +101,7 @@ export function isProgressNote(note: string): boolean {
   }
 }
 
-const SPOKEN: Record<SpeakKind, TaskActivity> = { ask: "needs_you", notify: "progress", reply: "answer", fallback: "answer" };
+const SPOKEN: Record<NoteKind, TaskActivity> = { ask: "needs_you", notify: "progress", update: "update", reply: "answer", fallback: "answer" };
 
 /** Every `subsession-message` note starts its opening tag with this. */
 export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
@@ -108,13 +112,13 @@ export function isReportNote(note: string): boolean {
 }
 
 /** A task's words (or fallback answer) for the owning session: labeled, quoted in full, with what is expected. `askableAsIs`: a question whose options ask_owner can show. */
-export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true, askableAsIs = false): string {
+export function formatMessageNote(record: SubsessionRecord, kind: NoteKind, body: string, name: string, retry = false, localFiles = true, askableAsIs = false): string {
   if (record.projectTask) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(taskActivityBody(record.id, SPOKEN[kind], { text: body })), { name });
   const tools = scopeTools(record.parentKey);
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
     ? `${who} asks you (task_ask):`
-    : kind === "notify"
+    : kind === "notify" || kind === "update"
       ? `${who} has news for the owner:`
       : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
   // A task whose files are not on this machine (a cloud task) has none to send (its words hold no MEDIA: lines, see speak()).

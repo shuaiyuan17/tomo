@@ -100,7 +100,9 @@ function launch(service: SubsessionService, key: string, space: string, a: Runti
   const store = new SpaceStore(config.tomoHome);
   const project = store.get(space);
   if (!project?.coordinator) return { ok: false as const, error: "Project unavailable." };
+  const relay = a.message_id ? undefined : service.mainRelay(key);
   const start = JSON.stringify({
+    ...(relay ? { main_quote: { trust: "relay", text: relay } } : {}),
     request: source && copy(source, source.id === current), project_post: group && copy(group),
     context: refs.map(m => copy(m, m.id === current)), instructions: a.instructions, thread_ack: a.thread_ack,
     project: { name: project.title, folder: projectFilesPath(space), instructions: store.readInstructions(space) },
@@ -109,10 +111,11 @@ function launch(service: SubsessionService, key: string, space: string, a: Runti
   const at = Date.now();
   const messages = [...refs, ...(source ? [source] : []), ...(group ? [group] : [])]
     .map(m => ({ role: m.coordinator ? "coordinator" : "user", text: m.text, at }));
+  if (relay) messages.unshift({ role: "relay", text: relay, at });
   if (a.thread_ack) messages.push({ role: "assistant", text: a.thread_ack, at });
   if (a.instructions) messages.push({ role: "coordinator", text: a.instructions, at });
   return service.spawn(key, {
-    title: a.title, brief: source?.text || a.instructions || group?.text || a.title,
+    title: a.title, brief: source?.text || a.instructions || group?.text || relay || a.title,
     thread: { start, messages, ...(a.message_id ? { root: a.message_id } : {}), ...(a.project_post_id ? { post: a.project_post_id } : {}) },
     ...(a.effort ? { effort: a.effort } : {}), ...(a.model ? { model: a.model } : {}),
   });
@@ -136,7 +139,7 @@ export function projectThreadTools(ports: TomoToolPorts, key: string, space: str
   });
   return [
     defineTool("post_message", "Post to this project chat. Use the returned project_post_id to group independent threads.", { text: line }, async a => post(a.text)),
-    defineTool("start_thread", "Start local work from one user message. Omit instructions unless scope or waiting needs clarification. For multiple threads use one project_post_id and attach relevant context. Set effort/model only at the user's explicit request.", startSchema, async a => {
+    defineTool("start_thread", "Start local work. Use message_id for a direct request here. For delegated or self-initiated work, omit message_id and give short instructions. For multiple threads use one project_post_id and attach relevant context. Set effort/model only at the user's explicit request.", startSchema, async a => {
       if ("backend" in a) return fail("a project starts local tasks only");
 
       if ((a.context_message_ids?.length ?? 0) > 8) return fail("At most eight context messages.");

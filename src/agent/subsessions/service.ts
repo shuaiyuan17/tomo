@@ -368,6 +368,10 @@ export class SubsessionService {
   // Owning-session side (task_spawn / task_progress / task_cancel / task_message)
   // ---------------------------------------------------------------------
 
+  mainRelay(parent: string): string | undefined {
+    return this.deps.turnOrigin?.(parent)?.relay;
+  }
+
   editThread(parent: string, id: string, change: (record: SubsessionRecord) => void): boolean {
     let found = false;
     this.store.update(id, (r) => {

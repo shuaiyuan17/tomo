@@ -302,6 +302,30 @@ describe("a task a project starts on a message from the main conversation", () =
     await waitFor(() => expect(agent.subsessions!.get(id)).toBeDefined());
   }
 
+  it("starts a thread without a project user id, passes the checked DM quote as relay and returns the result", async () => {
+    let launch: Said | undefined, invalid: Said | undefined;
+    answer = async (prompt, key) => {
+      if (key === PROJECT && prompt.includes('type="project-message"')) {
+        const msg = agentInternals(agent).sessions.get(PROJECT).messages.find(m => m.fromMain)!;
+        invalid = await call(PROJECT, "start_thread", { title: "Compare venues", message_id: String(msg.seq) });
+        launch = await call(PROJECT, "start_thread", { title: "Compare venues", instructions: "Compare the three venues for price." });
+        return "On it.";
+      }
+      if (key === "task:s1") return "The mill is cheapest.";
+      return "NO_REPLY";
+    };
+    expect((await onOwnersTurn(ASK, () => toLaunch())).isError).toBe(false);
+    await waitFor(() => expect(launch?.isError).toBe(false));
+    expect(invalid?.isError).toBe(true);
+    await waitFor(() => expect(promptsOf("task:s1").length).toBeGreaterThan(0));
+    expect(promptsOf("task:s1")[0]).toContain("Compare the three venues for price.");
+    expect(promptsOf("task:s1")[0]).toContain(JSON.stringify({ trust: "relay", text: ASK }));
+    expect(promptsOf("task:s1")[0]).not.toContain('"trust":"principal"');
+    expect(promptsOf("task:s1")[0]).not.toContain("say which is cheapest.");
+    await waitFor(() => expect(promptsOf(DM).some(p => p.includes("project-task-ended") && p.includes("The mill is cheapest."))).toBe(true));
+    expect(agent.subsessions!.get("s1")?.originTold).toBe(1);
+  });
+
   it("tells the main conversation once when it first ends: the result as one line of data", async () => {
     await startedOnTheMessage();
     expect(agent.subsessions!.get("s1")).toMatchObject({ parentKey: PROJECT, origin: DM });

@@ -137,7 +137,7 @@ export class SpawnAdmission {
   /** Who hears of the new task's end beside its project: the conversation whose message this turn of the project's was woken by. Never the task's own parent. */
   private originOf(parentKey: string): { origin?: string } {
     if (!isSpaceSessionKey(parentKey)) return {};
-    const origin = this.deps.turnOrigin?.(parentKey);
+    const origin = this.deps.turnOrigin?.(parentKey)?.key;
     return origin !== undefined && origin !== parentKey ? { origin } : {};
   }
 

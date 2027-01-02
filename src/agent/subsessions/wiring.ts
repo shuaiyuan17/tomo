@@ -62,7 +62,7 @@ export interface SubsessionWiringDeps {
   /** A task's parent key, read where `taskScopeIsGroup` reads it (this wiring's `service`), so the two never disagree. */
   parentKeyOf: (taskKey: string) => string | undefined;
   /** TurnOrigins.of. */
-  turnOrigin: (key: string) => string | undefined;
+  turnOrigin: NonNullable<SubsessionServiceDeps["turnOrigin"]>;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;
   /** Say `text` in a space's feed (SpaceFeed.post): recorded, then pushed. */

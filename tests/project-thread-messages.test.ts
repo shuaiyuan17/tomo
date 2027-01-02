@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { DM_QUOTE_HEADER, TurnOrigins } from "../src/agent/turn-origins.js";
+import { formatTomoEvent } from "../src/tomo-event.js";
 import { projectMessages } from "../src/spaces/thread-messages.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
@@ -6,6 +8,18 @@ const message = (seq: number, content: string, extra: Partial<SessionMessage> = 
   ({ seq, content, timestamp: 100, channel: "web", role: "user", ...extra });
 
 describe("messages copied into a project thread", () => {
+  it("relays only a single current DM request and never mixes projects or turns", () => {
+    const origins = new TurnOrigins(() => "dm:owner");
+    const note = formatTomoEvent("project-message", ["| forwarded", DM_QUOTE_HEADER, "| First", "| Second", "Footer"].join("\n"), { name: "main" });
+    origins.read("space:c1", note);
+    expect(origins.of("space:c1")?.relay).toBe("First\nSecond");
+    expect(origins.of("space:c2")).toBeUndefined();
+    origins.read("space:c1", [note, note].join("\n\n"));
+    expect(origins.of("space:c1")).toEqual({ key: "dm:owner" });
+    origins.read("space:c1", "");
+    expect(origins.of("space:c1")).toBeUndefined();
+  });
+
   it("reads only the requested project records and snapshots the original independently of later edits", () => {
     const current = message(1000, "  保留格式\n\n原文  ");
     const earlier = message(1, "first");

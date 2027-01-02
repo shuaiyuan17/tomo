@@ -379,7 +379,7 @@ describe.each(COMBINATIONS)("%s", (_name, settings, alone, steered) => {
     expect(seen.snapshots.every((o) => o.isGroup === !full)).toBe(true);
     expect(options.settings.disableClaudeAiConnectors).toBe(full ? undefined : true);
     const names = toolsOf(agent, GROUP).map((t) => t.name);
-    for (const name of ["task_spawn", "task_status", "home_check"]) expect(names.includes(name), name).toBe(full);
+    for (const name of ["task_spawn", "task_progress", "home_check"]) expect(names.includes(name), name).toBe(full);
     expect(names).not.toContain("memory_check_list");
 
     const { prepare } = buildOpencodeRequest(GROUP, { providerID: "openai", modelID: "gpt-test" }, {

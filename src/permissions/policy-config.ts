@@ -18,7 +18,7 @@ export const TOMO_TOOL_NAMES = [
   "schedule_create", "schedule_list", "schedule_enable", "schedule_remove",
   "todo_add", "todo_list", "todo_resolve",
   "memory_list", "memory_read", "memory_search", "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete",
-  "task_spawn", "task_status", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner",
+  "task_spawn", "task_progress", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner",
   "pet_status", "pet_hatch", "pet_feed", "pet_play", "pet_sleep",
   "lcm_rollup", "lcm_prune", "list_people", "upsert_person", "recall_conversation",
   "request_permission", "request_credential",
@@ -116,7 +116,7 @@ export function policySettings(entry: GroupPolicyEntry): PolicySettings {
     outside: entry.outside ?? base.outside,
     mcpServers: shell === "unsandboxed" ? "all" : [...(entry.mcpServers ?? [])],
     subsessions: entry.subsessions ?? base.subsessions,
-    tomoToolsDeny: [...new Set(entry.tomoTools?.deny ?? base.tomoToolsDeny)],
+    tomoToolsDeny: [...new Set((entry.tomoTools?.deny ?? base.tomoToolsDeny).map(name => name === "task_status" ? "task_progress" : name))],
     fileWrite: entry.fileWrite ?? base.fileWrite,
     memory: {
       visible: entry.memory?.visible === undefined ? "all" : [...new Set(entry.memory.visible.map(memoryFolderName))],
@@ -333,7 +333,7 @@ export function groupPolicyProblems(entry: GroupPolicyEntry, places: PolicyPlace
   if (entry.preset === "owner") return [...out, ...ownerAloneProblems(entry)];
   out.push(...privateMemoryConflicts(view), ...shellConflicts(view), ...memoryConflicts(view));
   for (const name of entry.tomoTools?.deny ?? []) {
-    if (!(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {
+    if (name !== "task_status" && !(TOMO_TOOL_NAMES as readonly string[]).includes(name)) {
       out.push({ code: "tomo_tool_name", settings: ["tomoTools"], message: `tomoTools.deny: ${JSON.stringify(name)} is not one of Tomo's own tools; remove it or fix the name` });
     }
   }

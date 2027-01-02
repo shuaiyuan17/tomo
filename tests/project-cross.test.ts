@@ -244,14 +244,14 @@ describe("what a project's coordinator says on a turn a note woke it for", () =>
   it("is not there twice when the turn already posted the same words", async () => {
     answer = (prompt, key) => {
       if (key !== PROJECT || !prompt.includes('type="project-message"')) return undefined;
-      return call(PROJECT, "post", { text: "On it:  the venues first." }).then(() => "On it: the venues first.");
+      return call(PROJECT, "post_message", { text: "On it:  the venues first." }).then(() => "On it: the venues first.");
     };
     await onOwnersTurn(ASK, () => toLaunch());
     await waitFor(() => expect(said().length).toBeGreaterThan(0));
     await agentInternals(agent).sessionQueue.drain().catch(() => {});
     expect(said()).toEqual(["[proactive] On it:  the venues first."]);
     // Other words than it posted are its reply all the same.
-    answer = (prompt, key) => (key === PROJECT && prompt.includes('type="project-message"') ? call(PROJECT, "post", { text: "Second look." }).then(() => "And a summary.") : undefined);
+    answer = (prompt, key) => (key === PROJECT && prompt.includes('type="project-message"') ? call(PROJECT, "post_message", { text: "Second look." }).then(() => "And a summary.") : undefined);
     await onOwnersTurn("pass it on again", () => toLaunch({ quote: ["pass it on again"] }));
     await waitFor(() => expect(said().slice(1)).toEqual(["[proactive] Second look.", "And a summary."]));
   });
@@ -302,11 +302,35 @@ describe("a task a project starts on a message from the main conversation", () =
     await waitFor(() => expect(agent.subsessions!.get(id)).toBeDefined());
   }
 
+  it("starts a task without a project user id, passes the checked DM quote as relay and returns the result", async () => {
+    let launch: Said | undefined, invalid: Said | undefined;
+    answer = async (prompt, key) => {
+      if (key === PROJECT && prompt.includes('type="project-message"')) {
+        const msg = agentInternals(agent).sessions.get(PROJECT).messages.find(m => m.fromMain)!;
+        invalid = await call(PROJECT, "start_task", { title: "Compare venues", message_id: String(msg.seq) });
+        launch = await call(PROJECT, "start_task", { title: "Compare venues", instructions: "Compare the three venues for price." });
+        return "On it.";
+      }
+      if (key === "task:s1") return "The mill is cheapest.";
+      return "NO_REPLY";
+    };
+    expect((await onOwnersTurn(ASK, () => toLaunch())).isError).toBe(false);
+    await waitFor(() => expect(launch?.isError).toBe(false));
+    expect(invalid?.isError).toBe(true);
+    await waitFor(() => expect(promptsOf("task:s1").length).toBeGreaterThan(0));
+    expect(promptsOf("task:s1")[0]).toContain("Compare the three venues for price.");
+    expect(promptsOf("task:s1")[0]).toContain(JSON.stringify({ trust: "relay", text: ASK }));
+    expect(promptsOf("task:s1")[0]).not.toContain('"trust":"principal"');
+    expect(promptsOf("task:s1")[0]).not.toContain("say which is cheapest.");
+    await waitFor(() => expect(promptsOf(DM).some(p => p.includes("project-task-ended") && p.includes("The mill is cheapest."))).toBe(true));
+    expect(agent.subsessions!.get("s1")?.originTold).toBe(1);
+  });
+
   it("tells the main conversation once when it first ends: the result as one line of data", async () => {
     await startedOnTheMessage();
     expect(agent.subsessions!.get("s1")).toMatchObject({ parentKey: PROJECT, origin: DM });
     // The model has no say in it.
-    const spawnTool = toolsOf(PROJECT).find((t) => t.name === "task_spawn")!;
+    const spawnTool = toolsOf(PROJECT).find((t) => t.name === "start_task")!;
     expect(JSON.stringify(Object.keys((spawnTool as unknown as { inputSchema: Record<string, unknown> }).inputSchema))).not.toContain("origin");
 
     await waitFor(() => expect(promptsOf("task:s1").length).toBe(1));
@@ -382,7 +406,7 @@ describe("a task a project starts on a message from the main conversation", () =
     // The coordinator says what came of each report on its page (`post`: a note's turn delivers no reply text).
     answer = (prompt, key) => {
       if (key !== PROJECT || !prompt.includes('type="subsession-report"')) return undefined;
-      return call(PROJECT, "post", { text: prompt.includes('name="s1#1"') ? "My own task is done." : "The venues are compared." }).then(() => "NO_REPLY");
+      return call(PROJECT, "post_message", { text: prompt.includes('name="s1#1"') ? "My own task is done." : "The venues are compared." }).then(() => "NO_REPLY");
     };
     const onPage = () => agentInternals(agent).sessions.get(PROJECT).messages.map((m) => m.content).join("\n");
     expect((await finish("task:s2", "The mill is cheapest.")).isError).toBe(false);
@@ -412,7 +436,7 @@ describe("making a project from the main conversation", () => {
     expect(store.readInstructions("c4")).toBe("Plan the beds; ask before buying.");
     expect(changed).toHaveBeenCalledTimes(1);
     // It is a project from the start: the main conversation can write to it.
-    expect(toolsOf("space:c4").map((t) => t.name)).toContain("task_spawn");
+    expect(toolsOf("space:c4").map((t) => t.name)).toContain("start_task");
   });
 
   it("neither makes one nor writes to one on the words of a Shelf file the owner only asked about", async () => {

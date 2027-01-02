@@ -125,7 +125,7 @@ export class TurnAudienceRegistry {
    */
   private memoryRuns = new Map<string, Map<number, string>>();
   /** The turns whose message of the owner's the model run in flight holds ({@link noteOwnerMessage}). */
-  private ownerMessages = new Map<number, { startedAt?: number }>();
+  private ownerMessages = new Map<number, { startedAt?: number; seqs: readonly number[] }>();
   /** Turns nobody sent (a cron job, a heartbeat, continuity), per session: while one runs, the session's turns have no sole sender. */
   private unsent = new Map<string, Set<number>>();
   private nextId = 1;
@@ -211,10 +211,11 @@ export class TurnAudienceRegistry {
    * a batch with one message whose sender has no id. `startedAt`: the run
    * began with that turn's messages, the first of them at this transcript
    * seq; absent for one steered into a run something else had started.
+   * `seqs`: the transcript seqs of the owner's messages that came with it.
    */
-  noteOwnerMessage(id: number, holds: boolean, startedAt?: number): void {
+  noteOwnerMessage(id: number, holds: boolean, startedAt?: number, seqs: readonly number[] = []): void {
     if (!holds) this.ownerMessages.delete(id);
-    else if (this.isLive(id)) this.ownerMessages.set(id, startedAt === undefined ? {} : { startedAt });
+    else if (this.isLive(id)) this.ownerMessages.set(id, { seqs, ...(startedAt === undefined ? {} : { startedAt }) });
   }
 
   /** Does the model run in flight on this session hold a message the owner sent? Says nothing of who else wrote in it. */
@@ -226,6 +227,11 @@ export class TurnAudienceRegistry {
   ownerStartedAt(sessionKey: string): number | undefined {
     const seqs = this.liveTurnIds(sessionKey).flatMap((id) => this.ownerMessages.get(id)?.startedAt ?? []);
     return seqs.length > 0 ? Math.min(...seqs) : undefined;
+  }
+
+  /** The transcript seqs of every message of the owner's the model run in flight on this session holds, those steered into it included; none of an earlier run's. */
+  ownerMessageSeqs(sessionKey: string): ReadonlySet<number> {
+    return new Set(this.liveTurnIds(sessionKey).flatMap((id) => this.ownerMessages.get(id)?.seqs ?? []));
   }
 
   /** A turn nobody sent runs on this session until {@link endUnsent}: {@link soleSender} names nobody meanwhile. */

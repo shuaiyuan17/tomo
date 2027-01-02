@@ -260,7 +260,7 @@ describe("what keeps two projects from writing to each other without end", () =>
     const unread = () => [A, B].map((key) => sessions.getEntry(key)!.lastReplyAt);
     expect(agent.subsessions!.spawn(A, { title: "Chairs", brief: "Count them." }).ok).toBe(true);
     expect((await call(A, "main_notify", { text: "The hall is booked." })).isError).toBe(false);
-    expect((await call(A, "task_message", { id: "s1", text: "Forty, please." })).isError).toBe(false);
+    expect((await call(A, "message_task", { task_id: "s1", text: "Forty, please." })).isError).toBe(false);
     await exchange(10);
     expect(unread()).toEqual([1_000, 1_000]);
     expect((await send(A, "Garden", "eleven")).isError).toBe(true);
@@ -269,7 +269,7 @@ describe("what keeps two projects from writing to each other without end", () =>
 
   it("an option the owner picked is their word; what a coordinator or another project writes there is not", async () => {
     await exchange(10);
-    await call(A, "post", { text: "Going on." });
+    await call(A, "post_message", { text: "Going on." });
     expect((await send(A, "Garden")).isError).toBe(true);
     expect((await call(A, "ask_owner", { question: "Go on?", options: [{ label: "Yes" }, { label: "No" }], recommended: 1 })).isError).toBe(false);
     web.answerDecision(web.decisionsFor().at(-1)!.id, { requestId: randomUUID(), option: 0 });

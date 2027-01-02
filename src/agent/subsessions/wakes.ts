@@ -54,6 +54,7 @@ export interface SubsessionWakesDeps {
   runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: UsageLimitHook; quiet?: boolean }): Promise<void>;
   /** The owner's projects' keys: a message left for one is woken for at start though it never had a turn. Absent: none. */
   projectKeys?(): string[];
+  presence?: Pick<import("../../push/presence.js").WebPresence, "away" | "onReturn">;
   /**
    * The session's context is full and could not be compacted: its automated
    * turns are held (agent/context-block.ts). A wake there runs no turn and
@@ -73,12 +74,21 @@ interface LimitWait {
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
 /** The message wake's prompt for a space (a project's coordinator, mostly), which speaks on its own page and to no chat. */
-const SPACE_CHECK = "Something was left for you; it is in a note above (from the owner's main conversation, from another project, from a sub-session of yours, or from the harness about one). Act on it as that note says. What the owner should hear of it, say in your reply: a message for them, what came of a report. A question of a sub-session is for you: answer it with task_message, or ask the owner here first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact).";
+const SPACE_CHECK = "Something was left for you; it is in a note above (from the owner's main conversation, from another project, from a sub-session of yours, or from the harness about one). Act on it as that note says. What the owner should hear of it, say in your reply: a message for them, what came of a report. For task-activity, skip progress; an update may hold a question. Use message_task to answer a question or pass a decision with its context_message_ids. When several results are here, tell them in one reply. If there is nothing to surface, end with NO_REPLY.";
 
 export class SubsessionWakes {
   /** Sessions with a sub-session mirror note in flight: one at a time (see takeMirrorNote). */
   private readonly mirrorInFlight = new Set<string>();
-  /** Sessions with a mirror wake turn queued: later rounds ride on it. */
+  /** Deferred project keys only. The activity notes themselves stay in the durable queue. */
+  private readonly deferredProjects = new Set<string>();
+
+  private catchUp(): void {
+    for (const key of [...this.deferredProjects]) {
+      this.deferredProjects.delete(key);
+      this.message(key);
+    }
+  }
+
   private readonly mirrorWakes: CoalescedWake;
   /** Sessions with a task-message wake turn queued. */
   private readonly messageWakes: CoalescedWake;
@@ -95,6 +105,7 @@ export class SubsessionWakes {
   private readonly unsubscribe: () => void;
 
   constructor(private readonly deps: SubsessionWakesDeps) {
+    if (deps.presence) deps.presence.onReturn = () => this.catchUp();
     this.mirrorWakes = new CoalescedWake((key, task) => this.deps.enqueue(key, task));
     this.messageWakes = new CoalescedWake((key, task) => this.deps.enqueue(key, task));
     this.retry = new KeyedBackoff(MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, (key) => {
@@ -152,6 +163,10 @@ export class SubsessionWakes {
    */
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey) || this.limitWaits.has(parentKey)) return;
+    if (isSpaceSessionKey(parentKey) && this.deps.presence?.away() && this.subsessions?.onlyProgress(parentKey)) {
+      this.deferredProjects.add(parentKey);
+      return;
+    }
     const prompt = formatTomoEvent("subsession-message", isSpaceSessionKey(parentKey) ? SPACE_CHECK :
       "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question is for you: answer it with task_message, or ask the owner first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
       { name: "check" });
@@ -302,6 +317,8 @@ export class SubsessionWakes {
 
   /** Drops the pending message-wake retry timers (Agent.stop). */
   stop(): void {
+    if (this.deps.presence) delete this.deps.presence.onReturn;
+    this.deferredProjects.clear();
     this.unsubscribe();
     this.limitWaits.clear();
     this.retry.stop();

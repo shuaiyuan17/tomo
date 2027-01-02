@@ -61,16 +61,16 @@ function done(activity: ToolActivity, once: boolean, t: T): string | undefined {
   }
 }
 
-function CancelledTask({ id }: { id: string }) {
+function CancelledTask({ id, row }: { id: string; row: ToolRow }) {
   const { t } = useTranslation("activity");
-  return t("row.cancelled", { task: taskName(useSubsessionById(id)?.title) });
+  return t("row.cancelled", { task: taskName(useSubsessionById(id)?.title ?? row.result?.outcome?.title) });
 }
 const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Whom a note went to, by name: the row's arrow says that it did. */
 function NoteTo({ row, activity, failed }: { row: ToolRow; activity: NoteActivity; failed: boolean }) {
   const { t } = useTranslation("activity");
   const env = useActivityEnv(), task = useSubsessionById(activity.kind === "task_message" ? activity.id : undefined);
-  const name = activity.kind === "main_notify" ? t("row.main") : activity.kind === "task_message" ? task?.title
+  const name = activity.kind === "main_notify" ? t("row.main") : activity.kind === "task_message" ? task?.title ?? row.result?.outcome?.title
     : projectName(row.result?.outcome?.to ?? { sessionId: activity.targetId, title: activity.target }, env);
   const unnamed = activity.kind === "task_message" ? taskName(undefined) : t("row.project");
   if (failed) return t("row.notTo", { name: name || unnamed });
@@ -88,7 +88,7 @@ function thing(row: ToolRow, env: ActivityEnv, t: T): ReactNode {
       return !!row.result && !row.result.isError && (activity.action === "done" || activity.action === "drop") ? <s className="decoration-muted-foreground/60">{title}</s> : title;
     }
     case "schedule_create": return activity.name;
-    case "task_cancel": return <CancelledTask id={activity.id} />;
+    case "task_cancel": return <CancelledTask id={activity.id} row={row} />;
     case "send_message": {
       if (activity.mode === "delegate") return activity.toOwner ? t("activity:card.delegateYou") : t("activity:row.delegate", { name: sendName(activity, env) });
       return activity.toOwner ? t("activity:row.toYou") : t("activity:row.to", { name: sendName(activity, env) });

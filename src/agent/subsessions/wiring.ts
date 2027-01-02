@@ -39,7 +39,7 @@ import { turnRan, type TurnOutcome } from "../turn-outcome.js";
 import type { TurnRunner } from "../turn-runner.js";
 import { createTaskCronLink } from "./cron-link.js";
 import type { TurnFailure } from "./failure.js";
-import { buildSubsessionPrompt } from "./prompt.js";
+import { buildSubsessionPrompt, buildProjectTaskPrompt } from "./prompt.js";
 import { PullRequestClient } from "./pull-request-client.js";
 import { PullRequestWatch } from "./pull-request-watch.js";
 import { SubsessionService } from "./service.js";
@@ -62,7 +62,7 @@ export interface SubsessionWiringDeps {
   /** A task's parent key, read where `taskScopeIsGroup` reads it (this wiring's `service`), so the two never disagree. */
   parentKeyOf: (taskKey: string) => string | undefined;
   /** TurnOrigins.of. */
-  turnOrigin: (key: string) => string | undefined;
+  turnOrigin: NonNullable<SubsessionServiceDeps["turnOrigin"]>;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;
   /** Say `text` in a space's feed (SpaceFeed.post): recorded, then pushed. */
@@ -163,7 +163,8 @@ export class SubsessionWiring {
     const groupScope = this.deps.taskScopeIsGroup(key);
     const parent = groupScope ? this.deps.parentKeyOf(key) : undefined;
     return {
-      staticPrompt: buildSubsessionPrompt({
+      staticPrompt: service?.byKey(key)?.projectTask && isSpaceSessionKey(service.parentKeyOf(key) ?? "")
+        ? buildProjectTaskPrompt(nonce) : buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
         envelopeNonce: nonce,

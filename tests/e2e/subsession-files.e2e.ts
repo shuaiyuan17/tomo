@@ -70,7 +70,7 @@ it("opens a report's files: a picture in the viewer, text and a PDF in the previ
 
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
-  const shown = rail().getByRole("region", { name: "Report 2", exact: true }).getByTestId("subsession-attachments");
+  const shown = rail().getByTestId("subsession-result").filter({ hasText: "Plan B is cheaper." }).getByTestId("subsession-attachments");
   await browserExpect(shown.locator("[data-file-card]")).toHaveCount(3);
 
   await shown.getByRole("button", { name: "Open image" }).click();
@@ -100,10 +100,7 @@ it("opens a report's files: a picture in the viewer, text and a PDF in the previ
   await shown.locator("[data-file-card]").filter({ hasText: "数据.zip" }).getByRole("button", { name: "Download 数据.zip" }).last().click();
   expect(readFileSync((await (await download).path())!, "utf8")).toBe("zipped");
 
-  // The report it replaced keeps its own file: it opens at the foot of the page.
-  await rail().getByRole("button", { name: "1 earlier report" }).click();
-  await rail().getByRole("button", { name: /^Report 1/ }).click();
-  await rail().getByTestId("subsession-earlier-report").getByRole("button", { name: "Preview first.md" }).click();
+  await rail().getByTestId("subsession-result").filter({ hasText: "First pass." }).getByRole("button", { name: "Preview first.md" }).click();
   await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("First");
 });
 

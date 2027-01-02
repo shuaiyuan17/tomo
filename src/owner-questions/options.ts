@@ -91,9 +91,9 @@ export function pickedAnswer(id: number, question: string, { options }: Choices,
   return { id, question: clip(plainLine(question), QUESTION_MAX), options: [index], labels: [options[index]?.label ?? ""] };
 }
 
-/** The owner's message once it is a pick, for the model. `task`: the sub-session it was asked for. */
-export function pickedLine({ question, options, labels }: PickedAnswer, task?: string): string {
+/** The owner's message once it is a pick, for the model. `task`: the sub-session it was asked for, and `tool`, what passes the answer on to it. */
+export function pickedLine({ question, options, labels }: PickedAnswer, task?: { id: string; tool: string }): string {
   return `[The owner picked option ${(options[0] ?? 0) + 1}, ${quoted(labels[0] ?? "")}, as their answer to the question ${quoted(question)}.`
     + " They chose it, they did not type it: the label is what they said, and only about that question."
-    + `${task === undefined ? "" : ` It was asked for sub-session ${task}, which still waits: pass the answer on with task_message.`}]`;
+    + `${task === undefined ? "" : ` It was asked for sub-session ${task.id}, which still waits: pass the answer on with ${task.tool}.`}]`;
 }

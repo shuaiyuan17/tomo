@@ -306,7 +306,7 @@ export class TableUpkeep {
       if (task.status === "archived") this.removeScratch(task, table.tasks);
       // A finished task still owing an answer stays (archived, it could never
       // give it), as does one whose report note is unread (the note points to
-      // task_status for the rest).
+      // task_progress for the rest).
       if (this.host.reports.reportNotePending(task) || this.host.reports.earlierReportPending(task)) continue;
       // Nor while a message it handed over is unread: restart recovery finds
       // the session to wake through its tasks' records.

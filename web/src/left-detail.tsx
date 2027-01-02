@@ -114,7 +114,7 @@ function NoteDetail({ row, activity }: { row: ToolRow; activity: NoteActivity })
   const { t } = useTranslation("activity");
   const delivery = row.result?.outcome?.delivery;
   return <>
-    <Prose truncated={activity.textTruncated}>{activity.text}</Prose>
+    {activity.text && <Prose truncated={activity.textTruncated}>{activity.text}</Prose>}
     {delivery === "queued" && <Small>{t("card.noteQueued")}</Small>}
     {delivery === "released" && <Small>{t("card.noteReleased")}</Small>}
   </>;
@@ -122,7 +122,7 @@ function NoteDetail({ row, activity }: { row: ToolRow; activity: NoteActivity })
 function SpawnDetail({ row, activity }: { row: ToolRow; activity: Extract<ToolActivity, { kind: "task_spawn" }> }) {
   const id = row.result?.outcome?.id, task = useSubsessionById(id);
   return <>
-    <Prose truncated={activity.briefTruncated}>{activity.brief}</Prose>
+    {activity.brief && <Prose truncated={activity.briefTruncated}>{activity.brief}</Prose>}
     <p className="m-0 flex"><ModelBadge model={task?.model ?? activity.model} className="ml-0" /></p>
   </>;
 }

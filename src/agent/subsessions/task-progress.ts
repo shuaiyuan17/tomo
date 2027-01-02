@@ -1,8 +1,9 @@
 /**
- * What a task writes on its own record as it works: task_update, task_plan
+ * What a task writes on its own record as it works: task_progress
  * and task_checkpoint. Each is one write under the table's lock, and a change
  * counts as progress in the turn's tally. Nothing is kept here.
  */
+import type { ProgressSnapshot } from "./types.js";
 import { type SubsessionStore } from "./store.js";
 import { CHECKPOINT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, STEP_RESULT_MAX, joinedLine, oneLine, standingPlan, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
 import type { PlanOutcome } from "./service-types.js";
@@ -23,7 +24,7 @@ export class TaskProgress {
   private get store(): SubsessionStore { return this.deps.store; }
 
   /**
-   * task_update: a decision or change the owner should know about (a choice
+   * task_progress: a decision or change the owner should know about (a choice
    * and why, a finding that changes the plan, scope, blocked or unblocked),
    * kept with its time. Lines are joined into one, so a reason written on the
    * next line is kept. The same line twice in a row is kept once. Counts as
@@ -47,7 +48,7 @@ export class TaskProgress {
   }
 
   /**
-   * task_plan: replace the steps ahead and file those done with results (any
+   * task_progress: replace the steps ahead and file those done with results (any
    * change counts as progress). Dropping, rewording or reordering a step ahead
    * needs a `reason`, filed as a plan-change update (else `reason_required`,
    * nothing written); steps left when the task finished are not ahead, and
@@ -115,6 +116,39 @@ export class TaskProgress {
     if (refused) return { ok: false, error: "reason_required", missing };
     if (changed) this.host.tallyOf(record.id).progressChanged = true;
     return { ok: true, record: updated };
+  }
+
+  /** One durable write for the model snapshot and the projections used by existing clients. */
+  replace(key: string, input: ProgressSnapshot): SubsessionRecord | undefined {
+    const record = this.store.byKey(key);
+    if (!record) return undefined;
+    let changed = false;
+    const at = this.host.now();
+    const updated = this.store.update(record.id, r => {
+      const previous = r.stepProgress;
+      const decisions = [...(previous?.decisions ?? [])];
+      for (const d of input.decisions) {
+        if (decisions.some(old => old.what === d.what && old.why === d.why)) continue;
+        decisions.push(d);
+        (r.updates ??= []).push({ at, text: joinedLine(`${d.what} — ${d.why}`, PROGRESS_TEXT_MAX) });
+      }
+      const steps = input.steps;
+      if (JSON.stringify(previous) === JSON.stringify({ steps, decisions })) return;
+      changed = true;
+      const doneAt = new Map(previous?.steps.filter(s => s.status === "done").map((s, i) => [s.id, r.doneSteps?.[i]?.at]));
+      r.stepProgress = { steps, decisions };
+      r.lastActivityAt = at;
+      r.plan = steps.flatMap((s): SubsessionPlanStep[] => s.status === "done" ? [] : [{
+        text: s.label, status: s.status === "active" ? "in_progress" : s.status === "skipped" ? "left" : "pending",
+      }]);
+      r.doneSteps = steps.filter(s => s.status === "done").map(s => ({
+        at: doneAt.get(s.id) ?? at, text: s.label, ...(s.note ? { result: s.note } : {}),
+      }));
+      r.stepsDone = r.doneSteps.length;
+      if (r.status === "finished") r.planRenewed = true;
+    });
+    if (changed) this.host.tallyOf(record.id).progressChanged = true;
+    return updated;
   }
 
   checkpoint(key: string, summary: string): SubsessionRecord | undefined {

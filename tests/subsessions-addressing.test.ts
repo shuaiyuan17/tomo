@@ -548,7 +548,7 @@ describe("/s commands", () => {
     h.service.stop();
   });
 
-  it("the owning session's task_status shows the brief and the owner's words beside the report, to check one against the other", async () => {
+  it("the owning session's task_progress shows the brief and the owner's words beside the report, to check one against the other", async () => {
     const { formatTaskDetail } = await import("../src/mcp/subsession-tools.js");
     const h = harness(({ prompt, key }) => {
       if (prompt.includes("subsession-start")) h.service.finish(key, "Fixed the flaky test.");

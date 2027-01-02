@@ -12,7 +12,7 @@ import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } 
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags, extractAttachments, hasAttachmentTag, trimBlock } from "../text-utils.js";
-import { isPeerWakeNote, isProjectAskNote, isProjectMessageNote, isProjectReplyNote, isReportNote, isTaskEndedNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
+import { isPeerWakeNote, isProjectAskNote, isProjectMessageNote, isProjectReplyNote, isReportNote, isTaskEndedNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type NoteKind, type SpeakKind } from "./notes.js";
 import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
 import { CONVERSATION_TEXT_MAX, isOwnerInput, pushConversation } from "./record-helpers.js";
@@ -20,6 +20,7 @@ import { truncate } from "../../truncate.js";
 import { choicesForModel, type Choices } from "../../owner-questions/options.js";
 import { isGroupSessionKey } from "../../sessions/keys.js";
 import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
+import { scopeTools } from "./scope-tools.js";
 import { NotifyWakeLimiter } from "./notify-wake.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight, type TurnTally } from "./turn-plan.js";
@@ -59,8 +60,8 @@ export class TaskSpeech {
   });
 
   /** A message sent as unprompted news, whatever the turn carries (no tool calls this; task_reply picks the kind). */
-  async notify(key: string, text: string): Promise<SpeakResult> {
-    return this.speak(key, "notify", text);
+  async notify(key: string, text: string, news: "notify" | "update" = "notify"): Promise<SpeakResult> {
+    return this.speak(key, news, text);
   }
 
   /**
@@ -68,9 +69,9 @@ export class TaskSpeech {
    * otherwise unprompted news. That decides only the note's heading and whether
    * a panel answer stays in the panel.
    */
-  async reply(key: string, text: string): Promise<SpeakResult> {
+  async reply(key: string, text: string, news: "notify" | "update" = "notify"): Promise<SpeakResult> {
     const record = this.host.safeByKey(key);
-    return this.speak(key, record && this.answersOwner(record) ? "reply" : "notify", text);
+    return this.speak(key, record && this.answersOwner(record) ? "reply" : news, text);
   }
 
   /** task_ask: sent first, then the task waits for the answer; a failed send leaves the status unchanged. */
@@ -124,7 +125,7 @@ export class TaskSpeech {
     return { ...result, waiting: true };
   }
 
-  speak(key: string, kind: SpeakKind, text: string): SpeakResult {
+  speak(key: string, kind: NoteKind, text: string): SpeakResult {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
@@ -138,8 +139,8 @@ export class TaskSpeech {
     }
     // An answer to the owner's message from the web task panel stays there.
     // Not one with a file: the panel shows text only, so the main session sends it.
-    const via = (kind === "reply" || kind === "fallback") && !carriesAttachment(body) && this.answersPanel(record) ? "panel" : "main";
-    return via === "panel" ? this.keepInPanel(record, kind, body) : this.handToMain(record, kind, body);
+    if ((kind === "reply" || kind === "fallback") && !carriesAttachment(body) && this.answersPanel(record)) return this.keepInPanel(record, kind, body);
+    return this.handToMain(record, kind, body);
   }
 
   /** Did the owner write every owner input of this turn in the panel? Only then does the answer stay there. */
@@ -210,7 +211,7 @@ export class TaskSpeech {
    * runs right after the save with no await; if it declines, the note goes.
    * `bare`: the question without its options, for the task's conversation: its page shows those as rows.
    */
-  private handToMain(record: SubsessionRecord, kind: SpeakKind, body: string, commit?: (name: string, at: number) => boolean, bare?: string): SpeakResult {
+  private handToMain(record: SubsessionRecord, kind: NoteKind, body: string, commit?: (name: string, at: number) => boolean, bare?: string): SpeakResult {
     const at = this.host.now();
     // The inputs the turn answers name it too: the same words answering
     // another message are another message.
@@ -284,14 +285,15 @@ export class TaskSpeech {
     this.markDelivery(record.id, body, true);
     if (kind !== "fallback") this.host.tallyOf(record.id).spoke = true;
     if (!already) {
-      // The note is the durable copy; the record's log is for task_status and
+      // The note is the durable copy; the record's log is for task_progress and
       // the panel (marked so the mirror does not show it twice).
       this.host.safely(() => this.store.update(record.id, (r) => {
-        r.sent.push({ at, kind, text: body, via: "main" });
-        pushConversation(r, { at, from: "task", kind, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
+        const said = kind === "update" ? "notify" : kind;
+        r.sent.push({ at, kind: said, text: body, via: "main" });
+        pushConversation(r, { at, from: "task", kind: said, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
-    if (kind === "notify") {
+    if (kind === "notify" && !record.projectTask) {
       // The same message again (a retried turn): no new note, and it keeps the
       // wake it had (held, or the one already sent and its retries).
       const heldUntil = already ? this.notifyWakes.heldAt(record.id, matched ?? name) : this.notifyWakes.wake(record, name);
@@ -346,7 +348,7 @@ export class TaskSpeech {
         truncate(ask.text, REPORT_NOTE_EXCERPT),
         "",
         picked ? "The owner picked an option, and the sub-session has been told which. Don't ask them, and don't pass the pick on."
-          : "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
+          : `Don't put it to the owner now. If you already did and they answer, you may still pass it on with ${scopeTools(record.parentKey).message}, as information.`,
       ].join("\n")), { name: `${record.id}:retract-${ask.at}` }));
       // Soon, not with whatever turn comes next: the session may be about to ask.
       this.wakeForMessages(record.parentKey);

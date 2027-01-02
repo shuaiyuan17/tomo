@@ -41,7 +41,7 @@ export function validateAgentModel(model: string): string | null {
 }
 
 /** What task_spawn gives. */
-export interface SpawnInput { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string; readOnly?: boolean }
+export interface SpawnInput { projectTask?: CreateTaskInput["projectTask"]; title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string; readOnly?: boolean }
 
 export class SpawnAdmission {
   constructor(private readonly host: ServiceHost) {}
@@ -123,6 +123,7 @@ export class SpawnAdmission {
       ok: true,
       create: {
         parentKey, title: input.title, brief: input.brief,
+        ...(input.projectTask ? { projectTask: input.projectTask } : {}),
         ...(input.quote ? { quote: isGroupSessionKey(parentKey) ? input.quote : markPicks(this.ownerSaid(parentKey), input.quote).quotes } : {}),
         ...this.originOf(parentKey),
         ...(input.model ? { model: input.model.trim() } : {}),
@@ -136,7 +137,7 @@ export class SpawnAdmission {
   /** Who hears of the new task's end beside its project: the conversation whose message this turn of the project's was woken by. Never the task's own parent. */
   private originOf(parentKey: string): { origin?: string } {
     if (!isSpaceSessionKey(parentKey)) return {};
-    const origin = this.deps.turnOrigin?.(parentKey);
+    const origin = this.deps.turnOrigin?.(parentKey)?.key;
     return origin !== undefined && origin !== parentKey ? { origin } : {};
   }
 

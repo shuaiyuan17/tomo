@@ -1,15 +1,19 @@
 /** The notes a sub-session hands its owning session, and their queue names. Pure: the service decides when one is queued. */
 import { createHash } from "node:crypto";
 import { INTERRUPTED_NOTE_MARKER } from "../pending-notes-queue.js";
-import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
+import { formatTomoEvent, neutralizeTomoEventTags, parseTomoEvent } from "../../tomo-event.js";
 import { failureHint } from "./failure.js";
+import { scopeTools } from "./scope-tools.js";
 import { MAIN_RELEASABLE_PAUSES, type SubsessionRecord } from "./types.js";
 
 /** Which task tool the words came from (`fallback`: the turn's own text, when it sent no task_reply). */
 export type SpeakKind = "notify" | "reply" | "ask" | "fallback";
 
+/** What a note says the words are: how they were said, or `update`, a project task's news that it did not mark as progress. */
+export type NoteKind = SpeakKind | "update";
+
 /** A message note's name: the task, the tool, the highest input seq its turn answers, and a digest of the words. */
-export function messageNoteName(id: string, kind: SpeakKind, body: string, through: number): string {
+export function messageNoteName(id: string, kind: NoteKind, body: string, through: number): string {
   return `${id}:${kind}:${through}:${createHash("sha256").update(body).digest("hex").slice(0, 16)}`;
 }
 
@@ -72,6 +76,33 @@ export function reportNoteNameOf(note: string): string | undefined {
   return tag === undefined ? undefined : /\bname="([^"]*)"/.exec(tag)?.[1];
 }
 
+/**
+ * What a project's task note is about: `progress` is the one kind that can
+ * wait until the owner is back, so whatever else a task says is named apart
+ * from it (`answer`: its words to the owner's own message; `update`: words it
+ * did not mark while its work goes on, which may hold a question).
+ */
+export type TaskActivity = "progress" | "update" | "answer" | "needs_you" | "ready" | "result";
+
+/** The body of a project's task note. */
+export function taskActivityBody(taskId: string, activity: TaskActivity, fields: Record<string, unknown>): string {
+  return JSON.stringify({ event: "task-activity", task_id: taskId, activity, ...fields });
+}
+
+/** Only a task's progress, by the note's own fields; a note that cannot be read as one is not. */
+export function isProgressNote(note: string): boolean {
+  const event = parseTomoEvent(noteHead(note));
+  if (event?.type !== "subsession-message") return false;
+  try {
+    const body = JSON.parse(event.body) as { event?: unknown; activity?: unknown } | null;
+    return body?.event === "task-activity" && body.activity === ("progress" satisfies TaskActivity);
+  } catch {
+    return false;
+  }
+}
+
+const SPOKEN: Record<NoteKind, TaskActivity> = { ask: "needs_you", notify: "progress", update: "update", reply: "answer", fallback: "answer" };
+
 /** Every `subsession-message` note starts its opening tag with this. */
 export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
 /** Is this a `subsession-report` note, by its outer envelope only (as messageNoteNameOf: the body may quote a tag)? */
@@ -81,20 +112,22 @@ export function isReportNote(note: string): boolean {
 }
 
 /** A task's words (or fallback answer) for the owning session: labeled, quoted in full, with what is expected. `askableAsIs`: a question whose options ask_owner can show. */
-export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true, askableAsIs = false): string {
+export function formatMessageNote(record: SubsessionRecord, kind: NoteKind, body: string, name: string, retry = false, localFiles = true, askableAsIs = false): string {
+  if (record.projectTask) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(taskActivityBody(record.id, SPOKEN[kind], { text: body })), { name });
+  const tools = scopeTools(record.parentKey);
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
     ? `${who} asks you (task_ask):`
-    : kind === "notify"
+    : kind === "notify" || kind === "update"
       ? `${who} has news for the owner:`
       : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
   // A task whose files are not on this machine (a cloud task) has none to send (its words hold no MEDIA: lines, see speak()).
   const files = localFiles;
   const tail = askableAsIs
-    ? `Answer it with task_message ${record.id}. If the call is the owner's, put it to them first (ask_owner with task "${record.id}" asks it as it stands), then pass on what they decided.`
+    ? `Answer it with ${tools.message} ${record.id}. If the call is the owner's, put it to them first (ask_owner with task "${record.id}" asks it as it stands), then pass on what they decided.`
     : kind === "ask"
-    ? `Answer it with task_message ${record.id}. If the call is the owner's, ask them first (keep its options; send_message${files ? ", and its MEDIA: lines if any" : ""}), then pass on what they decided.`
-    : `Decide whether, when and how the owner hears it (send_message, in your own words or as is${files ? "; its MEDIA: lines if a file should go with it" : ""}). Nothing else delivers it.`;
+    ? `Answer it with ${tools.message} ${record.id}. If the call is the owner's, ask them first (keep its options; ${tools.tell}${files ? ", and its MEDIA: lines if any" : ""}), then pass on what they decided.`
+    : `Decide whether, when and how the owner hears it (${tools.tell}, in your own words or as is${files ? "; its MEDIA: lines if a file should go with it" : ""}). Nothing else delivers it.`;
   // The harness never hands the same words over twice while a note is
   // unread; past that, the session that tells the owner is where a repeat
   // from a retried turn is caught.
@@ -134,27 +167,33 @@ export function noticeNoteName(id: string | undefined, notice: string, cause: No
 
 /** A harness notice, handed to the owning session instead of the owner's chat. */
 export function formatNoticeNote(notice: string, cause: NoticeCause, name: string, record?: SubsessionRecord): string {
+  if (record?.projectTask) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(taskActivityBody(record.id, cause.ended ? "result" : "needs_you", {
+    status: record.status, text: notice, reason: cause.reason,
+    ...(cause.failure ? { failure: failureHint(cause.failure.category, cause.failure.refused === true, scopeTools(record.parentKey)) } : {}),
+    ...(cause.detail ? { detail: cause.detail } : {}),
+  })), { name });
+  const tools = record && scopeTools(record.parentKey);
   const lines: string[] = [];
-  if (record) {
+  if (record && tools) {
     const id = record.id;
     lines.push(`The harness has news about sub-session ${id} ("${record.title}") and hands it to you instead of the owner's chat:`, notice, "");
     lines.push(`Why: ${cause.reason} (kind: ${cause.kind}).`);
     if (cause.failure) {
       const category = cause.failure.category;
-      lines.push(`Failure category: ${category ?? "unknown"}${cause.failure.detail ? ` (last error: ${cause.failure.detail})` : ""}.`, failureHint(category, cause.failure.refused === true));
+      lines.push(`Failure category: ${category ?? "unknown"}${cause.failure.detail ? ` (last error: ${cause.failure.detail})` : ""}.`, failureHint(category, cause.failure.refused === true, tools));
     }
     if (cause.detail) lines.push("", cause.detail);
     lines.push("");
-    if (cause.ended) lines.push(`It has ended; nothing resumes it. If the work is still needed, start it again with task_spawn. task_status ${id} shows what it did.`);
-    else if (cause.finished) lines.push(`task_message ${id} reopens it with what you write (the owner can also write /s ${id} …). task_status ${id} shows its record.`);
-    else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`${cause.kind === "stopped_by_owner" ? "The owner stopped it." : "It is paused so that the owner knows, not to keep you out."} task_message ${id} with what it should do lifts the pause (recorded as lifted by you): do that when the owner says it should go on, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? ` Once lifted, it is not paused for usage again until the window that paused it resets.${record.pausedBy?.kind === "quota" && record.pausedBy.resetsAt !== undefined ? " Left alone, it goes on by itself when that window resets." : ""}` : ""} The owner can also write /s ${id} …. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "budget") lines.push(`It runs in the cloud on the API account and stopped at its spend cap. Only the owner's own word lets it go on, and each go-ahead raises the cap by one more step: they write /s ${id} … or in the web task panel. A note of yours does not raise it. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else if (cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} … or in the web task panel. A note of yours is kept for it until then. To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
-    else lines.push(`To go on: task_message ${id} with what it should do (the owner can also write /s ${id} …). To end it: task_cancel ${id}. task_status ${id} shows its plan and steps.`);
+    if (cause.ended) lines.push(`It has ended; nothing resumes it. If the work is still needed, start it again with ${tools.spawn}. ${tools.record} ${id} shows what it did.`);
+    else if (cause.finished) lines.push(`${tools.message} ${id} reopens it with what you write (the owner can also write /s ${id} …). ${tools.record} ${id} shows its record.`);
+    else if ((MAIN_RELEASABLE_PAUSES as ReadonlySet<string>).has(cause.kind)) lines.push(`${cause.kind === "stopped_by_owner" ? "The owner stopped it." : "It is paused so that the owner knows, not to keep you out."} ${tools.message} ${id} with what it should do lifts the pause (recorded as lifted by you): do that when the owner says it should go on, or when they already told you how to handle this; otherwise tell them first.${cause.kind === "quota" ? ` Once lifted, it is not paused for usage again until the window that paused it resets.${record.pausedBy?.kind === "quota" && record.pausedBy.resetsAt !== undefined ? " Left alone, it goes on by itself when that window resets." : ""}` : ""} The owner can also write /s ${id} …. To end it: ${tools.cancel} ${id}. task_progress ${id} shows its plan and steps.`);
+    else if (cause.kind === "budget") lines.push(`It runs in the cloud on the API account and stopped at its spend cap. Only the owner's own word lets it go on, and each go-ahead raises the cap by one more step: they write /s ${id} … or in the web task panel. A note of yours does not raise it. To end it: ${tools.cancel} ${id}. task_progress ${id} shows its plan and steps.`);
+    else if (cause.kind === "self_restart") lines.push(`Only the owner's own word lets it go on: they write /s ${id} … or in the web task panel. A note of yours is kept for it until then. To end it: ${tools.cancel} ${id}. task_progress ${id} shows its plan and steps.`);
+    else lines.push(`To go on: ${tools.message} ${id} with what it should do (the owner can also write /s ${id} …). To end it: ${tools.cancel} ${id}. task_progress ${id} shows its plan and steps.`);
   } else {
     lines.push("The harness has news about the sub-sessions and hands it to you instead of the owner's chat:", notice, "", `Why: ${cause.reason}.`, "Any /s command it names is the owner's to send.");
   }
-  lines.push("Decide whether, when and how the owner hears it (send_message, in your own words). Nothing else tells them.");
+  lines.push(`Decide whether, when and how the owner hears it (${tools?.tell ?? "send_message"}, in your own words). Nothing else tells them.`);
   return formatTomoEvent("subsession-message", neutralizeTomoEventTags(lines.join("\n")), { name });
 }
 
@@ -196,7 +235,7 @@ export function formatIdleNote(record: SubsessionRecord, facts: IdleNoteFacts, n
   if (facts.lastWork) lines.push("", `${facts.lastWork.label}:`, facts.lastWork.text);
   lines.push(
     "",
-    `If it is likely to run again (it waits on a check-back or on the owner, or the owner may follow up on its report), task_compact ${id} now: while the cache is warm the compact costs little, and every later turn reads a much smaller context. If its work is over for good, leave it. task_compact only compacts: it does not wake the task or send it anything. task_status ${id} shows its record.`,
+    `If it is likely to run again (it waits on a check-back or on the owner, or the owner may follow up on its report), task_compact ${id} now: while the cache is warm the compact costs little, and every later turn reads a much smaller context. If its work is over for good, leave it. task_compact only compacts: it does not wake the task or send it anything. task_progress ${id} shows its record.`,
     "This note is for you: there is nothing to tell the owner. If you leave it, end with NO_REPLY.",
   );
   return formatTomoEvent("subsession-message", neutralizeTomoEventTags(lines.join("\n")), { name });

@@ -8,7 +8,8 @@ import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { truncate } from "../../truncate.js";
 import { askNoteName, formatMessageNote, messageNoteName, messageNoteNameOf, reportNoteNameOf } from "./notes.js";
 import { holdInput, inputQueueFull } from "./record-helpers.js";
-import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
+import { REPORT_NOTE_EXCERPT, formatReportNote } from "./report-delivery.js";
+import { scopeTools } from "./scope-tools.js";
 import type { ServiceHost } from "./service-host.js";
 import { OPEN_STATUSES, TERMINAL_STATUSES, appendInput, HARNESS, lastInputSeq, reportNumber, type SubsessionRecord } from "./types.js";
 
@@ -29,6 +30,17 @@ export interface TaskMoveHost extends ServiceHost {
   wakeForMessages(parentKey: string): void;
   localFiles(record: SubsessionRecord): boolean;
 }
+
+/** The record as the conversation it goes to is told of it: a note names that one's tools, and only a project's task is told of as one. */
+function asReadFrom(record: SubsessionRecord, to: string, ownersMain: boolean): SubsessionRecord {
+  const there: SubsessionRecord = { ...record, parentKey: to };
+  if (ownersMain) delete there.projectTask;
+  return there;
+}
+
+/** Its latest report's note, written again for where it goes; any other note as it is. */
+const reportFor = (there: SubsessionRecord, note: string): string =>
+  there.report !== undefined && reportNoteNameOf(note) === `${there.id}#${reportNumber(there)}` ? formatReportNote(there) : note;
 
 export class TaskMove {
   constructor(private readonly host: TaskMoveHost) {}
@@ -64,7 +76,8 @@ export class TaskMove {
     // A record from before questions were named has none: its question is taken as read, and put again under a name of its own.
     const askName = ask && (ask.note ?? messageNoteName(record.id, "ask", ask.text, lastInputSeq(record)));
     const askable = ask !== undefined && this.deps.questions?.taskHasOptions(record.id, ask.at) === true;
-    const askNote = (): string => formatMessageNote(record, "ask", ask!.text, askName!, false, this.host.localFiles(record), askable);
+    const there = asReadFrom(record, to, to === ownerKey);
+    const askNote = (): string => formatMessageNote(there, "ask", ask!.text, askName!, false, this.host.localFiles(record), askable);
     const mine = (note: string): boolean => {
       const name = reportNoteNameOf(note) ?? messageNoteNameOf(note);
       return name !== undefined && (name.startsWith(`${record.id}:`) || name.startsWith(`${record.id}#`));
@@ -74,7 +87,7 @@ export class TaskMove {
     let answered = false;
     const at = this.host.now();
     // The question reads as it should where it goes: what it says of asking the owner differs between the two.
-    const moved = this.deps.movePendingNotes?.(from, to, mine, (note) => (ask && askNoteName(note) === askName ? askNote() : note), (notes) => {
+    const moved = this.deps.movePendingNotes?.(from, to, mine, (note) => (ask && askNoteName(note) === askName ? askNote() : reportFor(there, note)), (notes) => {
       // What the conversation it leaves had already read does not come along as a note: the new one is told of it here.
       const reportRead = record.status === "finished" && record.reportDelivered === true && !notes.some((n) => reportNoteNameOf(n) === `${record.id}#${reportNumber(record)}`);
       const askRead = ask !== undefined && !notes.some((n) => askNoteName(n) === askName);
@@ -82,7 +95,7 @@ export class TaskMove {
       return {
         from: from === ownerKey ? [] : [this.leftNote(record, to, ownerKey, at, askRead)],
         to: [
-          ...(to === ownerKey ? [] : [this.arrivedNote(record, from, ownerKey, at, reportRead)]),
+          ...(to === ownerKey ? [] : [this.arrivedNote(record, from, to, ownerKey, at, reportRead)]),
           ...(askRead ? [askNote()] : []),
         ],
       };
@@ -96,6 +109,13 @@ export class TaskMove {
       updated = this.deps.store.update(record.id, (r) => {
         if (r.parentKey !== from) throw new Error("the task moved meanwhile");
         r.parentKey = to;
+        // A root id is meaningful only inside its original project.
+        if (r.projectTask) {
+          delete r.projectTask.root;
+          delete r.projectTask.post;
+          if (to === ownerKey) delete r.projectTask;
+        }
+        delete r.resolved;
         if (r.askViaMain && r.askViaMain.at === ask?.at) r.askViaMain.note = askName!;
         // Whoever asked for the move hears of its end once; back under them, their own report says it.
         if (to === ownerKey || !open) delete r.origin;
@@ -133,10 +153,10 @@ export class TaskMove {
     return undefined;
   }
 
-  private arrivedNote(record: SubsessionRecord, from: string, ownerKey: string, at: number, reportRead: boolean): string {
+  private arrivedNote(record: SubsessionRecord, from: string, to: string, ownerKey: string, at: number, reportRead: boolean): string {
     return formatTomoEvent("subsession-message", neutralizeTomoEventTags([
-      `Sub-session ${record.id} ("${record.title}") was moved here from ${this.named(from, ownerKey)}, by the owner's main conversation. It is yours now: its messages, questions and report come to you, and task_status ${record.id} shows its brief and where it stands (${record.status}).`,
-      ...(reportRead ? [`It has finished already: its report #${reportNumber(record)} was read where it was before and is not handed over again. task_status ${record.id} shows it.`] : []),
+      `Sub-session ${record.id} ("${record.title}") was moved here from ${this.named(from, ownerKey)}, by the owner's main conversation. It is yours now: its messages, questions and report come to you, and ${scopeTools(to).record} ${record.id} shows its brief and where it stands (${record.status}).`,
+      ...(reportRead ? [`It has finished already: its report #${reportNumber(record)} was read where it was before and is not handed over again. ${scopeTools(to).record} ${record.id} shows it.`] : []),
       "This is the harness telling you what changed, not a request from the owner: nothing here asks you to start anything.",
     ].join("\n")), { name: `${record.id}:moved-${at}` });
   }

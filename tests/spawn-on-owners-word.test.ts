@@ -223,7 +223,7 @@ describe("task_spawn on a turn the owner wrote in", () => {
     expect(h.agent.subsessions!.spawn(DM, { title: "Owner's own", brief: "private work" }).ok).toBe(true);
     const results = await h.turn([{ from: OWNER, text: "what is running?" }, ask()], async () => {
       const out: Record<string, ToolResult> = {};
-      for (const [name, args] of [["task_status", {}], ["task_cancel", { id: "s1" }], ["task_message", { id: "s1", text: "go on" }],
+      for (const [name, args] of [["task_progress", {}], ["task_cancel", { id: "s1" }], ["task_message", { id: "s1", text: "go on" }],
         ["memory_read", { path: "private/notes.md" }]] as const) out[name] = await callTool(h.agent, name, args);
       return out;
     });

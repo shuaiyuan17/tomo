@@ -50,6 +50,15 @@ async function finishedTask(h: SubsessionHarness, parentKey = "dm:owner") {
 }
 
 describe("idle reminder (subsessions.idleCompact)", () => {
+  it("does not ask a project coordinator to use the unavailable task_compact tool", async () => {
+    const h = harness(bigTurn(312_000), {}, { deps: { projectOf: () => ({ title: "Release" }) } });
+    await finishedTask(h, "space:c1");
+    h.clock = T0 + 55 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h, "space:c1")).toEqual([]);
+    expect(h.service.nextIdleCheckAt).toBeUndefined();
+  });
+
   it("tells the owning session once, at idleMinutes, while the cache is still warm", async () => {
     const h = harness(bigTurn(312_000));
     const t = await finishedTask(h);
@@ -311,7 +320,7 @@ describe("task_compact", () => {
     h.clock = T0 + 58 * MIN;
     h.service.checkIdleTasks();
     expect(idleNotes(h)).toHaveLength(0);
-    const status = await call(owner, "task_status", { id: t.id });
+    const status = await call(owner, "task_progress", { id: t.id });
     expect(status.content[0].text).toContain("Compactions (newest last):");
     expect(status.content[0].text).toContain("asked by the main session (likely follow-up on the PR); context 312k → 40k tokens");
     // Nothing woke it: its next turn is the owner's, with the post-compact reminder.

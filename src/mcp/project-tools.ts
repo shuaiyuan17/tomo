@@ -100,7 +100,7 @@ export function buildProjectTools(scope: CallerScope): RuntimeTool[] {
         return textResult([
           `Moved ${moved.record.id} to ${target === scope.key ? "this conversation" : target}. It is ${moved.record.status}.`,
           ...(moved.notes > 0 ? [`${moved.notes} unread note${moved.notes === 1 ? "" : "s"} of it went along${target === scope.key ? ": you get them on your next turn" : ""}.`] : []),
-          ...(moved.report !== undefined ? [target === scope.key ? `Its report #${moved.report} was read in the project already and is not handed over again: task_status ${moved.record.id} shows it.` : `Its report #${moved.report}, which you have read, is not handed over again there.`] : []),
+          ...(moved.report !== undefined ? [target === scope.key ? `Its report #${moved.report} was read in the project already and is not handed over again: task_progress ${moved.record.id} shows it.` : `Its report #${moved.report}, which you have read, is not handed over again there.`] : []),
           ...(moved.ask !== undefined ? [target === scope.key ? "Its open question comes to you in a note on your next turn." : "Its open question is the project's to answer now: don't put it to the owner yourself. If you already did, tell them their answer goes to the project."] : []),
         ].join("\n"));
       },
@@ -117,7 +117,7 @@ export function mainNotifyTool(notes: Pick<ProjectNotes, "toMain">, projectKey: 
   return defineTool(
     "main_notify",
     [
-      "Leave the owner's main conversation (Tomo there) a note. It is Tomo you write to, not the owner: the owner reads this page, and `post` tells them here.",
+      "Leave the owner's main conversation (Tomo there) a note. It is Tomo you write to, not the owner: the owner reads this page, and `post_message` tells them here.",
       "",
       "Use it for what only the main conversation can do or should know: something this project hands back (a pull request that is ready, a release to make, an account or chat only it reaches), or a fact its own work depends on. What the owner can already read on this page needs no note; do not pass on your replies, your progress or a task's report.",
       "",

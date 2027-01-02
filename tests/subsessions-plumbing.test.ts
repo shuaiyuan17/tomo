@@ -228,8 +228,8 @@ describe("sub-session prompt", () => {
     // One tool speaks: an answer or unprompted news.
     expect(prompt).not.toContain("task_notify");
     expect(prompt).not.toMatch(/MEMORY\.md index|memory_write/);
-    expect(prompt).toContain("task_plan");
-    expect(prompt).not.toContain("task_progress");
+    expect(prompt).toContain("task_progress");
+    expect(prompt).not.toMatch(/task_plan|task_update|task_status/);
   });
 
   it("keeps progress out of task_reply, reminders included, and says subagents can't report for it", () => {
@@ -278,10 +278,10 @@ describe("sub-session tools", () => {
     const spawned = await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     expect(spawned.isError).toBeUndefined();
     expect(spawned.content[0].text).toContain("s1");
-    expect((await call(group, "task_status", {})).content[0].text).toBe("No sub-sessions.");
+    expect((await call(group, "task_progress", {})).content[0].text).toBe("No sub-sessions.");
     expect((await call(group, "task_cancel", { id: "s1" })).isError).toBe(true);
     expect((await call(group, "task_message", { id: "s1", text: "hi" })).isError).toBe(true);
-    expect((await call(owner, "task_status", { id: "s1" })).content[0].text).toContain("Mine");
+    expect((await call(owner, "task_progress", { id: "s1" })).content[0].text).toContain("Mine");
   });
 
   it("task_cancel marks a reason it was given as said, and its own default as not", async () => {
@@ -423,7 +423,7 @@ describe("sub-session tools", () => {
     expect(DELEGATION_NOTE).toMatch(/Quick one-off asks stay here/);
     // A task has no memory: only work that can be briefed self-contained goes; a quick ask that grows can go later.
     expect(DELEGATION_NOTE).toMatch(/one that turns out long midway can be handed off then, with where things stand/);
-    expect(DELEGATION_NOTE).toMatch(/check `task_status`: more work on an existing task goes to it with `task_message`, finished ones included/);
+    expect(DELEGATION_NOTE).toMatch(/check `task_progress`: more work on an existing task goes to it with `task_message`, finished ones included/);
     expect(DELEGATION_NOTE).toMatch(/connectors or external MCP servers stays here however long it runs/);
   });
 
@@ -475,16 +475,18 @@ describe("sub-session tools", () => {
     if (!created.ok) throw new Error(created.error);
     const self = buildTaskSelfTools({ service: () => svc, key: created.record.sessionKey });
     const other = buildTaskSelfTools({ service: () => svc, key: "task:s9" });
-    expect((await call(self as never, "task_update", { line: "halfway" })).isError).toBeUndefined();
-    expect(svc.get("s1")?.updates?.map((u) => u.text)).toEqual(["halfway"]);
-    expect((await call(other as never, "task_update", { line: "x" })).isError).toBe(true);
+    expect((await call(self as never, "task_progress", { steps: [], decisions: [{ what: "X", why: "Y" }] })).isError).toBeUndefined();
+    expect(svc.get("s1")?.updates?.map((u) => u.text)).toEqual(["X — Y"]);
+    expect((await call(other as never, "task_progress", { steps: [] })).isError).toBe(true);
   });
 
-  it("has no task_progress: what the task is doing now is its plan step in progress", () => {
+  it("exposes one progress tool alongside the independent recovery checkpoint", () => {
     const svc = service();
     const names = buildTaskSelfTools({ service: () => svc, key: "task:s1" }).map((t) => t.name);
-    expect(names).not.toContain("task_progress");
-    expect(SUBSESSION_SELF_TOOL_NAMES as readonly string[]).not.toContain("task_progress");
+    expect(names).toContain("task_progress");
+    expect(names).toContain("task_checkpoint");
+    expect(names).not.toContain("task_status");
+    expect(SUBSESSION_SELF_TOOL_NAMES as readonly string[]).toContain("task_progress");
   });
 
   it("reminds the task after a compact of its plan, the steps it already filed done, and its updates", () => {
@@ -510,98 +512,65 @@ describe("sub-session tools", () => {
     expect(reminder).toContain("Z: short\n");
   });
 
-  it("task_plan sets the steps ahead, files finished ones with their results, and allows one step in progress", async () => {
+  it("replaces the complete plan by stable ids and accumulates decisions once across retries", async () => {
     const svc = service();
     const created = svc.spawn("dm:owner", { title: "Mine", brief: "b" });
     if (!created.ok) throw new Error(created.error);
     const self = buildTaskSelfTools({ service: () => svc, key: created.record.sessionKey });
-    const steps = [{ step: "Read the code", status: "in_progress" }, { step: "Write tests" }];
-    expect((await call(self as never, "task_plan", { steps })).isError).toBeUndefined();
-    expect(svc.get("s1")?.plan).toEqual([{ text: "Read the code", status: "in_progress" }, { text: "Write tests", status: "pending" }]);
-    expect((await call(self as never, "task_plan", { steps: [{ step: "Write tests", status: "in_progress" }], done: [{ step: "Read the code", result: "found it" }] })).isError).toBeUndefined();
-    expect(svc.get("s1")?.plan).toEqual([{ text: "Write tests", status: "in_progress" }]);
-    expect(svc.get("s1")?.doneSteps).toEqual([{ at: expect.any(Number), text: "Read the code", result: "found it" }]);
-    const refused = await call(self as never, "task_plan", { steps: [{ step: "a", status: "in_progress" }, { step: "b", status: "in_progress" }] });
-    expect(refused.isError).toBe(true);
-    expect(svc.get("s1")?.plan).toHaveLength(1);
-    // A blank step is refused, not read as clearing the plan.
-    expect((await call(self as never, "task_plan", { steps: [{ step: "  " }], reason: "x" })).isError).toBe(true);
-    expect(svc.get("s1")?.plan).toHaveLength(1);
-    // Two steps alike are refused, saying how to tell them apart.
-    const twice = await call(self as never, "task_plan", { steps: [{ step: "Write tests" }, { step: "Write tests" }], reason: "x" });
-    expect(twice.isError).toBe(true);
-    expect(JSON.stringify(twice.content)).toContain("its own words");
-    expect(svc.get("s1")?.plan).toHaveLength(1);
-    // A step longer than the limit is cut, not refused.
-    expect((await call(self as never, "task_plan", { steps: [{ step: "Write tests", status: "in_progress" }, { step: "😀".repeat(200) }] })).isError).toBeUndefined();
-    expect(Array.from(svc.get("s1")!.plan![1].text)).toHaveLength(120);
-    await call(self as never, "task_plan", { steps: [{ step: "Write tests", status: "in_progress" }], reason: "dropped the emoji step" });
-    const detail = (await call(self as never, "task_status", {})).content[0].text;
-    expect(detail).toContain("[in progress] Write tests");
-    expect(detail).toContain("Read the code — found it");
-    // Dropping a step still ahead without a reason is refused, with a way out.
-    const dropped = await call(self as never, "task_plan", { steps: [] });
-    expect(dropped.isError).toBe(true);
-    expect(dropped.content[0].text).toMatch(/reason/);
-    // A step filed done in other words is named, so the task can tell it slipped.
-    const paraphrased = await call(self as never, "task_plan", { steps: [], done: [{ step: "Wrote tests" }] });
-    expect(paraphrased.isError).toBe(true);
-    expect(paraphrased.content[0].text).toContain('"Write tests" is no longer in the plan and not in `done`');
-    expect(paraphrased.content[0].text).toContain("in exactly these words");
-    expect((await call(self as never, "task_plan", { steps: [{ step: "Write docs" }], reason: "Tests already exist" })).isError).toBeUndefined();
-    expect((await call(self as never, "task_status", {})).content[0].text).toContain("Plan changed: Tests already exist");
-    // An empty list clears the plan.
-    await call(self as never, "task_plan", { steps: [], done: [{ step: "Write docs" }] });
-    expect(svc.get("s1")?.plan).toBeUndefined();
-    expect(svc.get("s1")?.doneSteps).toHaveLength(2);
+    const set = (args: Record<string, unknown>) => call(self as never, "task_progress", args);
+    const a = { id: "a", label: "Read", status: "pending" };
+    const b = { id: "b", label: "Test", status: "pending" };
+    const pending = [a, b];
+    expect(JSON.parse((await set({ steps: pending })).content[0].text)).toEqual({ steps: pending, progress: "0/2", decisions: [] });
+    await call(self as never, "task_checkpoint", { summary: "File written." });
+    const steps = [{ ...a, label: "Read config", status: "done", note: "Found it" }, { ...b, status: "active" }];
+    const decisions = [{ what: "Use REST", why: "Already signed in" }];
+    for (let i = 0; i < 2; i++) expect(JSON.parse((await set({ steps, decisions })).content[0].text)).toEqual({ steps, progress: "1/2", decisions });
+    expect(svc.get("s1")).toMatchObject({
+      plan: [{ text: "Test", status: "in_progress" }], stepsDone: 1, checkpoint: "File written.",
+      doneSteps: [{ text: "Read config", result: "Found it" }], updates: [{ text: "Use REST — Already signed in" }],
+    });
+    const last = [{ ...b, status: "skipped", note: "No test target" }];
+    const result = JSON.parse((await set({ steps: last })).content[0].text);
+    expect(result).toEqual({ steps: last, progress: "0/1", decisions, skipped: 1 });
+    expect(svc.get("s1")!.stepsDone).toBe(0);
+    expect(formatPostCompactReminder(svc.get("s1")!)).toContain("No test target");
+    const owner = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner" });
+    expect(JSON.parse((await call(owner as never, "task_progress", { id: "s1" })).content[0].text)).toMatchObject(result);
   });
 
-  it("task_update records a decision, and refuses a blank one", async () => {
+  it("keeps separate steps with the same label after reloading progress", async () => {
     const svc = service();
-    const created = svc.spawn("dm:owner", { title: "Mine", brief: "b" });
-    if (!created.ok) throw new Error(created.error);
-    const self = buildTaskSelfTools({ service: () => svc, key: created.record.sessionKey });
-    expect((await call(self as never, "task_update", { line: "Scope: also add a plan checklist" })).isError).toBeUndefined();
-    expect(svc.get("s1")?.updates).toEqual([{ at: expect.any(Number), text: "Scope: also add a plan checklist" }]);
-    const blank = await call(self as never, "task_update", { line: "   " });
-    expect(blank.isError).toBe(true);
-    expect(svc.get("s1")?.updates).toHaveLength(1);
-    expect((await call(self as never, "task_status", {})).content[0].text).toContain("Decisions and updates (newest last):");
-    const other = buildTaskSelfTools({ service: () => svc, key: "task:s9" });
-    expect((await call(other as never, "task_update", { line: "x" })).isError).toBe(true);
+    svc.spawn("dm:owner", { title: "Review", brief: "Check each target" });
+    const self = buildTaskSelfTools({ service: () => svc, key: "task:s1" });
+    const steps = [{ id: "a", label: "Check", status: "skipped" }, { id: "b", label: "Check", status: "active" }];
+    const decisions = [{ what: "Skip A", why: "No changes" }];
+    await call(self as never, "task_progress", { steps, decisions });
+    const saved = new SubsessionStore(join(dir, "t.json")).get("s1");
+    expect(saved?.stepProgress).toEqual({ steps, decisions });
+    expect(saved?.plan).toEqual([{ text: "Check", status: "left" }, { text: "Check", status: "in_progress" }]);
   });
 
-  it("task_plan nudges toward task_update when steps are finished and no decision is on record", async () => {
+  it("rejects invalid lists and decisions atomically, including duplicate ids and multiple active steps", async () => {
     const svc = service();
-    const created = svc.spawn("dm:owner", { title: "Mine", brief: "b" });
-    if (!created.ok) throw new Error(created.error);
-    const self = buildTaskSelfTools({ service: () => svc, key: created.record.sessionKey });
-    const text = async (args: Record<string, unknown>) => (await call(self as never, "task_plan", args)).content[0].text;
-    expect(await text({ steps: [{ step: "A", status: "in_progress" }, { step: "B" }] })).toBe("Plan saved.");
-    expect(await text({ steps: [{ step: "B", status: "in_progress" }], done: [{ step: "A" }] })).toContain("record it with task_update");
-    await call(self as never, "task_update", { line: "Using B: A was enough" });
-    expect(await text({ steps: [], done: [{ step: "B" }] })).toBe("Plan saved.");
+    svc.spawn("dm:owner", { title: "Mine", brief: "b" });
+    const self = buildTaskSelfTools({ service: () => svc, key: "task:s1" });
+    const step = { id: "a", label: "Read", status: "active" };
+    for (const args of [{}, { steps: [step, step] }, { steps: [step, { ...step, id: "b" }] },
+      { steps: [{ ...step, label: " " }] }, { steps: [step], decisions: [{ what: "Use A", why: " " }] },
+      { steps: [step], decisions: [{ what: "X".repeat(PROGRESS_TEXT_MAX + 1), why: "Y" }] }]) {
+      expect((await call(self as never, "task_progress", args)).isError).toBe(true);
+    }
+    expect(svc.get("s1")?.stepProgress).toBeUndefined();
   });
 
-  it("task_update keeps every line of a multi-line update, joined into one", async () => {
+  it("preserves multiline decisions and returns them cumulatively while keeping panel updates on one line", async () => {
     const svc = service();
-    const created = svc.spawn("dm:owner", { title: "Mine", brief: "b" });
-    if (!created.ok) throw new Error(created.error);
-    const self = buildTaskSelfTools({ service: () => svc, key: created.record.sessionKey });
-    await call(self as never, "task_update", { line: "  Using the REST API, not the CLI:\r\n  - the CLI needs a login\n\n- the API is already authed  " });
-    expect(svc.get("s1")?.updates?.at(-1)?.text).toBe("Using the REST API, not the CLI: - the CLI needs a login - the API is already authed");
-    expect((await call(self as never, "task_update", { line: "\n \n" })).isError).toBe(true);
-    await call(self as never, "task_update", { line: `${"a".repeat(PROGRESS_TEXT_MAX - 2)}\nbcd` });
-    expect(svc.get("s1")?.updates?.at(-1)?.text).toBe(`${"a".repeat(PROGRESS_TEXT_MAX - 2)} b`);
-    // A cut that lands on a joint leaves no trailing space, so the same update
-    // sent again reads as a repeat (kept once), not as a new line.
-    const atJoint = `${"c".repeat(PROGRESS_TEXT_MAX - 1)}\nd`;
-    const before = svc.get("s1")!.updates!.length;
-    await call(self as never, "task_update", { line: atJoint });
-    await call(self as never, "task_update", { line: atJoint });
-    expect(svc.get("s1")!.updates).toHaveLength(before + 1);
-    expect(svc.get("s1")?.updates?.at(-1)?.text).toBe("c".repeat(PROGRESS_TEXT_MAX - 1));
-    await call(self as never, "task_update", { line: "old mac\rline" });
-    expect(svc.get("s1")?.updates?.at(-1)?.text).toBe("old mac line");
+    svc.spawn("dm:owner", { title: "Mine", brief: "b" });
+    const self = buildTaskSelfTools({ service: () => svc, key: "task:s1" });
+    const decisions = [{ what: "Use REST", why: "CLI needs login\r\nAPI is ready" }, { what: "Skip UI", why: "No display" }];
+    for (const d of decisions) await call(self as never, "task_progress", { steps: [], decisions: [d] });
+    expect(svc.get("s1")?.stepProgress?.decisions).toEqual(decisions);
+    expect(svc.get("s1")?.updates?.[0]?.text).toBe("Use REST — CLI needs login API is ready");
   });
 });

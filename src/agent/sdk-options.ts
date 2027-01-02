@@ -37,7 +37,7 @@ import { subsessionMemoryGuardHooks } from "./subsessions/memory-guard.js";
 import { subagentTaskToolGuardHooks } from "./subsessions/subagent-tool-guard.js";
 import { movedToBackgroundHooks, type EndedCall } from "./auto-background.js";
 import { taskMidTurnInputHooks } from "./subsessions/mid-turn-hook.js";
-import { SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
+import { PROJECT_TASK_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "../mcp/subsession-tools.js";
 import { effectiveEffort } from "./effort.js";
 import { resolvePlugins } from "./plugins.js";
 import { SDK_SETTING_SOURCES } from "./setting-sources.js";
@@ -322,6 +322,7 @@ export function sdkOptions(
       ...MEMORY_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // Registered per session kind (internal-server.ts): the task_* tools a
       // sub-session reports through, and the owner's task_spawn/status/cancel/message.
+      ...[...PROJECT_TASK_TOOL_NAMES, "post_message"].map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       ...SUBSESSION_TASK_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // Registered only on the owner's DM session (internal-server.ts).
       `mcp__${TOMO_INTERNAL_MCP_NAME}__home_check`,

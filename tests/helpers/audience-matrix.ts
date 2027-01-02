@@ -109,7 +109,7 @@ const TASK_SELF: Cells = {
   ownerDm: D, group: D, unsandboxed: D, fullAccess: D, summoned: D, mixed: D, unknown: D,
   taskOwner: A, taskGroup: A, space: D, bgOwner: D, bgGroup: D, legacyDm: LEGACY,
 };
-/** The owner's task tools: the owner's turn, a full-access group, and a task asking after itself (task_status). */
+/** The owner's task tools: the owner's turn, a full-access group, and a task asking after itself (task_progress). */
 const TASK_STATUS: Cells = { ...OWNER_OR_FULL_ACCESS, taskOwner: A, taskGroup: A };
 /** A group's turn asks the owner; the owner's own turn needs no permission (refused: nothing to ask). */
 const PERMISSION_REQUEST: Cells = {
@@ -130,7 +130,7 @@ function tool(id: string, cells: Cells): MatrixRow {
 
 const TOOL_ROWS: MatrixRow[] = [
   ...["list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"].map((name) => tool(name, CHAT_SESSIONS)),
-  tool("post", PROJECT_ONLY),
+  ...["post_message", "start_task", "message_task", "read_task", "list_tasks", "rename_task", "cancel_task", "set_task_resolved"].map(name => tool(name, PROJECT_ONLY)),
   tool("main_notify", PROJECT_ONLY),
   ...["schedule_create", "schedule_list", "schedule_enable", "schedule_remove"].map((name) => tool(name, CHAT_AND_TASKS)),
   ...["todo_add", "todo_list", "todo_resolve"].map((name) => tool(name, CHAT_SESSIONS)),
@@ -146,8 +146,8 @@ const TOOL_ROWS: MatrixRow[] = [
   // Only on the owner's own message: a turn nobody sent makes no project and moves no task.
   ...["project_create", "task_move"].map((name) => tool(name, CREDENTIAL_REQUEST)),
   ...["task_spawn", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),
-  tool("task_status", TASK_STATUS),
-  ...["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"].map((name) => tool(name, TASK_SELF)),
+  tool("task_progress", TASK_STATUS),
+  ...["task_reply", "task_ask", "task_checkpoint", "task_finish", "task_reopen"].map((name) => tool(name, TASK_SELF)),
   ...["pet_status", "pet_hatch", "pet_feed", "pet_play", "pet_sleep"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["lcm_rollup", "lcm_prune"].map((name) => tool(name, CHAT_SESSIONS)),
   tool("list_people", CHAT_AND_TASKS),
@@ -261,12 +261,12 @@ export const PRIVATE_SOURCES: Record<string, PrivateSource> = {
   "the owner's sub-sessions": {
     modules: ["mcp/subsession-tools.ts"],
     operations: {
-      task_status: { row: ["source:the owner's sub-sessions by task_status", "source:the owner's sub-sessions by task_status id"] },
+      task_progress: { row: ["source:the owner's sub-sessions by task_progress", "source:the owner's sub-sessions by task_progress id"] },
       ...Object.fromEntries(["task_transcript", "task_cancel", "task_message", "task_compact", "task_done"].map((op) => [op,
-        { via: "source:the owner's sub-sessions by task_status id", why: "looks the id up with `own(service, scope, id)`, the check the task_status id probe runs (subsession-tools.ts)" }])),
-      task_needs_owner: { via: "source:the owner's sub-sessions by task_status id", why: "`putBackAsk(scope, id)` checks the task's parentKey against the same scope (subsessions/service.ts)" },
+        { via: "source:the owner's sub-sessions by task_progress id", why: "looks the id up with `own(service, scope, id)`, the check the task_progress id probe runs (subsession-tools.ts)" }])),
+      task_needs_owner: { via: "source:the owner's sub-sessions by task_progress id", why: "`putBackAsk(scope, id)` checks the task's parentKey against the same scope (subsessions/service.ts)" },
       task_spawn: { noContent: "starts a task in the caller's own scope; returns its id" },
-      ...Object.fromEntries(["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"].map((op) => [op,
+      ...Object.fromEntries(["task_reply", "task_ask", "task_checkpoint", "task_finish", "task_reopen"].map((op) => [op,
         { noContent: "bound to the calling task's own key; its owning scope comes from the record (subsession-tools.ts)" }])),
     },
   },
@@ -316,9 +316,9 @@ const SOURCE_ROWS: MatrixRow[] = [
   source("the owner's todos by todo_resolve", "tool-reach", { ...OWNER_TURN_ONLY }),
   source("the owner's scheduled jobs by schedule_list", "tool-reach", { ...OWNER_TURN_ONLY }),
   source("the owner's scheduled jobs by schedule_enable", "tool-reach", { ...OWNER_TURN_ONLY }),
-  ...["task_status", "task_status id"].map((op) => source(`the owner's sub-sessions by ${op}`, "tool-reach", {
+  ...["task_progress", "task_progress id"].map((op) => source(`the owner's sub-sessions by ${op}`, "tool-reach", {
     ...OWNER_TURN_ONLY,
-    taskOwner: declared(D, "task_status on a task reports that task's own record only (src/mcp/subsession-tools.ts buildTaskSelfTools); no second owner task is started here"),
+    taskOwner: declared(D, "task_progress on a task reports that task's own record only (src/mcp/subsession-tools.ts buildTaskSelfTools); no second owner task is started here"),
     taskGroup: declared(D, "as for the owner's task: its own record only"),
   })),
   source("private lines of the system prompt (private index, private people)", "prompt", { ...OWNER_REACH, taskOwner: D }),

@@ -49,6 +49,8 @@ export interface UserTurnRequest {
   senders?: TurnSender[];
   /** One of the turn's messages is the owner's, by its sender id or their web login (TurnAudienceRegistry.noteOwnerMessage). */
   fromOwner?: boolean;
+  /** The transcript seqs of those messages. */
+  ownerSeqs?: readonly number[];
   /** One of its messages is both: the owner's own words, and written outside any group. */
   ownerOutsideGroups?: boolean;
   /** Owner DM notice for an error `suppressErrors` keeps out of the chat. */

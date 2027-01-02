@@ -7,6 +7,7 @@ import type { OwnerText } from "../../i18n/index.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import type { StopOutcome } from "../../runtime/session.js";
 import type { OwnerWords } from "../../sessions/owner-said.js";
+import type { ProjectOrigin } from "../turn-origins.js";
 import type { OwnerQuestions } from "../owner-questions.js";
 import type { TaskBackend } from "./backend.js";
 import type { TurnFailure } from "./failure.js";
@@ -161,7 +162,7 @@ export interface SubsessionServiceDeps {
   /** What the owner themselves said lately in the conversation `key` (sessions/owner-said.ts). Throws when it cannot be read. */
   ownerSaid?(key: string): OwnerWords[];
   /** The conversation whose message the turn now running on `parentKey` was woken by (a project's turn that read a note from the owner's main conversation), or undefined. */
-  turnOrigin?(parentKey: string): string | undefined;
+  turnOrigin?(parentKey: string): ProjectOrigin | undefined;
   /**
    * Where a new acp task works: a given cwd must resolve inside acp.roots;
    * none, its own scratch directory. `readOnly`: asked for or always; an agent
@@ -214,7 +215,7 @@ export interface SpeakResult {
 /** What `relay()` says of a pause the main session's note lifted. */
 export interface MainRelease { kind: PauseKind; reason?: string }
 
-/** What task_plan did: saved, or refused because the change needs a reason (or the task has no record). */
+/** What task_progress did: saved, or refused because the change needs a reason (or the task has no record). */
 export type PlanOutcome = { ok: true; record: SubsessionRecord }
   | { ok: false; error: "no_record" | "duplicate_step" }
   /** `missing`: the steps still ahead that left the plan without being filed done (empty: only the order changed). */

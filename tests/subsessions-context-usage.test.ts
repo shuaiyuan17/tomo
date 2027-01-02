@@ -80,7 +80,7 @@ describe("a task's context reading", () => {
 });
 
 describe("the SDK's own compactions of a task", () => {
-  it("are kept on its record with the sizes the SDK gave, and reach task_status and the web detail", async () => {
+  it("are kept on its record with the sizes the SDK gave, and reach task_progress and the web detail", async () => {
     const h = harness(turnReading(120_000, 1_000_000));
     const t = await finished(h);
     h.clock = T0 + 60_000;
@@ -90,7 +90,7 @@ describe("the SDK's own compactions of a task", () => {
     // The turn's own reading is not touched: it follows when the turn ends.
     expect(record.lastContextTokens).toBe(120_000);
     expect(subsessionDetail(record, "dm:owner", T0, false)!.compactions).toEqual([{ at: T0 + 60_000, by: "auto", before: 368_000, after: 42_000 }]);
-    const status = await call(buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" }), "task_status", { id: t.id });
+    const status = await call(buildTaskOwnerTools({ service: () => h.service, scope: () => "dm:owner" }), "task_progress", { id: t.id });
     expect(status.content[0].text).toContain("by the SDK on its own, in the middle of a turn (context near the model's window); context 368k → 42k tokens");
   });
 

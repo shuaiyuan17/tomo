@@ -67,6 +67,10 @@ function contextOf(record: SubsessionRecord): WebSubsession["context"] {
 
 /** Steps done in this stretch of work (a reopened task starts over), of those and the ones ahead. None while its plan is still the last stretch's. */
 function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
+  if (record.stepProgress?.steps.length) {
+    const steps = record.stepProgress.steps;
+    return { done: steps.filter(s => s.status === "done").length, total: steps.length };
+  }
   const ahead = standingPlan(record).filter((step) => step.status !== "left").length;
   if (!ahead) return undefined;
   const done = record.stepsDone ?? record.doneSteps?.length ?? 0;
@@ -163,7 +167,7 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
  * is never left out, nor a finished one whose report still needs the owner.
  */
 export function subsessionList(records: readonly SubsessionRecord[], scope: string | SubsessionViewer, now: number, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
-  const views = records.flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
+  const views = records.filter(r => !r.resolved).flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
   return [...railOf(views.filter((v) => !v.group && !v.parent), now), ...railOf(views.filter((v) => !!v.parent), now), ...railOf(views.filter((v) => !!v.group), now)];
 }
 
@@ -246,6 +250,15 @@ export function subsessionUpdates(record: SubsessionRecord): WebSubsessionUpdate
   return out.map((e, i) => ({ e, i })).sort((a, b) => b.e.at - a.e.at || b.i - a.i).slice(0, UPDATES_LIMIT).map(({ e }) => e);
 }
 
+function detailPlan(record: SubsessionRecord): WebSubsessionDetail["plan"] {
+  if (!record.plan?.length) return undefined;
+  const remaining = record.stepProgress?.steps.filter(step => step.status !== "done");
+  return standingPlan(record).map((step, index) => ({
+    text: clip(step.text, PLAN_STEP_MAX).text,
+    status: remaining?.[index]?.status === "skipped" ? "skipped" : step.status,
+  }));
+}
+
 /** One task, opened: what the list shows plus its brief, the conversation and the report. */
 export function subsessionDetail(record: SubsessionRecord, scope: string | SubsessionViewer, now: number, working: boolean, live: SubsessionLive = {}): WebSubsessionDetail | undefined {
   const view = subsessionView(record, scope, now, working, live);
@@ -260,7 +273,7 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
   const pastReports = pastReportsOf(unread, record.pastReports ?? []);
   const compactions = compactionsOf(record);
   // Not a cancelled or failed task's: it stopped, and says so.
-  const plan = WRITABLE.has(view.status) && record.plan?.length ? standingPlan(record).map((step) => ({ text: clip(step.text, PLAN_STEP_MAX).text, status: step.status })) : undefined;
+  const plan = WRITABLE.has(view.status) ? detailPlan(record) : undefined;
   return {
     ...view,
     brief: brief.text,

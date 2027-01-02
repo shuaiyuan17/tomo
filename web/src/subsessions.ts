@@ -332,7 +332,7 @@ export function compactionSizes(compaction: Pick<WebSubsessionCompaction, "befor
   return before !== undefined && after !== undefined ? `${tokenCount(before)} → ${tokenCount(after)}`
     : before !== undefined ? tokenCount(before) : after !== undefined ? `→ ${tokenCount(after)}` : undefined;
 }
-/** A compaction as a line of "Decisions and updates": "Compacted: 222k → 42k", or "Compacted" when no size is known. */
+/** A compaction as a line of the folded progress history: "Compacted: 222k → 42k", or "Compacted" when no size is known. */
 export function compactionText(compaction: Pick<WebSubsessionCompaction, "before" | "after">): string {
   const sizes = compactionSizes(compaction);
   return sizes ? i18n.t("tasks:subsession.context.compacted", { sizes }) : i18n.t("tasks:subsession.context.compactedNoSizes");

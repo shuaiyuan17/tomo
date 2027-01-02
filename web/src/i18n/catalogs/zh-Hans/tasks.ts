@@ -36,7 +36,7 @@ export const tasks = {
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
     short: { background: "后台" }, card: { asks: "要你做的", ago: "{{age}}前", justNow: "刚刚", more_other: "后面还有 {{count}} 步" },
     conversation: "和「{{title}}」的对话",
-    you: "你", task: "任务", tag: { ask: "提问", notify: "通知" }, report: "报告", numberedReport: "第 {{round}} 份报告",
+    you: "你", task: "任务", tag: { ask: "提问", notify: "通知" },
     pullRequest: {
       heading: "Pull request", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "进行中", draft: "草稿", merged: "已合并", closed: "已关闭" },
@@ -49,11 +49,11 @@ export const tasks = {
       reading: "上下文：{{reading}}",
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
     },
-    plan: { heading: "计划", inProgress: "进行中", pending: "未开始", done: "已完成", left: "没做", count: "已完成 {{done}}/{{total}} 步", doneSteps_other: "做完 {{count}} 步", latest_other: "最近 {{count}} 步", earlier: "前几轮", andEarlier: "{{steps}} · 前几轮", thisRound: "这一轮" },
-    split: { status: "现状", talk: "对话", planChanged: "改了计划", earlierReports_other: "更早的 {{count}} 份报告", newPlan: "新计划", asksYou: "有问题等你回答", unsent: "有消息没发出去", empty: "还没有对话。" },
+    plan: { skipped: "已跳过", heading: "计划", inProgress: "进行中", pending: "未开始", done: "已完成", left: "没做", count: "已完成 {{done}}/{{total}} 步", doneSteps_other: "做完 {{count}} 步", latest_other: "最近 {{count}} 步", earlier: "前几轮", andEarlier: "{{steps}} · 前几轮", thisRound: "这一轮" },
+    split: { status: "现状", talk: "对话", planChanged: "改了计划", asksYou: "有问题等你回答", unsent: "有消息没发出去", empty: "还没有对话。" },
     looking: "在看", newReport: "新报告",
     updates: {
-      planChanged: "计划调整：{{reason}}", withReason: "{{label}}：{{reason}}", heading: "决定与进展", more: "全部显示（{{count}}）", fewer: "收起",
+      planChanged: "计划调整：{{reason}}", withReason: "{{label}}：{{reason}}", heading: "决策与历史", more: "全部显示（{{count}}）", fewer: "收起",
       milestone: { started: "开始", waitingOwner: "等你回复", finished: "完成", reopened: "重新打开", cancelled: "已取消", failed: "失败" },
     },
     files_other: "{{count}} 个文件",

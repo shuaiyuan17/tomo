@@ -151,7 +151,7 @@ export interface WebSubsession {
   reportSeq?: number;
   /** Never set (a question is the main session's to answer); kept for clients that read it. */
   ask?: string;
-  /** What it is doing now: the plan step it marked in progress (task_plan). */
+  /** What it is doing now: the plan step it marked in progress (task_progress). */
   step?: string;
   /** Finished: what came of it, the first line its report says it in. Absent from an older Tomo. */
   result?: string;
@@ -373,7 +373,7 @@ export interface ToolOutcome {
   id?: string; status?: string; count?: number; note?: string; noop?: string;
   delivery?: "passed" | "queued" | "released" | "held";
   lifecycle?: "once" | "recurring"; nextRunAt?: number; enabled?: boolean;
-  /** A to-do's line as the tool printed it: `title` (with its next step when that differs, as printed), `review` (its date, as written: "Nov 17"), `due` (that date has passed), `snoozes` / `maxSnoozes`. */
+  /** A project's task tool: `title` is the task's. A to-do's line as the tool printed it: `title` (with its next step when that differs, as printed), `review` (its date, as written: "Nov 17"), `due` (that date has passed), `snoozes` / `maxSnoozes`. */
   title?: string; review?: string; due?: true; snoozes?: number; maxSnoozes?: number;
   /** A recurring scheduled task's schedule: every `everyMs`, or the cron expression `cron` (in `tz`). */
   everyMs?: number; cron?: string; tz?: string;

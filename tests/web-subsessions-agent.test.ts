@@ -240,8 +240,8 @@ describe("the web's access to sub-sessions", () => {
     expect(web.list().tasks[0].pullRequests).toEqual([full]);
     const { buildTaskSelfTools } = await import("../src/mcp/subsession-tools.js");
     expect(JSON.stringify(agent.subsessions!.get("s1"))).not.toContain("OTHER PEOPLE");
-    const status = buildTaskSelfTools({ key: "task:s1", service: () => agent.subsessions }).find((tool) => tool.name === "task_status")!;
-    expect(JSON.stringify(await status.handler({}, {} as never))).not.toContain("OTHER PEOPLE");
+    const status = buildTaskSelfTools({ key: "task:s1", service: () => agent.subsessions }).find((tool) => tool.name === "task_progress")!;
+    expect(JSON.stringify(await status.handler({ steps: [] }, {} as never))).not.toContain("OTHER PEOPLE");
     await agent.stop();
     asked.mockRestore();
   });

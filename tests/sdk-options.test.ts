@@ -662,7 +662,7 @@ describe("sdkOptions: a sub-session's task tools are its own, not its subagents'
   const task = { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never };
   const tool = (name: string) => `mcp__tomo-internal__${name}`;
 
-  it.each(["task_finish", "task_ask", "task_reply", "task_plan", "task_update", "task_checkpoint", "task_reopen"])("denies %s to a subagent of a task session", async (name) => {
+  it.each(["task_finish", "task_ask", "task_reply", "task_progress", "task_checkpoint", "task_reopen"])("denies %s to a subagent of a task session", async (name) => {
     resetConfig();
     for (const agent of [{ agent_id: "a1", agent_type: "general-purpose" }, { agent_id: "a2", agent_type: "fork" }, { agent_id: "a3" }]) {
       const denied = await decide(task, { tool_name: tool(name), tool_input: { report: "x" }, ...agent });
@@ -670,19 +670,19 @@ describe("sdkOptions: a sub-session's task tools are its own, not its subagents'
     }
   });
 
-  it("lets the sub-session's own thread call them, and a subagent read task_status", async () => {
+  it("lets the sub-session's own thread call them, and a subagent read other data", async () => {
     resetConfig();
-    for (const name of ["task_finish", "task_ask", "task_reply", "task_plan", "task_status"]) {
+    for (const name of ["task_finish", "task_ask", "task_reply", "task_progress"]) {
       expect(await decide(task, { tool_name: tool(name), tool_input: {} })).toBeUndefined();
     }
-    expect(await decide(task, { tool_name: tool("task_status"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+    expect(await decide(task, { tool_name: tool("memory_read"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
     // Other tools a subagent calls are this guard's business only if they are task tools.
     expect(await decide(task, { tool_name: "Read", tool_input: { file_path: "/tmp/x" }, agent_id: "a1" })).toBeUndefined();
   });
 
   it("is a task session's guard only: the owner's DM subagents are left as they were", async () => {
     resetConfig();
-    expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("task_status"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
+    expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("memory_read"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
     expect(await decide({ sessionKey: "dm:shuai" }, { tool_name: tool("task_spawn"), tool_input: {}, agent_id: "a1" })).toBeUndefined();
   });
 });

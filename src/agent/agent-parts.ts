@@ -380,7 +380,7 @@ export function buildAgentParts(state: AgentState) {
     isOwnAudienceTurn: (key) => turnScope.isOwnAudienceTurn(key),
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
-    modelOverrides,
+    modelOverrides, presence: push.presence,
     ...wakePorts(spaceFeed, pushBell, spaces, (prompt, key, turnKind, onUsageLimit) => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit)),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });

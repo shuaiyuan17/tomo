@@ -128,6 +128,7 @@ export class FinishGate {
         r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         r.reportAt = this.host.now();
+        r.projectTask?.messages.push({ at: r.reportAt, role: "assistant", text: r.report });
         r.reportAfter = r.conversationSeq;
         r.reportThrough = read;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
@@ -219,7 +220,7 @@ function withUnreadAtFinish(report: string, unread: SubsessionInput[]): string {
     `[Tomo: this task finished with ${n} message${n === 1 ? "" : "s"} it never read (task_finish was refused ${MAX_FINISH_REFUSALS} turns in a row while more kept arriving). They stay with the task, which still gets them as a finished task. In short:`,
     ...listed,
     ...(more > 0 ? [`(and ${more} more)`] : []),
-    `Each in full at the end of this report (up to ${UNREAD_AT_FINISH_FULL_MAX} characters in all): read it with task_status.]`,
+    `Each in full at the end of this report (up to ${UNREAD_AT_FINISH_FULL_MAX} characters in all): read it with task_progress.]`,
   ].join("\n");
   let budget = UNREAD_AT_FINISH_FULL_MAX;
   const full = texts.map((t, k) => {

@@ -116,7 +116,7 @@ export function attachmentLine(a: SubsessionAttachment): string {
   return `- ${a.title ? `${a.title} (${a.name})` : a.name}: ${a.path}`;
 }
 
-/** The newest task_update decisions and plan reasons, for the report note. */
+/** The newest task_progress decisions and plan reasons, for the report note. */
 export function decisionLines(record: SubsessionRecord): string[] {
   // Only what the task recorded: the harness's own lines (a release) are not its decisions.
   const recorded = (record.updates ?? []).filter((u) => u.kind !== "release");

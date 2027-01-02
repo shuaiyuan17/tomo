@@ -1,6 +1,6 @@
 import { log } from "../../logger.js";
 import { ownerT, type OwnerText } from "../../i18n/index.js";
-import { isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isSpaceSessionKey, isDmSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { DbDamagedError } from "../../db/index.js";
 import { SubsessionStoreError, type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
@@ -8,8 +8,8 @@ import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-re
 import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
 import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
-import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
-import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, OPEN_STATUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, needsOwner, type SubsessionRecord } from "./types.js";
+import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, isProgressNote, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
+import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, OPEN_STATUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, needsOwner, type ProgressSnapshot, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { answersOwner, hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
@@ -198,7 +198,7 @@ export class SubsessionService {
     available: () => this.available(),
     quotaAtPause: () => this.gate.quotaAtPause(),
   });
-  /** task_update, task_plan, task_checkpoint (task-progress.ts). */
+  /** task_progress and task_checkpoint (task-progress.ts). */
   private readonly progress = new TaskProgress({ ...this.host, tallyOf: (id) => this.tallyOf(id) });
   /** task_finish, and the turns in a row it was refused in (finish-gate.ts). */
   private readonly finishing = new FinishGate({
@@ -365,8 +365,22 @@ export class SubsessionService {
   }
 
   // ---------------------------------------------------------------------
-  // Owning-session side (task_spawn / task_status / task_cancel / task_message)
+  // Owning-session side (task_spawn / task_progress / task_cancel / task_message)
   // ---------------------------------------------------------------------
+
+  mainRelay(parent: string): string | undefined {
+    return this.deps.turnOrigin?.(parent)?.relay;
+  }
+
+  editTask(parent: string, id: string, change: (record: SubsessionRecord) => void): boolean {
+    let found = false;
+    this.store.update(id, (r) => {
+      if (r.parentKey !== parent) return;
+      change(r);
+      found = true;
+    });
+    return found;
+  }
 
   spawn(parentKey: string, input: SpawnInput): SpawnResult {
     if (!this.available()) return { ok: false, error: "Sub-sessions are not available right now." };
@@ -493,14 +507,14 @@ export class SubsessionService {
   }
 
   // ---------------------------------------------------------------------
-  // Task side (task_reply / task_ask / task_plan / task_update / task_checkpoint / task_finish / task_reopen)
+  // Task side (task_reply / task_ask / task_progress / task_checkpoint / task_finish / task_reopen)
   // ---------------------------------------------------------------------
 
   /** A message sent as unprompted news (TaskSpeech.notify). */
-  async notify(key: string, text: string): Promise<SpeakResult> { return this.speech.notify(key, text); }
+  async notify(key: string, text: string, news?: "notify" | "update"): Promise<SpeakResult> { return this.speech.notify(key, text, news); }
 
   /** task_reply, the task's one way to speak (TaskSpeech.reply). */
-  async reply(key: string, text: string): Promise<SpeakResult> { return this.speech.reply(key, text); }
+  async reply(key: string, text: string, news?: "notify" | "update"): Promise<SpeakResult> { return this.speech.reply(key, text, news); }
 
   /** task_ask: a question for the owning session, which answers it or asks the owner (TaskSpeech.ask). */
   async ask(key: string, question: string, choices?: Choices): Promise<SpeakResult> { return this.speech.ask(key, question, choices); }
@@ -510,7 +524,9 @@ export class SubsessionService {
     try { return this.origins.quietFor(parentKey); } catch { return false; }
   }
 
-  /** Is a note the message wake is for still unread on the session (TaskSpeech.hasWakeNote)? */
+  /** Is every unread note a task's progress, which can wait until the owner is back? */
+  onlyProgress(key: string): boolean { return !this.deps.hasPendingNote(key, (note) => !isProgressNote(note)); }
+
   hasWakeNote(parentKey: string): boolean { return this.speech.hasWakeNote(parentKey); }
 
   /** The task whose unread report asks something of the owner; undefined also when several do. */
@@ -523,10 +539,12 @@ export class SubsessionService {
     }
   }
 
-  /** task_update (TaskProgress.postUpdate). */
+  /** Full step replacement and cumulative decisions share a single write. */
+  replaceProgress(key: string, input: ProgressSnapshot) { return this.progress.replace(key, input); }
+
   postUpdate(key: string, line: string): SubsessionRecord | undefined { return this.progress.postUpdate(key, line); }
 
-  /** task_plan (TaskProgress.setPlan). */
+  /** task_progress (TaskProgress.setPlan). */
   setPlan(key: string, steps: ReadonlyArray<{ step: string; status?: "pending" | "in_progress" }>, done: ReadonlyArray<{ step: string; result?: string }> = [], reason?: string): PlanOutcome { return this.progress.setPlan(key, steps, done, reason); }
 
   /** task_checkpoint (TaskProgress.checkpoint). */
@@ -543,7 +561,7 @@ export class SubsessionService {
     if (full) return { ok: false, from: record.status, record, refused: full };
     const outcome = this.transition(record.id, "reopen", { patch: (r) => {
       r.turnsWithoutProgress = 0;
-      r.stepsDone = 0;
+      r.stepsDone = r.stepProgress?.steps.filter(s => s.status === "done").length ?? 0;
       if (r.plan && !r.planRenewed) r.plan = leftSteps(r.plan);
       delete r.planRenewed;
     } });
@@ -1145,7 +1163,11 @@ export class SubsessionService {
           if (outcome.ok) this.runtimes.clear(id, "lastTurnFailed");
           else this.runtimes.of(id).lastTurnFailed = true;
         }
-        if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
+        if (record.projectTask && isSpaceSessionKey(record.parentKey) && turn.kind !== "compact") {
+          if (outcome.ok && !outcome.interrupted && !outcome.shutdown && !outcome.stopped) {
+            await this.projectTaskReply(record, outcome.response?.trim());
+          }
+        } else if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
       } finally {
         clearInterval(heartbeat);
         this.runtimes.clear(id, "inflight");
@@ -1200,6 +1222,30 @@ export class SubsessionService {
     if (record.status !== "active") return;
     log.info({ id, ...budget }, "Cloud task at its spend cap; pausing for the owner");
     this.pause(record, { kind: "budget", reason }, notice, undefined, told);
+  }
+
+  /** Plain task replies go through the same unread-input guards as a tool-driven wait or finish. */
+  private async projectTaskReply(record: SubsessionRecord, text?: string): Promise<void> {
+    if (!text) return;
+    const row = this.store.get(record.id);
+    if (!row?.projectTask || row.parentKey !== record.parentKey || TERMINAL_STATUSES.has(row.status)) return;
+    const key = row.sessionKey;
+    const marker = /^\[(needs_you|ready|progress)\]\s*/i.exec(text);
+    const activity = marker?.[1]?.toLowerCase();
+    if (marker) text = text.slice(marker[0].length).trim() || text;
+    // Only what the task itself marks as progress may wait for the owner's return.
+    const news = activity === "progress" ? "notify" : "update";
+    if (row.status === "finished" && !this.reopen(key).ok) {
+      await this.reply(key, text, news);
+      return;
+    }
+    if (activity === "needs_you") {
+      await this.ask(key, text);
+    } else if (activity === "progress" || (!activity && ((this.deps.cronJobCount(key) ?? 0) > 0 || this.backendFor(row).hasBackgroundWork?.(row)))) {
+      await this.notify(key, text, news);
+    } else {
+      this.finish(key, text, activity === "ready" ? text : undefined);
+    }
   }
 
   /**

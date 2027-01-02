@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CLI_LOADED_FILES, groupPolicyProblems, PROMPT_FILES, type GroupPolicyEntry, type PolicyPlaces } from "../src/permissions/policy-config.js";
+import { CLI_LOADED_FILES, policySettings, groupPolicyProblems, PROMPT_FILES, type GroupPolicyEntry, type PolicyPlaces } from "../src/permissions/policy-config.js";
 import { configuredPrograms, policyPlaces } from "../src/permissions/policy-places.js";
 import { ownerPolicyGroups, parseGroupPolicies } from "../src/config-group-policies.js";
 import { resolveGroupPolicy, type GroupPolicySettings } from "../src/permissions/group-policy.js";
@@ -14,6 +14,12 @@ const GROUP = "telegram:-100271";
 const codes = (entry: GroupPolicyEntry, places?: PolicyPlaces) => groupPolicyProblems(entry, places).map((p) => p.code);
 
 describe("settings that contradict each other", () => {
+  it("keeps an existing task_status deny effective on task_progress", () => {
+    const entry = { tomoTools: { deny: ["task_status"] } };
+    expect(codes(entry)).toEqual([]);
+    expect(policySettings(entry).tomoToolsDeny).toEqual(["task_progress"]);
+  });
+
   it.each<[string, GroupPolicyEntry, string, string[]]>([
     ["blocked, unsandboxed shell", { shell: "unsandboxed", apps: true, localhost: true, privateMemory: "blocked" }, "blocked_unsandboxed", ["privateMemory", "shell"]],
     ["the same, the shell from the preset", { preset: "unsandboxed", privateMemory: "blocked" }, "blocked_unsandboxed", ["privateMemory", "shell"]],

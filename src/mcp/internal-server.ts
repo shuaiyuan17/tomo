@@ -1,3 +1,5 @@
+import { progressShape } from "../agent/subsessions/progress-schema.js";
+import { projectTaskTools, projectTaskSelfTools } from "./project-task-tools.js";
 import { config } from "../config.js";
 import { buildCronTools } from "./cron-tools.js";
 import { buildPetTools } from "./pet-tools.js";
@@ -138,7 +140,7 @@ function spaceMemoryTools(callerSessionKey: string): RuntimeTool[] {
  * A project coordinator's tools. Memory: it reads what the owner's turn reads
  * and writes its own folder only, in the ledger under its session key (so the
  * nightly check judges those writes as it does a task's). Schedules: its own.
- * `post`: its own feed. Tasks: its own, local ones only (every turn here is
+ * `post_message`: its own feed. Tasks: its own, local ones only (every turn here is
  * the owner's alone, so the scope never changes). None of the message tools:
  * a project writes to no chat, and its own `send_message` names other projects only.
  */
@@ -159,15 +161,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
       access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, ownSpaceDir, origin: callerSessionKey }),
       ownSpaceDir,
     }),
-    ...(ports.subsessions ? buildTaskOwnerTools({
-      service: () => ports.subsessions,
-      scope: () => callerSessionKey,
-      localOnly: true,
-      transcript: (record, turns) => readTaskTranscript(config.sdkSessionsDir, ports.sessions.getSdkSessionId(record.sessionKey), turns),
-      // A project's task runs on Claude only (runtime/select.ts).
-      providerModels: [],
-      ...(config.subsessions.defaultModel ? { defaultModel: config.subsessions.defaultModel } : {}),
-    }) : []),
+    ...(ports.subsessions ? projectTaskTools(ports, callerSessionKey, id, ports.subsessions) : []),
     // Its own conversation and no other: every turn here is the owner's alone, and there is no wider scope to ask for.
     ...buildRecallTools({
       ...(({ search, recall }) => ({ search, recall }))(storeRecallSource(ports.sessions, callerSessionKey)),
@@ -329,13 +323,17 @@ function withoutDenied(tools: RuntimeTool[], denied: readonly string[]): Runtime
 
 /**
  * For a host with one catalog for every session (OpenCode): the owner's tools,
- * then their task's, each name once; a shared name keeps the owner's schema,
- * which also accepts task inputs.
+ * then their task's, each name once. Registration must accept both shapes.
+ * Each session still exposes and validates only its own schema.
  */
 export function ownerToolCatalog(ports: TomoToolPorts, ownerKey: string): RuntimeTool[] {
   const tools = new Map<string, RuntimeTool>();
   for (const tool of [...buildTomoInternalTools(ports, ownerKey), ...ownerTaskToolCatalog(ports)]) {
-    if (!tools.has(tool.name)) tools.set(tool.name, tool);
+    const existing = tools.get(tool.name);
+    if (!existing) tools.set(tool.name, tool);
+    else if (tool.name === "task_progress") {
+      tools.set(tool.name, { ...existing, inputSchema: { ...existing.inputSchema, ...progressShape, steps: progressShape.steps.optional() } });
+    }
   }
   return [...tools.values()];
 }
@@ -359,12 +357,14 @@ function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, 
     return parent !== undefined && isSpaceSessionKey(parent) ? parent : undefined;
   };
   return [
-    ...buildTaskSelfTools({ service: () => subsessions, key: taskKey }),
+    ...(spaceParent() && subsessions?.byKey(taskKey)?.projectTask
+      ? projectTaskSelfTools(subsessions, taskKey)
+      : buildTaskSelfTools({ service: () => subsessions, key: taskKey })),
     // Bound to the task key: a task schedules check-backs on itself only.
     ...buildCronTools(undefined, taskKey),
     // No recall: a task's turns are not recorded in a Tomo transcript (its
     // output never reaches a chat), so there is nothing to search; its
-    // record (task_status) and the SDK's own context are what it has.
+    // record (task_progress) and the SDK's own context are what it has.
     ...buildPeopleTools({
       workspaceDir: config.workspaceDir,
       includePrivate: () => !groupScope(),

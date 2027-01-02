@@ -98,7 +98,7 @@ const INTERRUPT_TIMEOUT_MS = 30_000;
 const SEND_SETTLE_MS = 5 * 60_000;
 
 /** What a restart that died mid-call tells the agent about that call. */
-export const UNCERTAIN_RESULT = "Tomo restarted while this call was running, so it may or may not have taken effect. Check with task_status before calling it again.";
+export const UNCERTAIN_RESULT = "Tomo restarted while this call was running, so it may or may not have taken effect. Check with task_progress before calling it again.";
 
 interface TurnControl {
   stopRequested: boolean;

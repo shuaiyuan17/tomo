@@ -128,17 +128,10 @@ export function projectThreadTools(ports: TomoToolPorts, key: string, space: str
   };
   const load = (ids: string[], coordinator = false) => projectMessages(
     ports.sessions.readTranscriptRange.bind(ports.sessions), key, ids.map(Number), coordinator);
-  const post = async (text: string) => {
-    const result = await ports.send.postToFeed(key, text, { returnId: true });
-    if (!result.ok) return fail(result.error);
-    const seq = result.messageIds?.[0];
-    return json({ posted: !!seq, project_post_id: seq, message_id: seq, note: result.note });
-  };
   const started = (r: SubsessionRecord, created: boolean, warning?: string) => json({
     thread_id: r.id, session_id: r.sessionKey, created, model: service.modelOf(r) ?? config.model, warning,
   });
   return [
-    defineTool("post_message", "Post to this project chat. Use the returned project_post_id to group independent threads.", { text: line }, async a => post(a.text)),
     defineTool("start_thread", "Start local work. Use message_id for a direct request here. For delegated or self-initiated work, omit message_id and give short instructions. For multiple threads use one project_post_id and attach relevant context. Set effort/model only at the user's explicit request.", startSchema, async a => {
       if ("backend" in a) return fail("a project starts local tasks only");
 

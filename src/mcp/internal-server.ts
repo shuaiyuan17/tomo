@@ -1,3 +1,4 @@
+import { progressShape } from "../agent/subsessions/progress-schema.js";
 import { projectThreadTools, threadSelfTools } from "./project-threads.js";
 import { config } from "../config.js";
 import { buildCronTools } from "./cron-tools.js";
@@ -139,7 +140,7 @@ function spaceMemoryTools(callerSessionKey: string): RuntimeTool[] {
  * A project coordinator's tools. Memory: it reads what the owner's turn reads
  * and writes its own folder only, in the ledger under its session key (so the
  * nightly check judges those writes as it does a task's). Schedules: its own.
- * `post`: its own feed. Tasks: its own, local ones only (every turn here is
+ * `post_message`: its own feed. Tasks: its own, local ones only (every turn here is
  * the owner's alone, so the scope never changes). None of the message tools:
  * a project writes to no chat, and its own `send_message` names other projects only.
  */
@@ -150,7 +151,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
   // What leaves the project's page is the coordinator's word, not a subagent's.
   const ownThread = (extra: unknown): boolean => ownThreadCall(ports.turns, callerSessionKey, extra);
   return [
-    ...(!ports.subsessions ? [postTool(ports.send, callerSessionKey)] : []),
+    postTool(ports.send, callerSessionKey),
     projectQuestionTool(ports.questions, callerSessionKey),
     mainNotifyTool(ports.projectNotes, callerSessionKey, ownThread),
     projectSendTool(ports.projectPeers, callerSessionKey, ownThread),
@@ -322,13 +323,17 @@ function withoutDenied(tools: RuntimeTool[], denied: readonly string[]): Runtime
 
 /**
  * For a host with one catalog for every session (OpenCode): the owner's tools,
- * then their task's, each name once; a shared name keeps the owner's schema,
- * which also accepts task inputs.
+ * then their task's, each name once. Registration must accept both shapes.
+ * Each session still exposes and validates only its own schema.
  */
 export function ownerToolCatalog(ports: TomoToolPorts, ownerKey: string): RuntimeTool[] {
   const tools = new Map<string, RuntimeTool>();
   for (const tool of [...buildTomoInternalTools(ports, ownerKey), ...ownerTaskToolCatalog(ports)]) {
-    if (!tools.has(tool.name)) tools.set(tool.name, tool);
+    const existing = tools.get(tool.name);
+    if (!existing) tools.set(tool.name, tool);
+    else if (tool.name === "task_progress") {
+      tools.set(tool.name, { ...existing, inputSchema: { ...existing.inputSchema, ...progressShape, steps: progressShape.steps.optional() } });
+    }
   }
   return [...tools.values()];
 }

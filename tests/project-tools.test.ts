@@ -50,7 +50,7 @@ function handles(tools: ToolHandle[]) {
 function server(key: string) {
   const ports = fakeToolPorts({
     turns: { ownToolRefusal: () => null },
-    send: { postToFeed: async (spaceKey: string, text: string) => { posted.push([spaceKey, text]); return { ok: true as const }; } },
+    send: { postToFeed: async (spaceKey: string, text: string) => { posted.push([spaceKey, text]); return { ok: true as const, messageIds: ["3"] }; } },
   });
   return handles((createTomoInternalMcpServer(ports, key) as unknown as { tools: ToolHandle[] }).tools);
 }
@@ -101,7 +101,7 @@ describe("whether a space is a project", () => {
 
 describe("a project's tools on Tomo's own server", () => {
   it("are post, a question for its page, the note for the main conversation, its schedules, the memory tools and its own recall: and a message for another project, no tool that writes to a chat or names any other session", () => {
-    expect(server("space:c1").names).toEqual(["post", "ask_owner", "main_notify", "send_message", "schedule_create", "schedule_list", "schedule_enable", "schedule_remove", ...MEMORY_TOOL_NAMES, "recall_conversation"]);
+    expect(server("space:c1").names).toEqual(["post_message", "ask_owner", "main_notify", "send_message", "schedule_create", "schedule_list", "schedule_enable", "schedule_remove", ...MEMORY_TOOL_NAMES, "recall_conversation"]);
     // Its `send_message` is one of its own: a project is all it can name.
     expect(Object.keys(server("space:c1").tools.find((t) => t.name === "send_message")!.inputSchema)).toEqual(["to", "text", "wake"]);
     for (const name of ["send_message", "list_sessions", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"]) expect(server("dm:owner").names, name).toContain(name);
@@ -116,8 +116,9 @@ describe("a project's tools on Tomo's own server", () => {
   });
 
   it("post into the project's own conversation and no other", async () => {
-    const result = await server("space:c1").call("post", { text: "Shipped the draft." });
-    expect(result).toEqual({ text: "Posted.", isError: false });
+    const result = await server("space:c1").call("post_message", { text: "Shipped the draft." });
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text)).toEqual({ posted: true, project_post_id: "3", message_id: "3" });
     expect(posted).toEqual([["space:c1", "Shipped the draft."]]);
   });
 });

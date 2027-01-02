@@ -4,9 +4,10 @@ import { isProviderModelId } from "../runtime/model-ref.js";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
+import { progressShape } from "../agent/subsessions/progress-schema.js";
 import { NOTIFY_WAKE_WINDOW_MS } from "../agent/subsessions/notify-wake.js";
 import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
-import { ATTACHMENT_TITLE_MAX, ATTACHMENTS_MAX, CHECKPOINT_MAX, currentStep, needsOwner, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STATUS_WORDS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionCompaction, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { ATTACHMENT_TITLE_MAX, ATTACHMENTS_MAX, CHECKPOINT_MAX, currentStep, needsOwner, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_STATUS_WORDS, reportNumber, type ProgressSnapshot, type SubsessionCompaction, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import { scrubDeep, scrubKnownSecrets } from "../credentials/redactor.js";
@@ -203,22 +204,12 @@ function taskAskTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
   );
 }
 
-export function progressView(record: SubsessionRecord) {
+export function progressView(record: SubsessionRecord): ProgressSnapshot & { progress: string; skipped?: number } {
   const { steps, decisions } = record.stepProgress ?? { steps: [], decisions: [] };
   const done = steps.filter(s => s.status === "done").length;
   const skipped = steps.filter(s => s.status === "skipped").length;
   return { steps, progress: `${done}/${steps.length}`, decisions, ...(skipped ? { skipped } : {}) };
 }
-
-const progressShape = {
-  steps: z.array(z.object({
-    id: z.string().trim().min(1).max(120), label: z.string().trim().min(1).max(PLAN_STEP_MAX),
-    status: z.enum(["pending", "active", "done", "skipped"]), note: z.string().max(STEP_RESULT_MAX).optional(),
-  })).max(PLAN_MAX_STEPS),
-  decisions: z.array(z.object({
-    what: z.string().trim().min(1).max(PROGRESS_TEXT_MAX), why: z.string().trim().min(1).max(PROGRESS_TEXT_MAX),
-  })).optional(),
-};
 
 function progressTool(deps: TaskSelfDeps): RuntimeTool {
   return defineTool("task_progress",

@@ -50,6 +50,15 @@ async function finishedTask(h: SubsessionHarness, parentKey = "dm:owner") {
 }
 
 describe("idle reminder (subsessions.idleCompact)", () => {
+  it("does not ask a project coordinator to use the unavailable task_compact tool", async () => {
+    const h = harness(bigTurn(312_000), {}, { deps: { projectOf: () => ({ title: "Release" }) } });
+    await finishedTask(h, "space:c1");
+    h.clock = T0 + 55 * MIN;
+    h.service.checkIdleTasks();
+    expect(idleNotes(h, "space:c1")).toEqual([]);
+    expect(h.service.nextIdleCheckAt).toBeUndefined();
+  });
+
   it("tells the owning session once, at idleMinutes, while the cache is still warm", async () => {
     const h = harness(bigTurn(312_000));
     const t = await finishedTask(h);

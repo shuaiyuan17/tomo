@@ -121,13 +121,13 @@ interface SubsessionTransition {
 }
 
 /** Identity is stable across changes to display text or order. */
-export interface ProgressStep {
+interface ProgressStep {
   id: string;
   label: string;
   status: "pending" | "active" | "done" | "skipped";
   note?: string | undefined;
 }
-export interface ProgressDecision { what: string; why: string }
+interface ProgressDecision { what: string; why: string }
 export interface ProgressSnapshot { steps: ProgressStep[]; decisions: ProgressDecision[] }
 
 export interface SubsessionDoneStep {
@@ -219,7 +219,7 @@ export interface SubsessionRecord {
   parentKey: string;
   title: string;
   brief: string;
-  stepProgress?: ProgressSnapshot;
+  stepProgress?: ProgressSnapshot | undefined;
   thread?: {
     root?: string;
     post?: string;

@@ -539,6 +539,18 @@ describe("sub-session tools", () => {
     expect(JSON.parse((await call(owner as never, "task_progress", { id: "s1" })).content[0].text)).toMatchObject(result);
   });
 
+  it("keeps separate steps with the same label after reloading progress", async () => {
+    const svc = service();
+    svc.spawn("dm:owner", { title: "Review", brief: "Check each target" });
+    const self = buildTaskSelfTools({ service: () => svc, key: "task:s1" });
+    const steps = [{ id: "a", label: "Check", status: "skipped" }, { id: "b", label: "Check", status: "active" }];
+    const decisions = [{ what: "Skip A", why: "No changes" }];
+    await call(self as never, "task_progress", { steps, decisions });
+    const saved = new SubsessionStore(join(dir, "t.json")).get("s1");
+    expect(saved?.stepProgress).toEqual({ steps, decisions });
+    expect(saved?.plan).toEqual([{ text: "Check", status: "left" }, { text: "Check", status: "in_progress" }]);
+  });
+
   it("rejects invalid lists and decisions atomically, including duplicate ids and multiple active steps", async () => {
     const svc = service();
     svc.spawn("dm:owner", { title: "Mine", brief: "b" });

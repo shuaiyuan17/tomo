@@ -6,6 +6,7 @@
  */
 import { DEFAULT_IDLE_COMPACT, type IdleCompactConfig } from "../../config/subsessions.js";
 import { log } from "../../logger.js";
+import { isSpaceSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { formatIdleNote, idleNoteName, messageNoteNameOf, parseIdleNoteName } from "./notes.js";
 import { idleStatus } from "./record-helpers.js";
@@ -69,7 +70,7 @@ export class IdleReminder {
 
   /** When the reminder is due, or undefined (told, compacted, too small or unknown, cloud or ended). Idleness is asked when due. */
   private dueAt(record: SubsessionRecord, cfg: IdleCompactConfig): number | undefined {
-    if (!this.host.harnessCompact(record) || TERMINAL_STATUSES.has(record.status)) return undefined;
+    if (isSpaceSessionKey(record.parentKey) || !this.host.harnessCompact(record) || TERMINAL_STATUSES.has(record.status)) return undefined;
     const turnAt = record.lastTurnAt;
     if (turnAt === undefined || record.idleNotifiedFor === turnAt) return undefined;
     if (record.lastContextTokens === undefined || record.lastContextTokens < cfg.minTokens) return undefined;

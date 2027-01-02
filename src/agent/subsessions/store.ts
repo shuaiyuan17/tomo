@@ -4,6 +4,7 @@ import { openTomoDb, sharedTomoDb, type TomoDb } from "../../db/index.js";
 import { deleteMeta, isPlaceholder, metaValue } from "../../db/legacy.js";
 import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
+import { storedProgress } from "./progress-schema.js";
 import { parsePullRequestUrl } from "./pull-request-refs.js";
 import { IllegalTransitionError, nextStatus, type SubsessionEvent, type TransitionTarget } from "./state-machine.js";
 import {
@@ -687,9 +688,11 @@ function parseConversation(value: unknown[]): SubsessionRecord["conversation"] {
 }
 
 /** The plan, the steps done, the pull requests opened and the updates; each unset when unreadable. */
-function parseProgressFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "plan" | "planRenewed" | "stepsDone" | "doneSteps" | "openedPullRequests" | "updates"> {
+function parseProgressFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "stepProgress" | "plan" | "planRenewed" | "stepsDone" | "doneSteps" | "openedPullRequests" | "updates"> {
+  const stepProgress = r.stepProgress === undefined ? undefined : storedProgress.safeParse(r.stepProgress).data;
   return {
-    ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
+    stepProgress,
+    ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan, !!stepProgress) } : { plan: undefined }),
     planRenewed: r.planRenewed === true ? true : undefined,
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
@@ -980,23 +983,20 @@ function parseOpenedPullRequests(raw: unknown[]): NonNullable<SubsessionRecord["
   }).slice(-OPENED_PULL_REQUESTS_KEEP);
 }
 
-/**
- * Well-formed steps only, each one line within PLAN_STEP_MAX, the first
- * PLAN_MAX_STEPS, no two alike (task_progress refuses them): a second copy is
- * dropped, and the first takes its in_progress if it had it.
- */
-function parsePlan(raw: unknown[]): SubsessionPlanStep[] {
-  const byText = new Map<string, SubsessionPlanStep>();
+/** Legacy plans use the label as identity. Snapshot steps have stable IDs and can share a label. */
+function parsePlan(raw: unknown[], hasIds: boolean): SubsessionPlanStep[] {
+  const steps = new Map<string | number, SubsessionPlanStep>();
   for (const e of raw) {
     if (!e || typeof e !== "object") continue;
     const { text, status } = e as { text?: unknown; status?: unknown };
     const line = typeof text === "string" ? oneLine(text, PLAN_STEP_MAX) : "";
     if (!line) continue;
-    const step: SubsessionPlanStep = byText.get(line) ?? { text: line, status: status === "left" ? "left" : "pending" };
+    const key = hasIds ? steps.size : line;
+    const step: SubsessionPlanStep = steps.get(key) ?? { text: line, status: status === "left" ? "left" : "pending" };
     if (status === "in_progress") step.status = "in_progress";
-    byText.set(line, step);
+    steps.set(key, step);
   }
-  return [...byText.values()].slice(0, PLAN_MAX_STEPS);
+  return [...steps.values()].slice(0, PLAN_MAX_STEPS);
 }
 
 /** The capped logs. pendingInput is not one of them: accepted input is never dropped. */

@@ -127,6 +127,8 @@ describe("a project's coordinator", () => {
     }
     expect((await call(PROJECT, "start_thread", args)).isError).toBe(false);
     expect((await call(PROJECT, "start_thread", { ...args, title: "Draft a page" })).isError).toBe(false);
+    expect(JSON.parse((await call("task:s1", "read_thread", {})).text).thread_id).toBe("s1");
+    expect((await call("task:s1", "read_thread", { thread_id: "s2" })).isError).toBe(true);
     const page = JSON.parse((await call(PROJECT, "list_threads", { limit: 1 })).text);
     expect(page).toMatchObject({ total: 2, next_cursor: "1" });
     expect((await call(PROJECT, "message_thread", { thread_id: "s1", context_message_ids: ["1", "2"] })).isError).toBe(false);

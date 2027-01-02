@@ -395,7 +395,7 @@
       "memory_check_list",
       "memory_check_resolve",
       "task_spawn",
-      "task_progress",
+      "task_progress #3",
       "task_transcript",
       "task_cancel",
       "task_message",
@@ -2904,6 +2904,90 @@
           "path",
           "content"
         ]
+      }
+    },
+    "task_progress #3": {
+      "name": "task_progress",
+      "keys": [
+        "name",
+        "description",
+        "inputSchema",
+        "handler",
+        "alwaysLoad",
+        "searchHint"
+      ],
+      "description": "List this conversation's sub-sessions, or give id to read steps, progress, decisions and detail (status, messages it has not read yet and what they wait for, brief, progress, checkpoint, report, messages it sent).",
+      "alwaysLoad": true,
+      "searchHint": "sub-session task status list progress report",
+      "annotations": "[unset]",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "A task id such as s3. Omit to list them all.",
+            "type": "string"
+          },
+          "steps": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "active",
+                    "done",
+                    "skipped"
+                  ]
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "status"
+              ]
+            }
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "what": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "why": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "what",
+                "why"
+              ]
+            }
+          }
+        }
       }
     }
   }

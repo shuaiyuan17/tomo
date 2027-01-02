@@ -66,7 +66,7 @@ function PastStep({ look, text, result }: { look: "done" | "left" | "skipped"; t
     {result ? <Reveal open={open}><p className="m-0 pt-0.5 pr-5.5 pl-5 text-muted-foreground [overflow-wrap:anywhere]">{result}</p></Reveal> : null}</li>;
 }
 const PastSteps = ({ done, left, skipped = [] }: { skipped?: string[]; done: readonly WebSubsessionDoneStep[]; left: readonly string[] }) => <ol className={list}>
-  {done.map((step) => <PastStep key={`${step.at}\n${step.text}`} look="done" text={step.text} result={step.result} />)}
+  {done.map((step, i) => <PastStep key={`${step.at}\n${step.text}\n${done.slice(0, i).filter(other => other.at === step.at && other.text === step.text).length}`} look="done" text={step.text} result={step.result} />)}
   {skipped.map((text, i) => <PastStep key={`skipped ${i}`} look="skipped" text={text} />)}
   {left.map((text, i) => <PastStep key={`left ${i}`} look="left" text={text} />)}</ol>;
 

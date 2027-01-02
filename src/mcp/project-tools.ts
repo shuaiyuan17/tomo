@@ -117,7 +117,7 @@ export function mainNotifyTool(notes: Pick<ProjectNotes, "toMain">, projectKey: 
   return defineTool(
     "main_notify",
     [
-      "Leave the owner's main conversation (Tomo there) a note. It is Tomo you write to, not the owner: the owner reads this page, and `post` tells them here.",
+      "Leave the owner's main conversation (Tomo there) a note. It is Tomo you write to, not the owner: the owner reads this page, and `post_message` tells them here.",
       "",
       "Use it for what only the main conversation can do or should know: something this project hands back (a pull request that is ready, a release to make, an account or chat only it reaches), or a fact its own work depends on. What the owner can already read on this page needs no note; do not pass on your replies, your progress or a task's report.",
       "",

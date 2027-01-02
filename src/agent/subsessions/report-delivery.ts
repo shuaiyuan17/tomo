@@ -90,8 +90,8 @@ export class ReportDelivery {
     const excerpt = truncate(report, REPORT_NOTE_EXCERPT);
     const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
     // The report, its title and what it asks of the owner are a model's words.
-    const note = formatTomoEvent("subsession-report", neutralizeTomoEventTags(record.thread ? JSON.stringify({
-      event: "thread-activity", activity: needsOwner(record) ? "ready" : "result", thread_id: record.id, text: excerpt,
+    const note = formatTomoEvent("subsession-report", neutralizeTomoEventTags(record.projectTask ? JSON.stringify({
+      event: "task-activity", activity: needsOwner(record) ? "ready" : "result", task_id: record.id, text: excerpt,
     }) : [
       `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_progress)" : ""}:`,
       excerpt,
@@ -200,8 +200,8 @@ export class ReportDelivery {
   /** The report note's wake: the merged message wake with its backoff (SubsessionWakes); without one (tests), a plain turn. */
   wakeForReport(record: SubsessionRecord): void {
     // The final sibling wakes the coordinator with all the committed report notes.
-    if (record.thread && this.store.list().some(other => other.id !== record.id &&
-      other.parentKey === record.parentKey && other.thread && !other.thread.resolved &&
+    if (record.projectTask && this.store.list().some(other => other.id !== record.id &&
+      other.parentKey === record.parentKey && other.projectTask && !other.projectTask.resolved &&
       (other.status === "queued" || other.status === "active"))) return;
     const wake = this.deps.messageWake;
     this.outward(() => wake

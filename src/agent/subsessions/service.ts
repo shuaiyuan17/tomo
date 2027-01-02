@@ -372,7 +372,7 @@ export class SubsessionService {
     return this.deps.turnOrigin?.(parent)?.relay;
   }
 
-  editThread(parent: string, id: string, change: (record: SubsessionRecord) => void): boolean {
+  editTask(parent: string, id: string, change: (record: SubsessionRecord) => void): boolean {
     let found = false;
     this.store.update(id, (r) => {
       if (r.parentKey !== parent) return;
@@ -524,9 +524,9 @@ export class SubsessionService {
     try { return this.origins.quietFor(parentKey); } catch { return false; }
   }
 
-  /** Never defer a different kind of wake just because a thread also replied. */
-  onlyThreadActivity(key: string): boolean {
-    return !this.deps.hasPendingNote(key, note => !/^<tomo-event type="subsession-(?:message|report)"[^>]*>\n\{"event":"thread-activity",/.test(note));
+  /** Never defer a different kind of wake just because a task also replied. */
+  onlyTaskActivity(key: string): boolean {
+    return !this.deps.hasPendingNote(key, note => !/^<tomo-event type="subsession-(?:message|report)"[^>]*>\n\{"event":"task-activity",/.test(note));
   }
 
   hasWakeNote(parentKey: string): boolean { return this.speech.hasWakeNote(parentKey); }
@@ -1165,9 +1165,9 @@ export class SubsessionService {
           if (outcome.ok) this.runtimes.clear(id, "lastTurnFailed");
           else this.runtimes.of(id).lastTurnFailed = true;
         }
-        if (record.thread && isSpaceSessionKey(record.parentKey) && turn.kind !== "compact") {
+        if (record.projectTask && isSpaceSessionKey(record.parentKey) && turn.kind !== "compact") {
           if (outcome.ok && !outcome.interrupted && !outcome.shutdown && !outcome.stopped) {
-            await this.threadReply(record, outcome.response?.trim());
+            await this.projectTaskReply(record, outcome.response?.trim());
           }
         } else if (!outcome.shutdown) outcome = await this.answerUnanswered(id, turn, outcome);
       } finally {
@@ -1226,11 +1226,11 @@ export class SubsessionService {
     this.pause(record, { kind: "budget", reason }, notice, undefined, told);
   }
 
-  /** Plain thread replies go through the same unread-input guards as a tool-driven wait or finish. */
-  private async threadReply(record: SubsessionRecord, text?: string): Promise<void> {
+  /** Plain task replies go through the same unread-input guards as a tool-driven wait or finish. */
+  private async projectTaskReply(record: SubsessionRecord, text?: string): Promise<void> {
     if (!text) return;
     const row = this.store.get(record.id);
-    if (!row?.thread || row.parentKey !== record.parentKey || TERMINAL_STATUSES.has(row.status)) return;
+    if (!row?.projectTask || row.parentKey !== record.parentKey || TERMINAL_STATUSES.has(row.status)) return;
     const key = row.sessionKey;
     const marker = /^\[(needs_you|ready|progress)\]\s*/i.exec(text);
     const activity = marker?.[1]?.toLowerCase();

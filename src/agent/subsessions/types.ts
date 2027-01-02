@@ -220,7 +220,7 @@ export interface SubsessionRecord {
   title: string;
   brief: string;
   stepProgress?: ProgressSnapshot | undefined;
-  thread?: {
+  projectTask?: {
     root?: string;
     post?: string;
     start: string;

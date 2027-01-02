@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { DM_QUOTE_HEADER, TurnOrigins } from "../src/agent/turn-origins.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
-import { projectMessages } from "../src/spaces/thread-messages.js";
+import { projectMessages } from "../src/spaces/task-messages.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
 const message = (seq: number, content: string, extra: Partial<SessionMessage> = {}): SessionMessage =>
   ({ seq, content, timestamp: 100, channel: "web", role: "user", ...extra });
 
-describe("messages copied into a project thread", () => {
+describe("messages copied into a project task", () => {
   it("relays only a single current DM request and never mixes projects or turns", () => {
     const origins = new TurnOrigins(() => "dm:owner");
     const note = formatTomoEvent("project-message", ["| forwarded", DM_QUOTE_HEADER, "| First", "| Second", "Footer"].join("\n"), { name: "main" });

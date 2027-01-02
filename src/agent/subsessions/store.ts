@@ -69,7 +69,7 @@ export interface CreateTaskInput {
   parentKey: string;
   title: string;
   brief: string;
-  thread?: SubsessionRecord["thread"];
+  projectTask?: SubsessionRecord["projectTask"];
   quote?: string[];
   /** `SubsessionRecord.origin`. */
   origin?: string;
@@ -177,7 +177,7 @@ export class SubsessionStore {
         parentKey: input.parentKey,
         title: input.title,
         brief: input.brief,
-        ...(input.thread ? { thread: input.thread } : {}),
+        ...(input.projectTask ? { projectTask: input.projectTask } : {}),
         ...(input.quote && input.quote.length > 0 ? { quote: input.quote } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         status: "queued",
@@ -207,7 +207,7 @@ export class SubsessionStore {
         sent: [],
         transitions: [{ at: now, from: null, to: "queued", event: "spawn" }],
       };
-      const ack = record.thread?.messages.find(m => m.role === "assistant");
+      const ack = record.projectTask?.messages.find(m => m.role === "assistant");
       if (ack) {
         record.conversation.push({ at: ack.at, seq: 1, from: "task", kind: "reply", text: ack.text, noted: true });
         record.mirrorSeenSeq = record.conversationSeq = 1;

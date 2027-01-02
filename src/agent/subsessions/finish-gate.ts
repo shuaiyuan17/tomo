@@ -128,7 +128,7 @@ export class FinishGate {
         r.report = forced ? withUnreadAtFinish(report.trim(), unread) : report.trim();
         r.reportDelivered = false;
         r.reportAt = this.host.now();
-        r.thread?.messages.push({ at: r.reportAt, role: "assistant", text: r.report });
+        r.projectTask?.messages.push({ at: r.reportAt, role: "assistant", text: r.report });
         r.reportAfter = r.conversationSeq;
         r.reportThrough = read;
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.

@@ -260,7 +260,7 @@ describe("what keeps two projects from writing to each other without end", () =>
     const unread = () => [A, B].map((key) => sessions.getEntry(key)!.lastReplyAt);
     expect(agent.subsessions!.spawn(A, { title: "Chairs", brief: "Count them." }).ok).toBe(true);
     expect((await call(A, "main_notify", { text: "The hall is booked." })).isError).toBe(false);
-    expect((await call(A, "message_thread", { thread_id: "s1", text: "Forty, please." })).isError).toBe(false);
+    expect((await call(A, "message_task", { task_id: "s1", text: "Forty, please." })).isError).toBe(false);
     await exchange(10);
     expect(unread()).toEqual([1_000, 1_000]);
     expect((await send(A, "Garden", "eleven")).isError).toBe(true);

@@ -97,10 +97,10 @@ export class TaskMove {
         if (r.parentKey !== from) throw new Error("the task moved meanwhile");
         r.parentKey = to;
         // A root id is meaningful only inside its original project.
-        if (r.thread) {
-          delete r.thread.root;
-          delete r.thread.post;
-          if (to === ownerKey) delete r.thread;
+        if (r.projectTask) {
+          delete r.projectTask.root;
+          delete r.projectTask.post;
+          if (to === ownerKey) delete r.projectTask;
         }
         if (r.askViaMain && r.askViaMain.at === ask?.at) r.askViaMain.note = askName!;
         // Whoever asked for the move hears of its end once; back under them, their own report says it.

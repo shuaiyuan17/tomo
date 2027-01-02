@@ -39,7 +39,7 @@ import { turnRan, type TurnOutcome } from "../turn-outcome.js";
 import type { TurnRunner } from "../turn-runner.js";
 import { createTaskCronLink } from "./cron-link.js";
 import type { TurnFailure } from "./failure.js";
-import { buildSubsessionPrompt, buildThreadPrompt } from "./prompt.js";
+import { buildSubsessionPrompt, buildProjectTaskPrompt } from "./prompt.js";
 import { PullRequestClient } from "./pull-request-client.js";
 import { PullRequestWatch } from "./pull-request-watch.js";
 import { SubsessionService } from "./service.js";
@@ -163,8 +163,8 @@ export class SubsessionWiring {
     const groupScope = this.deps.taskScopeIsGroup(key);
     const parent = groupScope ? this.deps.parentKeyOf(key) : undefined;
     return {
-      staticPrompt: service?.byKey(key)?.thread && isSpaceSessionKey(service.parentKeyOf(key) ?? "")
-        ? buildThreadPrompt(nonce) : buildSubsessionPrompt({
+      staticPrompt: service?.byKey(key)?.projectTask && isSpaceSessionKey(service.parentKeyOf(key) ?? "")
+        ? buildProjectTaskPrompt(nonce) : buildSubsessionPrompt({
         agentName: config.agentName ?? "Tomo",
         ownerName: config.owner?.displayName ?? config.owner?.name ?? "the owner",
         envelopeNonce: nonce,

@@ -291,7 +291,7 @@ export class TaskSpeech {
         pushConversation(r, { at, from: "task", kind, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
-    if (kind === "notify" && !record.thread) {
+    if (kind === "notify" && !record.projectTask) {
       // The same message again (a retried turn): no new note, and it keeps the
       // wake it had (held, or the one already sent and its retries).
       const heldUntil = already ? this.notifyWakes.heldAt(record.id, matched ?? name) : this.notifyWakes.wake(record, name);

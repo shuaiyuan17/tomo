@@ -322,7 +322,7 @@ export function sdkOptions(
       ...MEMORY_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // Registered per session kind (internal-server.ts): the task_* tools a
       // sub-session reports through, and the owner's task_spawn/status/cancel/message.
-      ...["start_thread", "message_thread", "read_thread", "list_threads", "rename_thread", "set_thread_resolved", "post_message"].map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
+      ...["start_task", "message_task", "read_task", "list_tasks", "rename_task", "set_task_resolved", "post_message"].map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       ...SUBSESSION_TASK_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`),
       // Registered only on the owner's DM session (internal-server.ts).
       `mcp__${TOMO_INTERNAL_MCP_NAME}__home_check`,

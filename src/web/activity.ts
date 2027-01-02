@@ -285,7 +285,7 @@ const knownTool = (tool: string): tool is ToolKind => Object.hasOwn(ACTIVITY_REA
 export function toolActivity(name: string, input: ToolInput): ToolActivity | undefined {
   const tool = internalToolName(name);
   if (tool === "task_progress" && !Array.isArray(input.steps)) {
-    return { kind: "task_status", ...optional("id", line(input.thread_id ?? input.id)) };
+    return { kind: "task_status", ...optional("id", line(input.task_id ?? input.id)) };
   }
   if (!tool || !knownTool(tool)) return undefined;
   // The reader under a tool takes that tool's kind: the table's type pairs them, the lookup cannot say so.

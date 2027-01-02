@@ -130,7 +130,7 @@ function tool(id: string, cells: Cells): MatrixRow {
 
 const TOOL_ROWS: MatrixRow[] = [
   ...["list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"].map((name) => tool(name, CHAT_SESSIONS)),
-  ...["post_message", "start_thread", "message_thread", "read_thread", "list_threads", "rename_thread", "set_thread_resolved"].map(name => tool(name, PROJECT_ONLY)),
+  ...["post_message", "start_task", "message_task", "read_task", "list_tasks", "rename_task", "set_task_resolved"].map(name => tool(name, PROJECT_ONLY)),
   tool("main_notify", PROJECT_ONLY),
   ...["schedule_create", "schedule_list", "schedule_enable", "schedule_remove"].map((name) => tool(name, CHAT_AND_TASKS)),
   ...["todo_add", "todo_list", "todo_resolve"].map((name) => tool(name, CHAT_SESSIONS)),

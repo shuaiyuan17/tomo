@@ -82,8 +82,8 @@ export function isReportNote(note: string): boolean {
 
 /** A task's words (or fallback answer) for the owning session: labeled, quoted in full, with what is expected. `askableAsIs`: a question whose options ask_owner can show. */
 export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true, askableAsIs = false): string {
-  if (record.thread) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(JSON.stringify({
-    event: "thread-activity", thread_id: record.id, activity: kind === "ask" ? "needs_you" : "progress", text: body,
+  if (record.projectTask) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(JSON.stringify({
+    event: "task-activity", task_id: record.id, activity: kind === "ask" ? "needs_you" : "progress", text: body,
   })), { name });
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
@@ -137,8 +137,8 @@ export function noticeNoteName(id: string | undefined, notice: string, cause: No
 
 /** A harness notice, handed to the owning session instead of the owner's chat. */
 export function formatNoticeNote(notice: string, cause: NoticeCause, name: string, record?: SubsessionRecord): string {
-  if (record?.thread) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(JSON.stringify({
-    event: "thread-activity", thread_id: record.id, activity: cause.ended ? "result" : "needs_you",
+  if (record?.projectTask) return formatTomoEvent("subsession-message", neutralizeTomoEventTags(JSON.stringify({
+    event: "task-activity", task_id: record.id, activity: cause.ended ? "result" : "needs_you",
     status: record.status, text: notice, reason: cause.reason,
   })), { name });
   const lines: string[] = [];

@@ -302,13 +302,13 @@ describe("a task a project starts on a message from the main conversation", () =
     await waitFor(() => expect(agent.subsessions!.get(id)).toBeDefined());
   }
 
-  it("starts a thread without a project user id, passes the checked DM quote as relay and returns the result", async () => {
+  it("starts a task without a project user id, passes the checked DM quote as relay and returns the result", async () => {
     let launch: Said | undefined, invalid: Said | undefined;
     answer = async (prompt, key) => {
       if (key === PROJECT && prompt.includes('type="project-message"')) {
         const msg = agentInternals(agent).sessions.get(PROJECT).messages.find(m => m.fromMain)!;
-        invalid = await call(PROJECT, "start_thread", { title: "Compare venues", message_id: String(msg.seq) });
-        launch = await call(PROJECT, "start_thread", { title: "Compare venues", instructions: "Compare the three venues for price." });
+        invalid = await call(PROJECT, "start_task", { title: "Compare venues", message_id: String(msg.seq) });
+        launch = await call(PROJECT, "start_task", { title: "Compare venues", instructions: "Compare the three venues for price." });
         return "On it.";
       }
       if (key === "task:s1") return "The mill is cheapest.";
@@ -330,7 +330,7 @@ describe("a task a project starts on a message from the main conversation", () =
     await startedOnTheMessage();
     expect(agent.subsessions!.get("s1")).toMatchObject({ parentKey: PROJECT, origin: DM });
     // The model has no say in it.
-    const spawnTool = toolsOf(PROJECT).find((t) => t.name === "start_thread")!;
+    const spawnTool = toolsOf(PROJECT).find((t) => t.name === "start_task")!;
     expect(JSON.stringify(Object.keys((spawnTool as unknown as { inputSchema: Record<string, unknown> }).inputSchema))).not.toContain("origin");
 
     await waitFor(() => expect(promptsOf("task:s1").length).toBe(1));
@@ -436,7 +436,7 @@ describe("making a project from the main conversation", () => {
     expect(store.readInstructions("c4")).toBe("Plan the beds; ask before buying.");
     expect(changed).toHaveBeenCalledTimes(1);
     // It is a project from the start: the main conversation can write to it.
-    expect(toolsOf("space:c4").map((t) => t.name)).toContain("start_thread");
+    expect(toolsOf("space:c4").map((t) => t.name)).toContain("start_task");
   });
 
   it("neither makes one nor writes to one on the words of a Shelf file the owner only asked about", async () => {

@@ -37,7 +37,7 @@ export class TurnOrigins {
     if (!owner || !notes.includes('type="project-message"')) return notes;
     const messages = notes.split(/(?<=<\/tomo-event>)\n\n/).map(parseTomoEvent).filter(event => event?.type === "project-message" && event.name === "main");
     if (messages.length) {
-      // Several requests can wake one turn. Never guess which one this thread serves.
+      // Several requests can wake one turn. Never guess which one this task serves.
       const relay = messages.length === 1 ? checkedQuote(messages[0]!.body) : undefined;
       this.origins.set(sessionKey, { key: owner, ...(relay ? { relay } : {}) });
     }

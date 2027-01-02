@@ -167,7 +167,7 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
  * is never left out, nor a finished one whose report still needs the owner.
  */
 export function subsessionList(records: readonly SubsessionRecord[], scope: string | SubsessionViewer, now: number, working: (key: string) => boolean, live: (record: SubsessionRecord) => SubsessionLive = () => ({})): WebSubsession[] {
-  const views = records.filter(r => !r.thread?.resolved).flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
+  const views = records.filter(r => !r.projectTask?.resolved).flatMap((r) => { const v = subsessionView(r, scope, now, working(r.sessionKey), live(r)); return v ? [v] : []; });
   return [...railOf(views.filter((v) => !v.group && !v.parent), now), ...railOf(views.filter((v) => !!v.parent), now), ...railOf(views.filter((v) => !!v.group), now)];
 }
 

@@ -127,7 +127,7 @@ describe("moving a task into a project", () => {
     // It is the project's to manage now, and no longer the main conversation's.
     expect((await call(DM, "task_progress", { id: "s1" })).isError).toBe(true);
     answer = (prompt, key) => (key === "task:s1" && prompt.includes("The mill.") ? finishes("task:s1").then(() => "ok") : undefined);
-    expect((await call(PROJECT, "message_thread", { thread_id: "s1", text: "The mill." }, {})).isError).toBe(false);
+    expect((await call(PROJECT, "message_task", { task_id: "s1", text: "The mill." }, {})).isError).toBe(false);
     // The task hears of the move with its next turn, in a session built for its new place: a project's task writes no memory.
     await waitFor(() => expect(promptsOf("task:s1").length).toBe(2));
     expect(promptsOf("task:s1")[1]).toContain('you now answer to the project "Launch", not the owner\'s main conversation');
@@ -265,7 +265,7 @@ describe("moving a task back to the main conversation", () => {
     expect(left).toContain("It is no longer yours");
     expect(left).not.toContain("Its question is not yours");
     // The main conversation answers it now; the project's tools no longer reach it.
-    expect((await call(PROJECT, "message_thread", { thread_id: "s1", text: "The barn." }, {})).isError).toBe(true);
+    expect((await call(PROJECT, "message_task", { task_id: "s1", text: "The barn." }, {})).isError).toBe(true);
     expect((await call(DM, "task_message", { id: "s1", text: "The mill." })).isError).toBe(false);
   });
 

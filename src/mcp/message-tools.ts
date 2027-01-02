@@ -333,7 +333,7 @@ export function postTool(send: Pick<ProactiveSendService, "postToFeed">, project
   return defineTool(
     "post_message",
     [
-      "Post to this project's conversation. Use the returned project_post_id to group independent threads.",
+      "Post to this project's conversation. Use the returned project_post_id to group independent tasks.",
       "",
       "Your reply to the owner's message is shown there already, and so is what you write in a turn no message started (a scheduled job, a background agent's report): do not post those again. Use this when what you write would otherwise not be shown, such as while passing on a task's report, or to tell the owner something in the middle of long work.",
       "",

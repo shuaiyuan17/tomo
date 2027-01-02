@@ -1,5 +1,5 @@
 import { progressShape } from "../agent/subsessions/progress-schema.js";
-import { projectThreadTools, threadSelfTools } from "./project-threads.js";
+import { projectTaskTools, projectTaskSelfTools } from "./project-task-tools.js";
 import { config } from "../config.js";
 import { buildCronTools } from "./cron-tools.js";
 import { buildPetTools } from "./pet-tools.js";
@@ -161,7 +161,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
       access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, ownSpaceDir, origin: callerSessionKey }),
       ownSpaceDir,
     }),
-    ...(ports.subsessions ? projectThreadTools(ports, callerSessionKey, id, ports.subsessions) : []),
+    ...(ports.subsessions ? projectTaskTools(ports, callerSessionKey, id, ports.subsessions) : []),
     // Its own conversation and no other: every turn here is the owner's alone, and there is no wider scope to ask for.
     ...buildRecallTools({
       ...(({ search, recall }) => ({ search, recall }))(storeRecallSource(ports.sessions, callerSessionKey)),
@@ -357,8 +357,8 @@ function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, 
     return parent !== undefined && isSpaceSessionKey(parent) ? parent : undefined;
   };
   return [
-    ...(spaceParent() && subsessions?.byKey(taskKey)?.thread
-      ? threadSelfTools(subsessions, taskKey)
+    ...(spaceParent() && subsessions?.byKey(taskKey)?.projectTask
+      ? projectTaskSelfTools(subsessions, taskKey)
       : buildTaskSelfTools({ service: () => subsessions, key: taskKey })),
     // Bound to the task key: a task schedules check-backs on itself only.
     ...buildCronTools(undefined, taskKey),

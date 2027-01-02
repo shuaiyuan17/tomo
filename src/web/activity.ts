@@ -284,6 +284,9 @@ const knownTool = (tool: string): tool is ToolKind => Object.hasOwn(ACTIVITY_REA
 /** What a call to one of Tomo's internal tools asked for, or undefined (not internal, unknown, or unreadable). */
 export function toolActivity(name: string, input: ToolInput): ToolActivity | undefined {
   const tool = internalToolName(name);
+  if (tool === "task_progress" && !Array.isArray(input.steps)) {
+    return { kind: "task_status", ...optional("id", line(input.thread_id ?? input.id)) };
+  }
   if (!tool || !knownTool(tool)) return undefined;
   // The reader under a tool takes that tool's kind: the table's type pairs them, the lookup cannot say so.
   return (ACTIVITY_READERS[tool] as (input: ToolInput, kind: ToolKind) => ToolActivity | undefined)(input, tool);
@@ -433,6 +436,10 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
     return new RegExp(`^${TASK_ID} shows as needing the owner again: `).test(text) ? {} : undefined;
   },
   task_status: (text) => {
+    if (text.startsWith("{")) {
+      const detail = json(text)?.detail;
+      if (typeof detail === "string") text = detail;
+    }
     if (text === "No sub-sessions.") return count(0);
     const status = new RegExp(`^${TASK_ID}: .*\\nStatus: ([^\\n—]+)`).exec(text)?.[1];
     if (status !== undefined) return { status: status.trim() };
@@ -537,7 +544,8 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
 
 /** Undefined for an unknown wording. `noop`: returned normally but nothing happened; the tool's own sentence. */
 export function toolOutcome(name: string, output: string): ToolOutcome | undefined {
-  const tool = internalToolName(name);
+  const nameInCall = internalToolName(name);
+  const tool = nameInCall === "task_progress" ? "task_status" : nameInCall;
   if (!tool || !knownTool(tool)) return undefined;
   const text = output.trim();
   // As in toolActivity: the reader under a tool is the one for that tool.

@@ -842,7 +842,7 @@ describe("SubsessionService", () => {
 });
 
 describe("SubsessionService: a later task_finish keeps an unread report", () => {
-  it("keeps the first report beside the second while its note is unread; task_status shows both", async () => {
+  it("keeps the first report beside the second while its note is unread; task_progress shows both", async () => {
     let n = 0;
     const h = harness({}, working((turn, hh) => {
       n += 1;
@@ -1251,7 +1251,7 @@ describe("SubsessionService: the task_finish refusal streak", () => {
     const note = h.notes.get("dm:owner")!.find((x) => x.includes('type="subsession-report"'))!;
     expect(note).toContain("finished with 2 messages it never read");
     expect(note).toContain("2. second unread");
-    expect(note).toContain("read it with task_status");
+    expect(note).toContain("read it with task_progress");
   });
 });
 

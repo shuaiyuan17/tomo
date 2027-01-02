@@ -143,7 +143,7 @@ function remoteTurn(
   if (basics.start && !remote?.startSent) parts.push(formatStartEvent(record, now));
   parts.push(...fresh.map((i) => i.text));
   if (lostAnswer && fresh.length < inputs.length) parts.push(formatLostAnswerNote(lostAnswer, now));
-  if (basics.kind === "continue") parts.push(formatContinueEvent(now));
+  if (basics.kind === "continue") parts.push(formatContinueEvent(now, !!record.thread));
 
   // An earlier go-ahead cannot raise the cap twice. A delayed relay can
   // arrive after the budget notice even though the owner spoke before it.
@@ -203,7 +203,7 @@ export function takeMidTurnInput(record: Readonly<SubsessionRecord>, turn: Reado
   const fresh = record.pendingInput.filter((i) => i.seq > turn.through && i.seq < (turn.joinsBefore ?? Infinity));
   if (fresh.length === 0) return undefined;
   return {
-    text: [formatMidTurnInputNote(fresh.length, now), ...fresh.map((i) => i.text)].map((t) => markNonce(t, nonce)).join("\n\n"),
+    text: [formatMidTurnInputNote(fresh.length, now, !!record.thread), ...fresh.map((i) => i.text)].map((t) => markNonce(t, nonce)).join("\n\n"),
     through: fresh[fresh.length - 1]!.seq,
     fromOwner: fresh.some(isOwnerInput),
     ownerMessage: fresh.some(isOwnerMessageInput),

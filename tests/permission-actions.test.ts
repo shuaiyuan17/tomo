@@ -492,13 +492,13 @@ describe("a summoned group's sub-session calls", () => {
     expect(h.notes[0].body).toContain("Started s1");
   });
 
-  it("task_status, task_cancel and task_message stay refused without asking (their answers would show the owner's tasks)", async () => {
+  it("task_progress, task_cancel and task_message stay refused without asking (their answers would show the owner's tasks)", async () => {
     const h = harness();
     const svc = service();
     const owner = buildTaskOwnerTools({ service: () => svc, scope: () => OWNER_DM_KEY });
     await call(owner, "task_spawn", { title: "Mine", brief: "b" });
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => undefined, askOwner: askOwnerFor(h.broker, OWNER_DM_KEY), ownerScope: OWNER_DM_KEY });
-    expect((await call(tools, "task_status", {})).isError).toBe(true);
+    expect((await call(tools, "task_progress", {})).isError).toBe(true);
     expect((await call(tools, "task_cancel", { id: "s1" })).isError).toBe(true);
     expect((await call(tools, "task_message", { id: "s1", text: "go on" })).isError).toBe(true);
     expect(h.chat.sent).toEqual([]);

@@ -100,7 +100,7 @@ export function buildProjectTools(scope: CallerScope): RuntimeTool[] {
         return textResult([
           `Moved ${moved.record.id} to ${target === scope.key ? "this conversation" : target}. It is ${moved.record.status}.`,
           ...(moved.notes > 0 ? [`${moved.notes} unread note${moved.notes === 1 ? "" : "s"} of it went along${target === scope.key ? ": you get them on your next turn" : ""}.`] : []),
-          ...(moved.report !== undefined ? [target === scope.key ? `Its report #${moved.report} was read in the project already and is not handed over again: task_status ${moved.record.id} shows it.` : `Its report #${moved.report}, which you have read, is not handed over again there.`] : []),
+          ...(moved.report !== undefined ? [target === scope.key ? `Its report #${moved.report} was read in the project already and is not handed over again: task_progress ${moved.record.id} shows it.` : `Its report #${moved.report}, which you have read, is not handed over again there.`] : []),
           ...(moved.ask !== undefined ? [target === scope.key ? "Its open question comes to you in a note on your next turn." : "Its open question is the project's to answer now: don't put it to the owner yourself. If you already did, tell them their answer goes to the project."] : []),
         ].join("\n"));
       },

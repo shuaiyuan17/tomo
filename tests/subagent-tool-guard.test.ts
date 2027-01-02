@@ -13,9 +13,9 @@ const tool = (name: string) => `mcp__tomo-internal__${name}`;
 beforeEach(() => vi.mocked(log.warn).mockClear());
 
 describe("subagentDeniedTaskTools", () => {
-  it("is every tool a sub-session reports through, and not task_status", () => {
+  it("is every tool a sub-session reports through, and not memory_read", () => {
     expect([...subagentDeniedTaskTools("tomo-internal")].sort()).toEqual(
-      ["task_ask", "task_checkpoint", "task_finish", "task_plan", "task_reopen", "task_reply", "task_update"].map(tool),
+      ["task_ask", "task_checkpoint", "task_finish", "task_progress", "task_reopen", "task_reply"].map(tool),
     );
   });
 });
@@ -27,11 +27,11 @@ describe("subagentTaskToolGuardHooks: the recorded answers", () => {
   const hook = entry.hooks[0] as unknown as (input: Record<string, unknown>) => Promise<unknown>;
   const sub = { agent_id: "a1", agent_type: "Explore" };
   const table: Array<[label: string, input: Record<string, unknown>, expected: object]> = [
-    ...["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"]
+    ...["task_reply", "task_ask", "task_progress", "task_checkpoint", "task_finish", "task_reopen"]
       .map((name): [string, Record<string, unknown>, object] => [`a subagent's ${name}`, { tool_name: tool(name), tool_input: { report: "done" }, ...sub }, DENY]),
     ["a subagent's task_finish, no input", { tool_name: tool("task_finish"), ...sub }, DENY],
     ["a subagent's task_finish, null input", { tool_name: tool("task_finish"), tool_input: null, ...sub }, DENY],
-    ["a subagent's task_status", { tool_name: tool("task_status"), tool_input: {}, ...sub }, ALLOWED],
+    ["a subagent's memory_read", { tool_name: tool("memory_read"), tool_input: {}, ...sub }, ALLOWED],
     ["the session's own task_finish", { tool_name: tool("task_finish"), tool_input: { report: "done" } }, ALLOWED],
     ["an empty agent_id", { tool_name: tool("task_finish"), tool_input: {}, agent_id: "", agent_type: "Explore" }, ALLOWED],
     ["an --agent session's main thread (a type, no id)", { tool_name: tool("task_finish"), tool_input: {}, agent_type: "Explore" }, ALLOWED],
@@ -61,8 +61,8 @@ describe("subagentTaskToolGuardHooks: the recorded answers", () => {
   });
 
   it("refuses a subagent that gave no type, and logs it without one", async () => {
-    expect(await hook({ tool_name: tool("task_plan"), tool_input: {}, agent_id: "a2" })).toStrictEqual(DENY);
-    expect(vi.mocked(log.warn).mock.calls).toEqual([[{ key: "task:s1", tool: tool("task_plan"), agentId: "a2", agentType: undefined }, BLOCKED]]);
+    expect(await hook({ tool_name: tool("task_progress"), tool_input: {}, agent_id: "a2" })).toStrictEqual(DENY);
+    expect(vi.mocked(log.warn).mock.calls).toEqual([[{ key: "task:s1", tool: tool("task_progress"), agentId: "a2", agentType: undefined }, BLOCKED]]);
   });
 });
 
@@ -84,7 +84,7 @@ describe("subagentTaskToolGate: a call that is not Claude's", () => {
     // A type without an id is the session's own thread, running as that agent type.
     expect(await gate({ ...finish, caller: { agentType: "worker" } })).toEqual({ allow: true });
     const sub = { agentId: "thread-2" };
-    expect(await gate({ ...finish, tool: "task_status", caller: sub })).toEqual({ allow: true });
+    expect(await gate({ ...finish, tool: "memory_read", caller: sub })).toEqual({ allow: true });
     expect(await gate({ ...finish, server: "other", caller: sub })).toEqual({ allow: true });
     // The Claude name on a call that is not an MCP call names nothing.
     expect(await gate({ name: tool("task_finish"), kind: "other", input: {}, background: false, caller: sub })).toEqual({ allow: true });

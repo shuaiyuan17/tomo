@@ -120,7 +120,16 @@ interface SubsessionTransition {
   said?: true;
 }
 
-/** A plan step the task marked done (task_plan), with the one-line result it gave. */
+/** Identity is stable across changes to display text or order. */
+export interface ProgressStep {
+  id: string;
+  label: string;
+  status: "pending" | "active" | "done" | "skipped";
+  note?: string | undefined;
+}
+export interface ProgressDecision { what: string; why: string }
+export interface ProgressSnapshot { steps: ProgressStep[]; decisions: ProgressDecision[] }
+
 export interface SubsessionDoneStep {
   at: number;
   text: string;
@@ -128,8 +137,8 @@ export interface SubsessionDoneStep {
 }
 
 /**
- * A decision or change the owner should know about (task_update). `plan`: why
- * task_plan changed steps. `release`: the harness's line for a lifted pause or
+ * A decision or change the owner should know about (task_progress). `plan`: why
+ * task_progress changed steps. `release`: the harness's line for a lifted pause or
  * a report's ask answered or put back.
  */
 export interface SubsessionUpdate {
@@ -152,7 +161,7 @@ export interface SubsessionCompaction {
   reason?: string;
 }
 
-/** A step still ahead in a task's plan (task_plan). Done steps leave the plan for the history. */
+/** A step still ahead in a task's plan (task_progress). Done steps leave the plan for the history. */
 export interface SubsessionPlanStep {
   text: string;
   /** `left`: not done when the task finished, and no plan set since it was reopened. */
@@ -188,7 +197,7 @@ export interface SubsessionAttachment {
   size: number;
   /** A picture, by its bytes: shown as one. Else only ever a download. */
   image?: true;
-  /** The path the task gave: for the owning session's note and task_status, never sent to a browser. */
+  /** The path the task gave: for the owning session's note and task_progress, never sent to a browser. */
   path: string;
 }
 /** Files one report may carry. */
@@ -210,6 +219,14 @@ export interface SubsessionRecord {
   parentKey: string;
   title: string;
   brief: string;
+  stepProgress?: ProgressSnapshot;
+  thread?: {
+    root?: string;
+    post?: string;
+    start: string;
+    resolved?: boolean;
+    messages: Array<{ at: number; role: string; text: string }>;
+  };
   /**
    * The conversation that is told, once, when this task first ends: set by the
    * harness for a task a project starts on the turn that read a message from
@@ -223,7 +240,7 @@ export interface SubsessionRecord {
   status: SubsessionStatus;
   /** Set exactly when status is `waiting`. */
   waitingOn?: WaitingOn;
-  /** Why it waits, in the harness's words (shown by /s and task_status). */
+  /** Why it waits, in the harness's words (shown by /s and task_progress). */
   waitingReason?: string;
   /** Its own background work was running when it began this external wait, also when it waits for a check-back: that work gone without a report (a restart ends it) wakes it. */
   waitingWithBackgroundWork?: true;
@@ -255,15 +272,15 @@ export interface SubsessionRecord {
   turnsWithoutProgress: number;
   /** The task itself asked for the daemon restart (RestartCoordinator). */
   restartRequested: boolean;
-  /** The steps still ahead, in order, as task_plan last set them (at most PLAN_MAX_STEPS). Unset: no plan. */
+  /** The steps still ahead, in order, as task_progress last set them (at most PLAN_MAX_STEPS). Unset: no plan. */
   plan?: SubsessionPlanStep[];
-  /** task_plan was called since the task finished: a reopen keeps that plan as the new one. */
+  /** task_progress was called since the task finished: a reopen keeps that plan as the new one. */
   planRenewed?: true;
   /** Plan steps marked done, oldest first, at most DONE_STEPS_KEEP. Unset on records written before plans existed. */
   doneSteps?: SubsessionDoneStep[];
   /** How many plan steps were done since it was started or last reopened (doneSteps is trimmed). Unset: not counted yet. */
   stepsDone?: number;
-  /** Decisions and changes (task_update), oldest first, at most UPDATES_KEEP. */
+  /** Decisions and changes (task_progress), oldest first, at most UPDATES_KEEP. */
   updates?: SubsessionUpdate[];
   /** Goal, progress, next step and side effects (task_checkpoint). */
   checkpoint?: string;

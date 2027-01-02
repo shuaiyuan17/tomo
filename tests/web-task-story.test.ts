@@ -35,11 +35,11 @@ describe("where each report was said", () => {
 });
 
 describe("the conversation", () => {
-  const marks = (value: WebSubsessionDetail) => talkLines(value).map((line) => line.kind === "entry" ? line.key : `${line.marker.kind}:${line.key}`);
-  it("has every entry, and one marker where each report was made: no report's text, no plan", () => {
+  const marks = (value: WebSubsessionDetail) => talkLines(value).map((line) => line.kind === "entry" ? line.key : `${line.kind === "report" ? "report" : line.marker.kind}:${line.key}`);
+  it("has every entry, and each result with its full text and attachments", () => {
     expect(marks(again)).toEqual(["e1", "e2", "report:r1", "e3", "e4", "report:r2"]);
     expect(marks(working)).toEqual(["e1", "e2"]);
-    const report = talkLines(again).flatMap((line) => line.kind === "marker" && line.marker.kind === "report" ? [line.marker.report] : []);
+    const report = talkLines(again).flatMap((line) => line.kind === "report" ? [line.report] : []);
     expect(report.map((each) => [each.round, each.text])).toEqual([[1, "Fixed."], [2, "Rotation fixed."]]);
   });
   it("marks where the plan changed and where the task was reopened, by their time: before the first thing said after", () => {

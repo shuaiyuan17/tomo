@@ -1210,7 +1210,7 @@ describe("via-main: a task's unprompted messages wake the main session at most o
     const held = await call("second");
     expect(held.isError).toBeFalsy();
     expect(held.content[0].text).toContain("it is not woken for it");
-    expect(held.content[0].text).toContain("progress goes in task_plan and task_update");
+    expect(held.content[0].text).toContain("progress goes in task_progress");
   });
 });
 

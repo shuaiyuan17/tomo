@@ -9,12 +9,21 @@ export const PRESENCE_TTL_MS = 45_000;
 export class WebPresence {
   private readonly activeAt = new Map<string, number>();
 
+  private observed = false;
+  onReturn?: () => void;
+
+  /** No signal from a client that does not report presence is not an absence. */
+  away(): boolean { return this.observed && !this.active(); }
+
   constructor(private readonly now: () => number = Date.now) {}
 
   report(page: string, active: boolean): void {
+    const returning = active && this.away();
+    this.observed = true;
     for (const [key, at] of this.activeAt) if (!this.fresh(at)) this.activeAt.delete(key);
     if (active) this.activeAt.set(page, this.now());
     else this.activeAt.delete(page);
+    if (returning) this.onReturn?.();
   }
 
   active(): boolean {

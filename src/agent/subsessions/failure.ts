@@ -51,7 +51,7 @@ const CONTAMINATED = "Its conversation itself is what fails, so resuming it will
  * sent again is refused again (and billed again): the harness pauses on the
  * first one, and the way on is a new task, not this one resumed.
  */
-const REFUSED = "The model refused the turn because of what this conversation holds, so the harness did not try it again and resuming it will likely be refused again: cancel it and start the work over as a new task (task_spawn) with a clean brief built from its checkpoint (task_status shows it), on a different model if one is available.";
+const REFUSED = "The model refused the turn because of what this conversation holds, so the harness did not try it again and resuming it will likely be refused again: cancel it and start the work over as a new task (task_spawn) with a clean brief built from its checkpoint (task_progress shows it), on a different model if one is available.";
 
 /** What a category means for resuming, for the owning session; `refused`: a model refusal category (open set). */
 export function failureHint(category: string | undefined, refused = false): string {

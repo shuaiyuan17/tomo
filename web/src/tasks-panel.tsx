@@ -234,7 +234,7 @@ function LastActive({ at, working }: { at: number; working: boolean }) {
   const { t } = useTranslation("tasks");
   const minutes = useMinutesSince(at);
   const full = working ? t("subsession.activeNowTitle") : t("subsession.lastActive", { when: formatDate(at, { dateStyle: "medium", timeStyle: "short" }) });
-  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} aria-label={full} className="shrink-0 text-micro whitespace-nowrap text-muted-foreground tabular-nums">
+  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} aria-label={full} className="shrink-0 self-center text-micro whitespace-nowrap text-muted-foreground tabular-nums">
     {working || minutes < 1 ? t("subsession.activeNow") : formatAge(minutes)}</time>;
 }
 

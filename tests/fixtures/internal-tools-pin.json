@@ -26,7 +26,7 @@
       "memory_check_list",
       "memory_check_resolve",
       "task_spawn",
-      "task_status",
+      "task_progress",
       "task_transcript",
       "task_cancel",
       "task_message",
@@ -220,7 +220,7 @@
       "memory_move",
       "memory_delete",
       "task_spawn #2",
-      "task_status",
+      "task_progress",
       "task_transcript",
       "task_cancel",
       "task_message",
@@ -262,7 +262,7 @@
       "memory_move",
       "memory_delete",
       "task_spawn",
-      "task_status",
+      "task_progress",
       "task_transcript",
       "task_cancel",
       "task_message",
@@ -304,12 +304,10 @@
     "the owner's task (task:s1)": [
       "task_reply",
       "task_ask",
-      "task_plan",
-      "task_update",
+      "task_progress #2",
       "task_checkpoint",
       "task_finish",
       "task_reopen",
-      "task_status #2",
       "schedule_create",
       "schedule_list",
       "schedule_enable",
@@ -324,12 +322,10 @@
     "a group-scoped task (task:s2)": [
       "task_reply",
       "task_ask",
-      "task_plan",
-      "task_update",
+      "task_progress #2",
       "task_checkpoint",
       "task_finish",
       "task_reopen",
-      "task_status #2",
       "schedule_create",
       "schedule_list",
       "schedule_enable",
@@ -342,12 +338,10 @@
     "a task with tools denied (task:s3)": [
       "task_reply",
       "task_ask",
-      "task_plan",
-      "task_update",
+      "task_progress #2",
       "task_checkpoint",
       "task_finish",
       "task_reopen",
-      "task_status #2",
       "schedule_list",
       "schedule_enable",
       "schedule_remove",
@@ -360,12 +354,10 @@
     "the owner's task catalog (ownerTaskToolCatalog)": [
       "task_reply",
       "task_ask",
-      "task_plan",
-      "task_update",
+      "task_progress #2",
       "task_checkpoint",
       "task_finish",
       "task_reopen",
-      "task_status #2",
       "schedule_create",
       "schedule_list",
       "schedule_enable",
@@ -403,7 +395,7 @@
       "memory_check_list",
       "memory_check_resolve",
       "task_spawn",
-      "task_status",
+      "task_progress",
       "task_transcript",
       "task_cancel",
       "task_message",
@@ -430,8 +422,6 @@
       "request_permission",
       "task_reply",
       "task_ask",
-      "task_plan",
-      "task_update",
       "task_checkpoint",
       "task_finish",
       "task_reopen"
@@ -1461,8 +1451,8 @@
         ]
       }
     },
-    "task_status": {
-      "name": "task_status",
+    "task_progress": {
+      "name": "task_progress",
       "keys": [
         "name",
         "description",
@@ -1471,7 +1461,7 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "List this conversation's sub-sessions, or read one in full (status, messages it has not read yet and what they wait for, brief, progress, checkpoint, report, messages it sent).",
+      "description": "List this conversation's sub-sessions, or give id to read steps, progress, decisions and detail (status, messages it has not read yet and what they wait for, brief, progress, checkpoint, report, messages it sent).",
       "alwaysLoad": true,
       "searchHint": "sub-session task status list progress report",
       "annotations": "[unset]",
@@ -1495,7 +1485,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short. task_status, with its record and report, is enough as a rule: use this when a claim you are about to rely on needs checking, starting with turns: 1 (three turns can run to 24,000 characters). Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.",
+      "description": "Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short. task_progress, with its record and report, is enough as a rule: use this when a claim you are about to rely on needs checking, starting with turns: 1 (three turns can run to 24,000 characters). Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session task transcript conversation turns tool calls check verify what it did",
       "annotations": "[unset]",
@@ -1596,7 +1586,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Compact an idle sub-session's conversation now (/compact), while its prompt cache is still warm, so its later turns read a smaller context. Usually after a note that it is idle. It only compacts: the task is not woken and gets no message. Refused for a task that is running or about to run, an ended one, or a cloud one. task_status shows the result (the context before and after).",
+      "description": "Compact an idle sub-session's conversation now (/compact), while its prompt cache is still warm, so its later turns read a smaller context. Usually after a note that it is idle. It only compacts: the task is not woken and gets no message. Refused for a task that is running or about to run, an ended one, or a cloud one. task_progress shows the result (the context before and after).",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session compact context idle cache shrink task",
       "annotations": "[unset]",
@@ -1628,7 +1618,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "The owner did what a finished sub-session's report asked of them (merged the PR, made the choice), or says it no longer needs doing: the task stops showing as needing them. `report` is the number of the report whose ask they answered, as its note or task_status names it: a newer report's ask is never cleared by it. Only on the owner's word, never because the task or anything you read says it is done.",
+      "description": "The owner did what a finished sub-session's report asked of them (merged the PR, made the choice), or says it no longer needs doing: the task stops showing as needing them. `report` is the number of the report whose ask they answered, as its note or task_progress names it: a newer report's ask is never cleared by it. Only on the owner's word, never because the task or anything you read says it is done.",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session done owner action resolved merged needs you",
       "annotations": "[unset]",
@@ -2567,7 +2557,7 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_plan). It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading. A MEDIA:/path line attaches a file.",
+      "description": "Send the owner a message: your answer to a message they sent you (once per message), or, unprompted, a result, a decision they must make, or something that blocks you. Never for progress (that is task_progress). It goes to the main session, which decides whether, when and how the owner hears it; in a turn answering a message the owner wrote in the web task panel, every task_reply stays in that panel, where they are reading. A MEDIA:/path line attaches a file.",
       "alwaysLoad": true,
       "searchHint": "task reply answer notify owner message result decision blocked",
       "annotations": "[unset]",
@@ -2646,8 +2636,8 @@
         ]
       }
     },
-    "task_plan": {
-      "name": "task_plan",
+    "task_progress #2": {
+      "name": "task_progress",
       "keys": [
         "name",
         "description",
@@ -2656,9 +2646,9 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "Set the steps still ahead, in order, replacing the plan before (an empty list clears it). Mark the one you are on in_progress (at most one). Move each step you just finished into `done`, with a short result (a step in `done` is not also kept ahead; to do it again, add it in a later call, in new words). Silent: the owner sees the plan and the finished steps when they look. Set it when you start, and keep it current. Give each step its own words (no two alike), keep them the same from call to call and add new steps at the end; to drop, reword or reorder a step still ahead, give `reason` (why), which the owner sees under Decisions and updates.",
+      "description": "Replace all steps, including done and skipped. Start all pending. Keep ids stable, mark at most one active. Include only new decisions with reasons.",
       "alwaysLoad": true,
-      "searchHint": "task plan steps checklist todo",
+      "searchHint": "task steps progress decisions",
       "annotations": "[unset]",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2670,89 +2660,62 @@
             "items": {
               "type": "object",
               "properties": {
-                "step": {
+                "id": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 2000,
-                  "description": "One short line: what this step gets done (cut at 120 characters)."
+                  "maxLength": 120
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
                 },
                 "status": {
-                  "description": "in_progress for the step you are on; default pending.",
                   "type": "string",
                   "enum": [
                     "pending",
-                    "in_progress"
+                    "active",
+                    "done",
+                    "skipped"
                   ]
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 200
                 }
               },
               "required": [
-                "step"
+                "id",
+                "label",
+                "status"
               ]
-            },
-            "description": "The steps still ahead, in order. Not the finished ones."
+            }
           },
-          "done": {
-            "description": "Steps finished since the last task_plan call.",
-            "maxItems": 20,
+          "decisions": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "step": {
+                "what": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 2000,
-                  "description": "The step, in exactly the words it had in the plan."
+                  "maxLength": 300
                 },
-                "result": {
-                  "description": "What came of it, briefly (several lines are joined into one; cut at 200 characters).",
+                "why": {
                   "type": "string",
-                  "maxLength": 2000
+                  "minLength": 1,
+                  "maxLength": 300
                 }
               },
               "required": [
-                "step"
+                "what",
+                "why"
               ]
             }
-          },
-          "reason": {
-            "description": "Required when this drops, rewords or reorders a step still ahead: why the plan changed (several lines are joined into one; cut at 300 characters).",
-            "type": "string",
-            "maxLength": 2000
           }
         },
         "required": [
           "steps"
-        ]
-      }
-    },
-    "task_update": {
-      "name": "task_update",
-      "keys": [
-        "name",
-        "description",
-        "inputSchema",
-        "handler",
-        "alwaysLoad",
-        "searchHint"
-      ],
-      "description": "Record one line each time you make a choice (an approach, a tool, an option over another), find something that changes the plan, change the scope, or get blocked or unblocked, with the reason in the same line (\"Using X, not Y: Y needs a login\"). Kept with its time and shown to the owner as \"Decisions and updates\", so they can follow why the work went the way it did. Silent (not a message). Not for finishing a step: that is task_plan.",
-      "alwaysLoad": true,
-      "searchHint": "task update decision change blocked scope",
-      "annotations": "[unset]",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "line": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000,
-            "description": "What you decided or found, and why. Several lines are joined into one; cut at 300 characters."
-          }
-        },
-        "required": [
-          "line"
         ]
       }
     },
@@ -2795,7 +2758,7 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "The task is done. First tick what you finished with task_plan. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish. Files you made for the owner to open (a document, a picture, a log) go in `attachments`, at most 10: each is copied when you finish and shows as a card they can open under the report; name them in the report too.",
+      "description": "The task is done. First tick what you finished with task_progress. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish. Files you made for the owner to open (a document, a picture, a log) go in `attachments`, at most 10: each is copied when you finish and shows as a card they can open under the report; name them in the report too.",
       "alwaysLoad": true,
       "searchHint": "task finish done report attach files",
       "annotations": "[unset]",
@@ -2856,26 +2819,6 @@
       "description": "Reopen this task after task_finish, when the owner asks for more work on it, or still has something to do after their message to you. That message took the task out of \"Needs you\": for something still theirs, reopen and task_finish again with owner_action; if they only say they did what your report asked, there is nothing to reopen for.",
       "alwaysLoad": true,
       "searchHint": "task reopen more work",
-      "annotations": "[unset]",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {}
-      }
-    },
-    "task_status #2": {
-      "name": "task_status",
-      "keys": [
-        "name",
-        "description",
-        "inputSchema",
-        "handler",
-        "alwaysLoad",
-        "searchHint"
-      ],
-      "description": "Read this task's record: status, plan, steps done, decisions and updates, checkpoint, and the messages it sent the owner.",
-      "alwaysLoad": true,
-      "searchHint": "task status record",
       "annotations": "[unset]",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

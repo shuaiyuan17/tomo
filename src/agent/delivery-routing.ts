@@ -14,7 +14,7 @@ import {
   replyTargetFromRawSessionKey,
   spaceIdFromSessionKey,
 } from "../sessions/keys.js";
-import type { ReplyTarget, SaidBlock } from "../sessions/types.js";
+import type { ReplyTarget, SaidBlock, SessionMessage } from "../sessions/types.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { DOORBELL_CHANNEL_NAME, type DeliveryTarget, type Doorbell } from "./doorbell.js";
 import type { SpaceFeed } from "./space-feed.js";
@@ -97,12 +97,14 @@ export class DeliveryRouting {
     content: string,
     channelName: string,
     correlation?: { requestId?: string; turnId?: string; mediaRef?: string; said?: SaidBlock[]; asks?: number },
-  ): void {
+  ): number | void {
     try {
-      this.deps.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
-      if (channelName !== DOORBELL_CHANNEL_NAME) return;
+      const entry: SessionMessage = { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() };
+      this.deps.sessions.append(sessionKey, entry);
+      if (channelName !== DOORBELL_CHANNEL_NAME) return entry.seq;
       if (isSpaceSessionKey(sessionKey)) this.deps.spaceFeed.recorded(sessionKey);
       else this.deps.doorbell.recorded();
+      return entry.seq;
     } catch (err) {
       if (channelName === DOORBELL_CHANNEL_NAME && isSpaceSessionKey(sessionKey)) this.deps.spaceFeed.unrecorded(sessionKey);
       const chat = channelName === DOORBELL_CHANNEL_NAME && sessionKey === this.deps.router.ownerSessionKey()

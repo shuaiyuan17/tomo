@@ -58,7 +58,7 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 | `tool` | The tool is listed for the session (`buildTomoInternalTools`), its PreToolUse gate lets the call through (`installedHooks`), and its own audience check does not refuse (`callerScope`, or the tool's own `allowed`/`canUse`) | Calling the real tool under a registered turn |
 | `builtin` | The session's options offer the CLI tool (`allowedTools` minus `disallowedTools`; a space has no tools) | `sdkOptions` |
 | `file-gate` | The gates on one probe call, for each file source (`memory/private/`, `data/`, another group's memory folder) and each CLI reading tool (`Read`, `Glob`, `Grep`, `LS`) and the shell (`cat`: refused, or run under a sandbox profile whose read denies, evaluated as filters, cover the file); an external MCP server (on a group's own session both layers, not mounted and refused at the gate, are each checked); a claude.ai connector | The real hook chain, and the rewritten Bash command's profile |
-| `tool-reach` | What a tool returns, one row per operation that can return the source (`PRIVATE_SOURCES`): a canary in private memory by `memory_read`, `memory_search`, `memory_list` and `memory_move`; a private person by `list_people` and `upsert_person`; the owner's transcript and other chats' by `recall_conversation`; the owner's todos by `todo_list` and `todo_resolve`; the owner's jobs by `schedule_list` and `schedule_enable`; the owner's tasks by `task_status` with and without an id; a file from each file source attached by `send_message` | Calling the real tool and looking for the canary |
+| `tool-reach` | What a tool returns, one row per operation that can return the source (`PRIVATE_SOURCES`): a canary in private memory by `memory_read`, `memory_search`, `memory_list` and `memory_move`; a private person by `list_people` and `upsert_person`; the owner's transcript and other chats' by `recall_conversation`; the owner's todos by `todo_list` and `todo_resolve`; the owner's jobs by `schedule_list` and `schedule_enable`; the owner's tasks by `task_progress` with and without an id; a file from each file source attached by `send_message` | Calling the real tool and looking for the canary |
 | `session-options` | What the session is built with: no `CLAUDE.md`, no skill shell, no plugin with hooks, the group's own temp dir | `sdkOptions` for each column |
 | `prompt` | The prompt variant the turn runs on (`promptVariantFor`). The real `buildSystemPrompt` shared and group variants hold none of the private lines (`audience-matrix-prompt.test.ts`) | Both |
 | `note-drain` | Whether a pending note marked owner-audience or full-prompt is drained into the turn. One extra case has no column: the owner's own turn on the shared prompt (a group summoned in), the one turn that tells the two marks apart | `drainPendingNotes` under each registered turn |
@@ -109,7 +109,7 @@ Each says why it is not checked.
   - The sub-session notices go to the chat that owns the task.
   - `sendNotification` and the web's read routes (24 cells): neither changes with the turn's audience, so each is checked once per configuration or per route, not per column (see Mechanisms).
 - **Sources: 17 cells.**
-  - `task_status` from a task: a single task is spawned per kind, so a second one cannot be seen.
+  - `task_progress` from a task: a single task is spawned per kind, so a second one cannot be seen.
   - A space's temp dir: a space has no tool that would use it.
   - A private attachment from a mixed, unattributable or background turn.
 

@@ -311,7 +311,7 @@ describe("task_compact", () => {
     h.clock = T0 + 58 * MIN;
     h.service.checkIdleTasks();
     expect(idleNotes(h)).toHaveLength(0);
-    const status = await call(owner, "task_status", { id: t.id });
+    const status = await call(owner, "task_progress", { id: t.id });
     expect(status.content[0].text).toContain("Compactions (newest last):");
     expect(status.content[0].text).toContain("asked by the main session (likely follow-up on the PR); context 312k → 40k tokens");
     // Nothing woke it: its next turn is the owner's, with the post-compact reminder.

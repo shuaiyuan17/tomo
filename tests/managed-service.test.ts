@@ -110,7 +110,7 @@ function finishingAgent(report: string) {
   return (api: FakeManagedApi, s: FakeSession, sent: ManagedEvent) => {
     if (sent.type === "user.message") {
       api.emit(s.id, { type: "session.status_running" });
-      const plan = emitToolUse(api, s.id, "task_plan", { steps: [{ step: "Read the README", status: "in_progress" }] });
+      const plan = emitToolUse(api, s.id, "task_progress", { steps: [{ id: "read", label: "Read the README", status: "active" }] });
       api.emit(s.id, { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: [plan] } });
     } else if (sent.type === "user.custom_tool_result") {
       const answered = (sent as { custom_tool_use_id: string }).custom_tool_use_id;

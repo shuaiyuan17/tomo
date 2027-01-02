@@ -2,26 +2,20 @@ import type { WebDecision, WebSubsessionAttachment, WebSubsessionDetail, WebSubs
 import { DONE_STEPS_KEEP } from "../../src/agent/subsessions/types.js";
 import { plainWords } from "./left-facts.js";
 
-/**
- * What an opened task's page is drawn from. The page has two parts. What the task is *now* (what it
- * asks, its reports, its plan, what it decided, its brief) is brought up to date in place. What was
- * *said* is the conversation alone, in order, with one small line (a marker) where a report was made,
- * the plan changed or the task was reopened; the report and the plan themselves are in the first part.
- */
-
+/** Results are task messages. Only plan changes and reopens are navigation markers. */
 type StoryEntry = WebSubsessionDetail["conversation"][number];
 export interface StoryReport { round?: number; at?: number; text: string; truncated: boolean; attachments?: WebSubsessionAttachment[] }
 export type StoryLine = { kind: "entry"; key: string; entry: StoryEntry } | { kind: "report"; key: string; report: StoryReport };
 /** A place in the conversation where something of the other part happened. */
-export type Marker = { kind: "report"; report: StoryReport } | { kind: "plan"; at: number; reason: string } | { kind: "reopened"; at: number };
-export type TalkLine = Extract<StoryLine, { kind: "entry" }> | { kind: "marker"; key: string; marker: Marker };
+export type Marker = { kind: "plan"; at: number; reason: string } | { kind: "reopened"; at: number };
+export type TalkLine = StoryLine | { kind: "marker"; key: string; marker: Marker };
 /**
  * The task's plan. `live`: a round of it is under way. `done`: the steps done in this round (an ended task's last
  * one). The server lists only the latest steps done, over all rounds: `doneCount` is how many this round has, or
  * undefined when that is not known (an ended task whose whole list is this round's). `earlier`: the rounds before,
  * with what they left undone, unless the task has ended: then `left` is what it left itself.
  */
-export interface Plan { live: boolean; done: WebSubsessionDoneStep[]; doneCount: number | undefined; ahead: WebSubsessionPlanStep[]; left: string[]; earlier: { done: WebSubsessionDoneStep[]; left: string[] } }
+export interface Plan { skipped?: string[]; live: boolean; done: WebSubsessionDoneStep[]; doneCount: number | undefined; ahead: WebSubsessionPlanStep[]; left: string[]; earlier: { done: WebSubsessionDoneStep[]; left: string[] } }
 
 const ENDED = new Set<string>(["finished", "failed", "cancelled"]);
 export const storyEnded = (detail: Pick<WebSubsessionDetail, "status">): boolean => ENDED.has(detail.status);
@@ -74,15 +68,11 @@ export function reportsOf(detail: WebSubsessionDetail): StoryReport[] {
   return storyLines(detail).flatMap((line) => line.kind === "report" ? [line.report] : []).reverse();
 }
 
-/**
- * The conversation, with a marker where each report was made, and where the plan changed or the task was
- * reopened. Those two have only a time: each stands before the first thing said after it.
- */
 export function talkLines(detail: WebSubsessionDetail): TalkLine[] {
-  const lines: TalkLine[] = shownLines(detail).map((line) => line.kind === "entry" ? line : { kind: "marker", key: line.key, marker: { kind: "report", report: line.report } });
+  const lines: TalkLine[] = shownLines(detail);
   const timed = (detail.updates ?? []).flatMap((update): Extract<Marker, { at: number }>[] => update.kind === "update" ? (update.plan ? [{ kind: "plan", at: update.at, reason: update.text }] : [])
     : update.milestone === "reopened" ? [{ kind: "reopened", at: update.at }] : []).sort((a, b) => a.at - b.at);
-  const when = (line: TalkLine) => line.kind === "entry" ? line.entry.at : line.marker.kind === "report" ? line.marker.report.at : line.marker.at;
+  const when = (line: TalkLine) => line.kind === "entry" ? line.entry.at : line.kind === "report" ? line.report.at : line.marker.at;
   const seen = new Map<string, number>();
   for (const marker of timed) {
     const at = lines.findIndex((line) => (when(line) ?? 0) > marker.at);
@@ -97,10 +87,12 @@ export function talkLines(detail: WebSubsessionDetail): TalkLine[] {
 export function planOf(detail: WebSubsessionDetail): Plan | undefined {
   const ended = storyEnded(detail), steps = detail.doneSteps ?? [];
   const done = steps.filter((step) => !step.earlier), before = steps.filter((step) => step.earlier);
-  const ahead = ended ? [] : (detail.plan ?? []).filter((step) => step.status !== "left");
-  const left = (detail.plan ?? []).filter((step) => ended || step.status === "left").map((step) => step.text);
-  if (steps.length + ahead.length + left.length === 0) return undefined;
-  return { live: !ended && done.length + ahead.length > 0, done, ahead,
+  const skipped = (detail.plan ?? []).filter(step => step.status === "skipped").map(step => step.text);
+  const remaining = (detail.plan ?? []).filter(step => step.status !== "skipped");
+  const ahead = ended ? [] : remaining.filter((step) => step.status !== "left");
+  const left = remaining.filter((step) => ended || step.status === "left").map((step) => step.text);
+  if (steps.length + skipped.length + ahead.length + left.length === 0) return undefined;
+  return { ...(skipped.length ? { skipped } : {}), live: !ended && done.length + skipped.length + ahead.length > 0, done, ahead,
     doneCount: detail.progress ? Math.max(detail.progress.done, done.length) : done.length >= DONE_STEPS_KEEP ? undefined : done.length,
     left: ended ? left : [], earlier: { done: before, left: ended ? [] : left } };
 }

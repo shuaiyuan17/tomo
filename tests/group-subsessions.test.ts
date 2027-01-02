@@ -94,7 +94,7 @@ async function seedPrivate(agent: AgentInstance): Promise<void> {
   expect(r.isError, text(r)).toBeFalsy();
 }
 
-const TASK_TOOLS = ["task_spawn", "task_status", "task_transcript", "task_message", "task_cancel", "task_compact", "task_done", "task_needs_owner"];
+const TASK_TOOLS = ["task_spawn", "task_progress", "task_transcript", "task_message", "task_cancel", "task_compact", "task_done", "task_needs_owner"];
 
 describe("the group's own chat", () => {
   it("has no sub-session tools without the switch, as before", async () => {
@@ -120,22 +120,22 @@ describe("the group's own chat", () => {
     const id = own[0]!.id;
 
     // It sees its own, and nothing of the others'.
-    const list = text(await call(agent, GROUP, [[GROUP]], "task_status", {}));
+    const list = text(await call(agent, GROUP, [[GROUP]], "task_progress", {}));
     expect(list).toContain("Fix it");
     expect(list).not.toMatch(/Owner's|Other's/);
     for (const other of ["s1", "s2"]) {
-      for (const [name, args] of [["task_status", { id: other }], ["task_transcript", { id: other }], ["task_message", { id: other, text: "stop" }], ["task_cancel", { id: other }], ["task_compact", { id: other }],
+      for (const [name, args] of [["task_progress", { id: other }], ["task_transcript", { id: other }], ["task_message", { id: other, text: "stop" }], ["task_cancel", { id: other }], ["task_compact", { id: other }],
         ["task_done", { id: other, report: 1 }], ["task_needs_owner", { id: other, action: "merge it" }]] as const) {
         const r = await call(agent, GROUP, [[GROUP]], name, args);
         expect([r.isError, text(r).includes(`no task ${other}`)], `${name} ${other}`).toEqual([true, true]);
       }
     }
     expect(agent.subsessions!.get("s1")?.status).not.toBe("cancelled");
-    expect(text(await call(agent, GROUP, [[GROUP]], "task_status", { id }))).toContain("The group asked for a fix.");
+    expect(text(await call(agent, GROUP, [[GROUP]], "task_progress", { id }))).toContain("The group asked for a fix.");
     const cancelled = await call(agent, GROUP, [[GROUP]], "task_cancel", { id });
     expect(cancelled.isError, text(cancelled)).toBeFalsy();
     // The owner's own list is the owner's: the group's task is not on it.
-    expect(text(await call(agent, DM, [["dm"]], "task_status", {}))).not.toContain("Fix it");
+    expect(text(await call(agent, DM, [["dm"]], "task_progress", {}))).not.toContain("Fix it");
   });
 
   it("refuses them on a turn another conversation has a part in, and once the switch is off", async () => {
@@ -145,7 +145,7 @@ describe("the group's own chat", () => {
     expect(text(steered)).not.toContain("pending_owner");
     // Off in the live config (as a reload leaves it): the next call is refused.
     mockConfig.groupPolicies = { [GROUP]: { preset: "unsandboxed" } };
-    const off = await call(agent, GROUP, [[GROUP]], "task_status", {});
+    const off = await call(agent, GROUP, [[GROUP]], "task_progress", {});
     expect(off.isError).toBe(true);
     expect(agent.subsessions!.list(GROUP)).toEqual([]);
   });
@@ -164,7 +164,7 @@ describe("the group's own chat", () => {
   it("summoned into the owner's chat, starts no task of its own and sees none of the owner's", async () => {
     const agent = await boot({ [GROUP]: UNSANDBOXED_WITH_TASKS });
     expect(agent.subsessions!.spawn(DM, { title: "Owner's", brief: "Private work." }).ok).toBe(true);
-    const status = await call(agent, DM, [[GROUP]], "task_status", {});
+    const status = await call(agent, DM, [[GROUP]], "task_progress", {});
     expect([status.isError, text(status)]).toEqual([true, expect.stringContaining("a group has a part in this turn")]);
     // Put to the owner (or refused, with no chat to ask in), as for any summoned group: nothing starts, nothing is the group's.
     const spawned = await call(agent, DM, [[GROUP]], "task_spawn", { title: "Fix it", brief: "b" });

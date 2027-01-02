@@ -42,13 +42,14 @@ async function world(o: { busy?: boolean; parentKey?: string; busyParents?: stri
   const tools = (scope: string) => buildTaskOwnerTools({ service: () => h.service, scope: () => scope });
   const call = async (name: string, args: Record<string, unknown>, scope = parentKey) => {
     const r = await (tools(scope).find((x) => x.name === name)!.handler(args as never, undefined as never) as Promise<{ content: Array<{ text: string }> }>);
-    return r.content[0].text;
+    const text = r.content[0].text;
+    return name === "task_progress" && text.startsWith("{") ? (JSON.parse(text) as { detail: string }).detail : text;
   };
   return {
     h, t, call,
     send: (text: string, more: Record<string, unknown> = {}) => call("task_message", { id: t.id, text, ...more }),
-    detail: () => call("task_status", { id: t.id }),
-    list: () => call("task_status", {}),
+    detail: () => call("task_progress", { id: t.id }),
+    list: () => call("task_progress", {}),
     compact: async () => { expect(h.service.compactNow(parentKey, t.id)).toMatchObject({ ok: true }); await flush(); },
     endCompact: async (outcome?: TaskTurnOutcome) => { endCompact(outcome); await flush(); },
     free: async () => { for (const f of held.splice(0)) f(); await flush(); },
@@ -71,7 +72,7 @@ describe("a message to a finished task", () => {
     expect(await w.list()).not.toContain("unread");
   });
 
-  it("with every slot taken: says who holds them, is listed by task_status, and is read once one is free", async () => {
+  it("with every slot taken: says who holds them, is listed by task_progress, and is read once one is free", async () => {
     const w = await world({ busy: true });
     const reply = await w.send("new work ONE\nwith a second line");
     expect(reply).toMatch(/^Passed to s1\. It has not read it yet: every slot is taken \(s2\)/);
@@ -157,7 +158,7 @@ describe("a message to a finished task", () => {
   });
 });
 
-describe("what else task_status says of unread messages", () => {
+describe("what else task_progress says of unread messages", () => {
   it("a task_message to a task waiting on its question is its answer: read with the turn it wakes, nothing left unread", async () => {
     const w = await world();
     let asked = false;
@@ -167,13 +168,13 @@ describe("what else task_status says of unread messages", () => {
     };
     spawnTask(w.h, { title: "asks" });
     await flush();
-    const waiting = await w.call("task_status", { id: "s2" });
+    const waiting = await w.call("task_progress", { id: "s2" });
     expect(waiting.split("\n").filter((l) => l === "Merge it now?")).toHaveLength(1);
     expect(line(await w.list(), "s2 ")).toContain("[waiting for your answer]");
     expect(await w.call("task_message", { id: "s2", text: "yes, merge" })).toBe("Passed to s2.");
     await flush();
     expect(w.h.turns.filter((x) => x.key === "task:s2" && x.prompt.includes("| yes, merge"))).toHaveLength(1);
-    expect(await w.call("task_status", { id: "s2" })).not.toContain("Messages it has not read");
+    expect(await w.call("task_progress", { id: "s2" })).not.toContain("Messages it has not read");
   });
 
   it("a queued task's note names who holds the slots", async () => {
@@ -283,7 +284,7 @@ describe("what else task_status says of unread messages", () => {
     const q = spawnTask(w.h, { title: "paused" });
     await flush();
     expect(w.h.store.get(q.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota" } });
-    expect(await w.call("task_status", { id: q.id })).toContain("a task_message of your own lets it go on");
+    expect(await w.call("task_progress", { id: q.id })).toContain("a task_message of your own lets it go on");
   });
 
   it("a group's task counts the owner's tasks that hold the slots, without their ids", async () => {
@@ -295,15 +296,15 @@ describe("what else task_status says of unread messages", () => {
     expect(detail).toContain("(s2 and 1 from another conversation)");
     expect(reply + detail + await w.list()).not.toContain("s3");
     // And what the group sent is shown to the group only.
-    expect(await w.call("task_status", { id: "s1" }, "dm:owner")).toContain("no task s1 in this conversation");
-    expect(await w.call("task_status", {}, "dm:owner")).not.toContain("unread");
+    expect(await w.call("task_progress", { id: "s1" }, "dm:owner")).toContain("no task s1 in this conversation");
+    expect(await w.call("task_progress", {}, "dm:owner")).not.toContain("unread");
   });
 
-  it("the task's own task_status leaves them out: it reads them whole, in a turn", async () => {
+  it("the task's own task_progress leaves them out: it reads them whole, in a turn", async () => {
     const w = await world({ busy: true });
     await w.send("new work");
-    const own = buildTaskSelfTools({ service: () => w.h.service, key: w.t.sessionKey }).find((x) => x.name === "task_status")!;
-    const r = await (own.handler({} as never, undefined as never) as Promise<{ content: Array<{ text: string }> }>);
+    const own = buildTaskSelfTools({ service: () => w.h.service, key: w.t.sessionKey }).find((x) => x.name === "task_progress")!;
+    const r = await (own.handler({ steps: [] } as never, undefined as never) as Promise<{ content: Array<{ text: string }> }>);
     expect(r.content[0].text).not.toContain("new work");
   });
 

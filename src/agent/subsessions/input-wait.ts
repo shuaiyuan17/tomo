@@ -1,6 +1,6 @@
 /**
  * What a task has been sent and not read, and what that waits for: for
- * task_message's answer, task_status and the log. It only reads and tells.
+ * task_message's answer, task_progress and the log. It only reads and tells.
  * Whether a turn runs is decided in service.ts (`waitsForSlot`, `drive`).
  */
 import { log } from "../../logger.js";
@@ -53,7 +53,7 @@ export interface UnreadMessage {
 export interface UnreadMessages { messages: UnreadMessage[]; wait: InputWait }
 
 const EXCERPT_MAX = 160;
-/** How many of them task_status shows, oldest first. */
+/** How many of them task_progress shows, oldest first. */
 const LISTED_MAX = 10;
 
 /** The messages (the owner's and the owning session's, not the harness's own input) past `through`. `unsavedSeen`: seen by a turn whose result could not be written. */
@@ -103,7 +103,7 @@ function waitText(wait: InputWait): string {
   }
 }
 
-/** task_status's lines: how many, what they wait for, and each one's start. */
+/** task_progress's lines: how many, what they wait for, and each one's start. */
 export function unreadLines({ messages, wait }: UnreadMessages): string[] {
   const why = waitText(wait);
   const more = messages.length - LISTED_MAX;

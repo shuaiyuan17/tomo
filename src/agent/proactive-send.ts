@@ -30,6 +30,10 @@ import { noteDirectSend } from "./send-attempts.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { isOwnerHandle, ownerSessionKey } from "../owner.js";
 
+function postIds(options: { returnId?: boolean } | undefined, seq: number | void) {
+  return options?.returnId && seq ? { messageIds: [String(seq)] } : {};
+}
+
 export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage; /** A direct send's text, where the provider named it. */ messageIds?: string[] } | { ok: false; error: string };
 
 /**
@@ -189,7 +193,7 @@ export class ProactiveSendService {
    * rules of a direct send; a MEDIA file is the page's copy of it. A question
    * with options asked there goes the same way.
    */
-  async postToFeed(spaceKey: string, rawText: string, options?: Pick<DirectSendOptions, "onTarget" | "question">): Promise<SendResult> {
+  async postToFeed(spaceKey: string, rawText: string, options?: Pick<DirectSendOptions, "onTarget" | "question"> & { returnId?: boolean }): Promise<SendResult> {
     const finalised = prepareToolText(rawText);
     if (finalised.kind === "scaffold-only") return { ok: false, error: `Nothing was posted: the text was all ${HARNESS_FRAMING}. Write the message itself.` };
     if (finalised.kind === "silent") return { ok: true, note: "Note: the message was NO_REPLY, so nothing was posted." };
@@ -212,8 +216,9 @@ export class ProactiveSendService {
     if (options?.onTarget?.(target.channel.name, target.chatId) === false) return CALLED_OFF;
     // What the phone is told of: the words, or for files alone their names.
     await target.channel.send({ chatId: target.chatId, text: !cleanText ? filed.join(", ") : fabricated.length > 0 ? markFabricatedText(cleanText) : cleanText });
+    let seq: number | void;
     try {
-      feed.appendAssistantRecord(spaceKey, `[proactive] ${text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : options?.question !== undefined ? [{ asks: options.question }] : []));
+      seq = feed.appendAssistantRecord(spaceKey, `[proactive] ${text}`, target.channel.name, ...(mediaPaths.length > 0 ? [{ mediaRef }] : options?.question !== undefined ? [{ asks: options.question }] : []));
     } catch (err) {
       log.warn({ err, spaceKey }, "Post: the message could not be recorded");
       return { ok: false, error: `Nothing was posted: the message could not be recorded (${shortErrorMessage(err)}).` };
@@ -223,7 +228,7 @@ export class ProactiveSendService {
       ...(finalised.scaffoldCut ? [`Note: the message was posted shorter than written: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.`] : []),
       ...(refused.length > 0 ? [`Note: ${refused.join(", ")} could not be attached, so the owner cannot open it (${NOT_ATTACHED}). The rest was posted.`] : []),
     ];
-    return { ok: true, ...(notes.length > 0 ? { note: notes.join(" ") } : {}) };
+    return { ok: true, ...postIds(options, seq), ...(notes.length > 0 ? { note: notes.join(" ") } : {}) };
   }
 
   /**

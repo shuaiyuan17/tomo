@@ -51,8 +51,8 @@ describe("toolOutcome reads what the real tools return", () => {
     const tools = buildTaskOwnerTools({ service: () => svc, scope: () => "dm:owner" });
     const spawned = await run(tools, "task_spawn", { title: "Cards", brief: "Build the cards" });
     expect(toolOutcome(I("task_spawn"), textOf(spawned))).toEqual({ id: "s1", status: expect.any(String) });
-    expect(toolOutcome(I("task_status"), textOf(await run(tools, "task_status", {})))).toEqual({ count: 1 });
-    expect(toolOutcome(I("task_status"), textOf(await run(tools, "task_status", { id: "s1" })))).toEqual({ status: expect.any(String) });
+    expect(toolOutcome(I("task_progress"), textOf(await run(tools, "task_progress", {})))).toEqual({ count: 1 });
+    expect(toolOutcome(I("task_progress"), textOf(await run(tools, "task_progress", { id: "s1" })))).toEqual({ status: expect.any(String) });
     const passed = toolOutcome(I("task_message"), textOf(await run(tools, "task_message", { id: "s1", text: "go on" })));
     expect(passed?.delivery).toMatch(/^(passed|queued)$/);
     expect(toolOutcome(I("task_cancel"), textOf(await run(tools, "task_cancel", { id: "s1" })))).toEqual({});
@@ -61,7 +61,7 @@ describe("toolOutcome reads what the real tools return", () => {
     expect(missing.isError).toBe(true);
     expect(failureReason(I("task_message"), textOf(missing))).toBe("no task s9 in this conversation.");
     const empty = buildTaskOwnerTools({ service: () => svc, scope: () => "telegram:-1" });
-    expect(toolOutcome(I("task_status"), textOf(await run(empty, "task_status", {})))).toEqual({ count: 0 });
+    expect(toolOutcome(I("task_progress"), textOf(await run(empty, "task_progress", {})))).toEqual({ count: 0 });
   });
 
   it("todo tools: add, resolve, list", async () => {

@@ -151,7 +151,7 @@ export interface WebSubsession {
   reportSeq?: number;
   /** Never set (a question is the main session's to answer); kept for clients that read it. */
   ask?: string;
-  /** What it is doing now: the plan step it marked in progress (task_plan). */
+  /** What it is doing now: the plan step it marked in progress (task_progress). */
   step?: string;
   /** Finished: what came of it, the first line its report says it in. Absent from an older Tomo. */
   result?: string;

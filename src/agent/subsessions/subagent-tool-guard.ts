@@ -7,13 +7,13 @@ import { SUBSESSION_SELF_TOOL_NAMES } from "../../mcp/subsession-tools.js";
  * The task_* tools belong to the task's own turns, never a subagent's (it sees
  * the whole tool list and could finish, ask or replan). A call carries
  * `caller.agentId` only from a subagent of any type, which is why this is a
- * hook and not `disallowedTools` (Tomo's agents only). task_status stays open.
+ * hook and not `disallowedTools` (Tomo's agents only).
  */
 export const SUBAGENT_TASK_TOOL_DENIAL =
-  "Only the sub-session itself reports on its task: a subagent can't call the task_* tools (task_reply, task_ask, task_plan, task_update, task_checkpoint, task_finish, task_reopen). Put what you found in your final answer; the sub-session reads it and decides what to do with it.";
+  "Only the sub-session itself reports on its task: a subagent can't call the task_* tools (task_reply, task_ask, task_progress, task_checkpoint, task_finish, task_reopen). Put what you found in your final answer; the sub-session reads it and decides what to do with it.";
 
 /** The task tools a subagent may not call, by their own names (no server prefix). */
-const DENIED_TASK_TOOLS: ReadonlySet<string> = new Set(SUBSESSION_SELF_TOOL_NAMES.filter((name) => name !== "task_status"));
+const DENIED_TASK_TOOLS: ReadonlySet<string> = new Set(SUBSESSION_SELF_TOOL_NAMES);
 
 /** Which tools a subagent of a task session may not call, as Claude names them. Exported for tests. */
 export function subagentDeniedTaskTools(mcpName: string): Set<string> {

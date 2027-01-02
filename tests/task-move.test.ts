@@ -125,9 +125,9 @@ describe("moving a task into a project", () => {
     expect(told).toContain("nothing here asks you to start anything");
     expect(told).toContain('Sub-session s1 ("Compare venues") asks you (task_ask):\nMill or barn?');
     // It is the project's to manage now, and no longer the main conversation's.
-    expect((await call(DM, "task_status", { id: "s1" })).isError).toBe(true);
+    expect((await call(DM, "task_progress", { id: "s1" })).isError).toBe(true);
     answer = (prompt, key) => (key === "task:s1" && prompt.includes("The mill.") ? finishes("task:s1").then(() => "ok") : undefined);
-    expect((await call(PROJECT, "task_message", { id: "s1", text: "The mill." }, {})).isError).toBe(false);
+    expect((await call(PROJECT, "message_thread", { thread_id: "s1", text: "The mill." }, {})).isError).toBe(false);
     // The task hears of the move with its next turn, in a session built for its new place: a project's task writes no memory.
     await waitFor(() => expect(promptsOf("task:s1").length).toBe(2));
     expect(promptsOf("task:s1")[1]).toContain('you now answer to the project "Launch", not the owner\'s main conversation');
@@ -265,7 +265,7 @@ describe("moving a task back to the main conversation", () => {
     expect(left).toContain("It is no longer yours");
     expect(left).not.toContain("Its question is not yours");
     // The main conversation answers it now; the project's tools no longer reach it.
-    expect((await call(PROJECT, "task_message", { id: "s1", text: "The barn." }, {})).isError).toBe(true);
+    expect((await call(PROJECT, "message_thread", { thread_id: "s1", text: "The barn." }, {})).isError).toBe(true);
     expect((await call(DM, "task_message", { id: "s1", text: "The mill." })).isError).toBe(false);
   });
 
@@ -278,7 +278,7 @@ describe("moving a task back to the main conversation", () => {
     await waitFor(() => expect(peekPendingNotes(agent, PROJECT)).toEqual([]));
 
     const reported = await move("s2", "main");
-    expect(reported, reported.text).toMatchObject({ isError: false, text: expect.stringContaining("Its report #1 was read in the project already and is not handed over again: task_status s2 shows it.") });
+    expect(reported, reported.text).toMatchObject({ isError: false, text: expect.stringContaining("Its report #1 was read in the project already and is not handed over again: task_progress s2 shows it.") });
     expect([...peekPendingNotes(agent, DM), ...promptsOf(DM)].join("\n")).not.toContain('type="subsession-report"');
 
     const asked = await move("s1", "main");

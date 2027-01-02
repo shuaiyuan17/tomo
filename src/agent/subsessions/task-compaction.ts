@@ -94,7 +94,7 @@ export class TaskCompaction {
     if (!record || record.parentKey !== scope) return { ok: false, error: `no task ${id} in this conversation.` };
     if (!this.host.traitsOf(record).harnessCompact) return { ok: false, error: record.backend === "managed" ? `${id} runs in the cloud, whose sessions compact on their own; task_compact is for tasks on this machine.` : `${id}'s session compacts on its own; task_compact is for Claude sessions on this machine.` };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `${id} is ${record.status} and will not run again; there is nothing worth compacting.` };
-    if (this.compactRequested.has(id)) return { ok: false, error: `${id} is already being compacted; task_status ${id} shows the result once it is done.` };
+    if (this.compactRequested.has(id)) return { ok: false, error: `${id} is already being compacted; task_progress ${id} shows the result once it is done.` };
     if (!this.host.isIdle(record)) {
       const background = this.host.backendFor(record).hasBackgroundWork?.(record) === true;
       return { ok: false, error: background

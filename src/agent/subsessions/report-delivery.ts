@@ -37,7 +37,7 @@ function attachmentLines(files: readonly SubsessionAttachment[] = []): string[] 
 
 /** What to do with a report, in its own note, so it holds for whichever turn reads it; said once per report. */
 function reportCheck(id: string): string {
-  return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_status ${id} shows its brief and the full report; task_transcript ${id}, its last turns, when a claim needs checking). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
+  return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_progress ${id} shows its brief and the full report; task_transcript ${id}, its last turns, when a claim needs checking). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
 }
 
 export class ReportDelivery {
@@ -90,11 +90,13 @@ export class ReportDelivery {
     const excerpt = truncate(report, REPORT_NOTE_EXCERPT);
     const earlier = (record.earlierReports ?? []).map((e) => `#${e.seq}`);
     // The report, its title and what it asks of the owner are a model's words.
-    const note = formatTomoEvent("subsession-report", neutralizeTomoEventTags([
-      `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_status)" : ""}:`,
+    const note = formatTomoEvent("subsession-report", neutralizeTomoEventTags(record.thread ? JSON.stringify({
+      event: "thread-activity", activity: needsOwner(record) ? "ready" : "result", thread_id: record.id, text: excerpt,
+    }) : [
+      `Sub-session ${record.id} ("${record.title}") finished. Its report #${record.reportSeq ?? 1}${report.length > REPORT_NOTE_EXCERPT ? " (start; read the whole report with task_progress)" : ""}:`,
       excerpt,
       ...decisionLines(record),
-      ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_status shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
+      ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_progress shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
       ...attachmentLines(record.attachments),
       needsOwner(record)
         ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}). Their own message to the task clears it too.`
@@ -162,7 +164,7 @@ export class ReportDelivery {
         ? this.deps.persistPendingNotes?.(record.parentKey) ?? false
         : this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-report", neutralizeTomoEventTags([
           `Sub-session ${record.id} ("${record.title}") finished earlier. Its report #${e.seq}, replaced by a later one before it was read:`,
-          e.text.length > REPORT_NOTE_EXCERPT ? `${e.text.slice(0, REPORT_NOTE_EXCERPT - 1)}… (read the whole report with task_status)` : e.text,
+          e.text.length > REPORT_NOTE_EXCERPT ? `${e.text.slice(0, REPORT_NOTE_EXCERPT - 1)}… (read the whole report with task_progress)` : e.text,
           ...attachmentLines(e.attachments),
         ].join("\n")), { name }));
       if (!ok) return false;
@@ -197,6 +199,10 @@ export class ReportDelivery {
 
   /** The report note's wake: the merged message wake with its backoff (SubsessionWakes); without one (tests), a plain turn. */
   wakeForReport(record: SubsessionRecord): void {
+    // The final sibling wakes the coordinator with all the committed report notes.
+    if (record.thread && this.store.list().some(other => other.id !== record.id &&
+      other.parentKey === record.parentKey && other.thread && !other.thread.resolved &&
+      (other.status === "queued" || other.status === "active"))) return;
     const wake = this.deps.messageWake;
     this.outward(() => wake
       ? wake(record.parentKey)

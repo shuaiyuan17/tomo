@@ -108,7 +108,7 @@ describe("task_finish attachments", () => {
     expect(filer.asked).toEqual([]);
   });
 
-  it("a report replaced before it was told keeps its files in its own note, in task_status and in the web view", async () => {
+  it("a report replaced before it was told keeps its files in its own note, in task_progress and in the web view", async () => {
     const filer = fakeFiler();
     const h = harness({}, working((turn, hh) => { hh.service.finish(turn.key, "Report 1", undefined, [{ path: "/work/a.txt", title: "First" }]); }), { fileAttachment: filer.file });
     h.noteWriteFails = 1;

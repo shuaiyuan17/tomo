@@ -1,3 +1,4 @@
+import { projectThreadTools, threadSelfTools } from "./project-threads.js";
 import { config } from "../config.js";
 import { buildCronTools } from "./cron-tools.js";
 import { buildPetTools } from "./pet-tools.js";
@@ -149,7 +150,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
   // What leaves the project's page is the coordinator's word, not a subagent's.
   const ownThread = (extra: unknown): boolean => ownThreadCall(ports.turns, callerSessionKey, extra);
   return [
-    postTool(ports.send, callerSessionKey),
+    ...(!ports.subsessions ? [postTool(ports.send, callerSessionKey)] : []),
     projectQuestionTool(ports.questions, callerSessionKey),
     mainNotifyTool(ports.projectNotes, callerSessionKey, ownThread),
     projectSendTool(ports.projectPeers, callerSessionKey, ownThread),
@@ -159,15 +160,7 @@ function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTo
       access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, ownSpaceDir, origin: callerSessionKey }),
       ownSpaceDir,
     }),
-    ...(ports.subsessions ? buildTaskOwnerTools({
-      service: () => ports.subsessions,
-      scope: () => callerSessionKey,
-      localOnly: true,
-      transcript: (record, turns) => readTaskTranscript(config.sdkSessionsDir, ports.sessions.getSdkSessionId(record.sessionKey), turns),
-      // A project's task runs on Claude only (runtime/select.ts).
-      providerModels: [],
-      ...(config.subsessions.defaultModel ? { defaultModel: config.subsessions.defaultModel } : {}),
-    }) : []),
+    ...(ports.subsessions ? projectThreadTools(ports, callerSessionKey, id, ports.subsessions) : []),
     // Its own conversation and no other: every turn here is the owner's alone, and there is no wider scope to ask for.
     ...buildRecallTools({
       ...(({ search, recall }) => ({ search, recall }))(storeRecallSource(ports.sessions, callerSessionKey)),
@@ -359,12 +352,14 @@ function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, 
     return parent !== undefined && isSpaceSessionKey(parent) ? parent : undefined;
   };
   return [
-    ...buildTaskSelfTools({ service: () => subsessions, key: taskKey }),
+    ...(spaceParent() && subsessions?.byKey(taskKey)?.thread
+      ? threadSelfTools(subsessions, taskKey)
+      : buildTaskSelfTools({ service: () => subsessions, key: taskKey })),
     // Bound to the task key: a task schedules check-backs on itself only.
     ...buildCronTools(undefined, taskKey),
     // No recall: a task's turns are not recorded in a Tomo transcript (its
     // output never reaches a chat), so there is nothing to search; its
-    // record (task_status) and the SDK's own context are what it has.
+    // record (task_progress) and the SDK's own context are what it has.
     ...buildPeopleTools({
       workspaceDir: config.workspaceDir,
       includePrivate: () => !groupScope(),

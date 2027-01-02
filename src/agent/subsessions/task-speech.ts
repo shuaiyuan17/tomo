@@ -284,14 +284,14 @@ export class TaskSpeech {
     this.markDelivery(record.id, body, true);
     if (kind !== "fallback") this.host.tallyOf(record.id).spoke = true;
     if (!already) {
-      // The note is the durable copy; the record's log is for task_status and
+      // The note is the durable copy; the record's log is for task_progress and
       // the panel (marked so the mirror does not show it twice).
       this.host.safely(() => this.store.update(record.id, (r) => {
         r.sent.push({ at, kind, text: body, via: "main" });
         pushConversation(r, { at, from: "task", kind, text: truncate(bare ?? body, CONVERSATION_TEXT_MAX), noted: true });
       }), "record a message handed to the main session");
     }
-    if (kind === "notify") {
+    if (kind === "notify" && !record.thread) {
       // The same message again (a retried turn): no new note, and it keeps the
       // wake it had (held, or the one already sent and its retries).
       const heldUntil = already ? this.notifyWakes.heldAt(record.id, matched ?? name) : this.notifyWakes.wake(record, name);

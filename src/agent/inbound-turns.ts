@@ -18,6 +18,7 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
@@ -384,12 +385,15 @@ export class InboundTurns {
     const strict = !isDm && groupStrictDelivery(key, config);
     const strictNote = strict ? `\n${strictDeliveryReminder(key)}` : "";
     const lateNote = answeredLateNote(items);
+    // A reference for the coordinator only. Keep the transcript and the owner's message unchanged.
+    const reference = items.length === 1 && last.recordedSeq !== undefined && isProjectSessionKey(key)
+      ? `[message_id=${last.recordedSeq}]\n` : "";
 
     try {
       await this.runUserTurn({
         key,
         // The body is what people wrote, framed; only the notes around it are the harness's.
-        promptText: `${switchNote}${lateNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
+        promptText: `${switchNote}${lateNote}${reference}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),

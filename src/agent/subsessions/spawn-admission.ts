@@ -41,7 +41,7 @@ export function validateAgentModel(model: string): string | null {
 }
 
 /** What task_spawn gives. */
-export interface SpawnInput { title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string; readOnly?: boolean }
+export interface SpawnInput { thread?: CreateTaskInput["thread"]; title: string; brief: string; quote?: string[]; model?: string; effort?: string; backend?: "local" | "managed" | "acp"; budgetCents?: number; repo?: RepoSpawn; agent?: string; cwd?: string; readOnly?: boolean }
 
 export class SpawnAdmission {
   constructor(private readonly host: ServiceHost) {}
@@ -123,6 +123,7 @@ export class SpawnAdmission {
       ok: true,
       create: {
         parentKey, title: input.title, brief: input.brief,
+        ...(input.thread ? { thread: input.thread } : {}),
         ...(input.quote ? { quote: isGroupSessionKey(parentKey) ? input.quote : markPicks(this.ownerSaid(parentKey), input.quote).quotes } : {}),
         ...this.originOf(parentKey),
         ...(input.model ? { model: input.model.trim() } : {}),

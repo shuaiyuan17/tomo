@@ -96,6 +96,12 @@ export class TaskMove {
       updated = this.deps.store.update(record.id, (r) => {
         if (r.parentKey !== from) throw new Error("the task moved meanwhile");
         r.parentKey = to;
+        // A root id is meaningful only inside its original project.
+        if (r.thread) {
+          delete r.thread.root;
+          delete r.thread.post;
+          if (to === ownerKey) delete r.thread;
+        }
         if (r.askViaMain && r.askViaMain.at === ask?.at) r.askViaMain.note = askName!;
         // Whoever asked for the move hears of its end once; back under them, their own report says it.
         if (to === ownerKey || !open) delete r.origin;
@@ -135,8 +141,8 @@ export class TaskMove {
 
   private arrivedNote(record: SubsessionRecord, from: string, ownerKey: string, at: number, reportRead: boolean): string {
     return formatTomoEvent("subsession-message", neutralizeTomoEventTags([
-      `Sub-session ${record.id} ("${record.title}") was moved here from ${this.named(from, ownerKey)}, by the owner's main conversation. It is yours now: its messages, questions and report come to you, and task_status ${record.id} shows its brief and where it stands (${record.status}).`,
-      ...(reportRead ? [`It has finished already: its report #${reportNumber(record)} was read where it was before and is not handed over again. task_status ${record.id} shows it.`] : []),
+      `Sub-session ${record.id} ("${record.title}") was moved here from ${this.named(from, ownerKey)}, by the owner's main conversation. It is yours now: its messages, questions and report come to you, and task_progress ${record.id} shows its brief and where it stands (${record.status}).`,
+      ...(reportRead ? [`It has finished already: its report #${reportNumber(record)} was read where it was before and is not handed over again. task_progress ${record.id} shows it.`] : []),
       "This is the harness telling you what changed, not a request from the owner: nothing here asks you to start anything.",
     ].join("\n")), { name: `${record.id}:moved-${at}` });
   }

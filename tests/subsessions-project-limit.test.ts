@@ -108,7 +108,7 @@ describe("a project's tasks working at once", () => {
     expect(w.h.turns).toHaveLength(turns);
     expect(w.h.service.unread(a)?.wait).toEqual({ on: "slot", holders: { ids: [b], others: 0, project: true } });
     // Its coordinator is told which limit, and whose it is to change.
-    const status = buildTaskOwnerTools({ service: () => w.h.service, scope: () => PROJECT }).find((t) => t.name === "task_status")!;
+    const status = buildTaskOwnerTools({ service: () => w.h.service, scope: () => PROJECT }).find((t) => t.name === "task_progress")!;
     const told = await (status.handler({ id: a } as never, undefined as never) as Promise<{ content: Array<{ text: string }> }>);
     expect(told.content[0]!.text).toContain(`its project already runs as many tasks at once as it may (${b}; subsessions.maxRunningPerProject, which the owner can change in the web UI, Study, Settings, or by asking Tomo in their main conversation)`);
     await w.end(b);

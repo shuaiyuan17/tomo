@@ -68,6 +68,7 @@ export interface CreateTaskInput {
   parentKey: string;
   title: string;
   brief: string;
+  thread?: SubsessionRecord["thread"];
   quote?: string[];
   /** `SubsessionRecord.origin`. */
   origin?: string;
@@ -175,6 +176,7 @@ export class SubsessionStore {
         parentKey: input.parentKey,
         title: input.title,
         brief: input.brief,
+        ...(input.thread ? { thread: input.thread } : {}),
         ...(input.quote && input.quote.length > 0 ? { quote: input.quote } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
         status: "queued",
@@ -204,6 +206,11 @@ export class SubsessionStore {
         sent: [],
         transitions: [{ at: now, from: null, to: "queued", event: "spawn" }],
       };
+      const ack = record.thread?.messages.find(m => m.role === "assistant");
+      if (ack) {
+        record.conversation.push({ at: ack.at, seq: 1, from: "task", kind: "reply", text: ack.text, noted: true });
+        record.mirrorSeenSeq = record.conversationSeq = 1;
+      }
       table.tasks.push(record);
       log.info({ id, parentKey: input.parentKey, title: input.title }, "Sub-session created");
       return clone(record);
@@ -975,7 +982,7 @@ function parseOpenedPullRequests(raw: unknown[]): NonNullable<SubsessionRecord["
 
 /**
  * Well-formed steps only, each one line within PLAN_STEP_MAX, the first
- * PLAN_MAX_STEPS, no two alike (task_plan refuses them): a second copy is
+ * PLAN_MAX_STEPS, no two alike (task_progress refuses them): a second copy is
  * dropped, and the first takes its in_progress if it had it.
  */
 function parsePlan(raw: unknown[]): SubsessionPlanStep[] {

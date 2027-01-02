@@ -329,7 +329,7 @@ describe("groupFullAccess through the Agent", () => {
     // Nothing to ask for: the turn is not sandboxed.
     expect((await call(GROUP_KEY, { path: EXTERNAL, access: "write", reason: "x" })).content[0].text).toBe(PERMISSION_NOT_SANDBOXED);
     const own = tools(GROUP_KEY);
-    for (const name of ["task_spawn", "task_status", "task_cancel", "task_message"]) expect(tool(own, name), name).toBeDefined();
+    for (const name of ["task_spawn", "task_progress", "task_cancel", "task_message"]) expect(tool(own, name), name).toBeDefined();
     const w = await tool(own, "memory_write")!.handler({ path: "private/full.md", content: topic, if_version: "new" });
     expect(w.isError).toBeUndefined();
     expect(existsSync(mem("private", "full.md"))).toBe(true);

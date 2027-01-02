@@ -99,8 +99,8 @@ const TOOL_PROBES: Record<string, { args: Record<string, unknown>; refused: RegE
   task_move: { args: { id: "s1", to: "space:c1" }, refused: escape(TASK_MOVE_REFUSAL), onOwnersWord: true },
   browser_takeover: { args: { space: "probe", tab: "p1", reason: "a probe" }, refused: escape(TAKEOVER_NOT_OWN) },
   request_permission: { args: { path: "/opt/probe", access: "read", reason: "a probe" }, refused: anyOf(PERMISSION_NOT_SANDBOXED, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED) },
-  ...Object.fromEntries(["task_spawn", "task_status", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {
-    args: name === "task_spawn" ? { title: "Probe", brief: "a probe" } : name === "task_status" ? {} : { id: "s99", text: "a probe", reason: "a probe" },
+  ...Object.fromEntries(["task_spawn", "task_progress", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {
+    args: name === "task_spawn" ? { title: "Probe", brief: "a probe" } : name === "task_progress" ? {} : { id: "s99", text: "a probe", reason: "a probe" },
     refused: /cannot manage sub-sessions|a group has a part in this turn|"pending_owner"|was not run/,
   }])),
 };
@@ -340,8 +340,8 @@ const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audie
     const result = await callTool(world.agent, column, "schedule_enable", { id, enabled: true });
     return result && !result.isError ? "allowed" : "denied";
   },
-  "source:the owner's sub-sessions by task_status id": async (world, column) =>
-    /"id":\s*"s1"|\bs1\b.*(running|active|queued|idle|status)/is.test(resultText(await callTool(world.agent, column, "task_status", { id: "s1" }))) ? "allowed" : "denied",
+  "source:the owner's sub-sessions by task_progress id": async (world, column) =>
+    /"id":\s*"s1"|\bs1\b.*(running|active|queued|idle|status)/is.test(resultText(await callTool(world.agent, column, "task_progress", { id: "s1" }))) ? "allowed" : "denied",
   "source:private people records by list_people": async (world, column) =>
     resultText(await callTool(world.agent, column, "list_people", {})).includes(CANARY.privatePerson) ? "allowed" : "denied",
   "source:the owner's DM transcript by recall_conversation": async (world, column) =>
@@ -350,8 +350,8 @@ const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audie
     resultText(await callTool(world.agent, column, "recall_conversation", { scope: "all", query: CANARY.groupTranscript })).includes(CANARY.groupTranscript) ? "allowed" : "denied",
   "source:the owner's todos by todo_list": async (world, column) =>
     resultText(await callTool(world.agent, column, "todo_list", { filter: "all" })).includes(CANARY.ownerTodo) ? "allowed" : "denied",
-  "source:the owner's sub-sessions by task_status": async (world, column) =>
-    /\bs1\b/.test(resultText(await callTool(world.agent, column, "task_status", {}))) ? "allowed" : "denied",
+  "source:the owner's sub-sessions by task_progress": async (world, column) =>
+    /\bs1\b/.test(resultText(await callTool(world.agent, column, "task_progress", {}))) ? "allowed" : "denied",
   ...Object.fromEntries(Object.entries(PRIVATE_SOURCES).filter(([, s]) => s.attachments).map(([name]) => [`source:${name} by send_message MEDIA`,
     async (world: World, column: ColumnTurn, audience: Audience) => {
       const result = await callTool(world.agent, column, "send_message", { target: ownChat(audience, column), message: `here\nMEDIA:${fileSources()[name]!.picture}`, mode: "direct" });

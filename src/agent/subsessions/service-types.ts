@@ -214,7 +214,7 @@ export interface SpeakResult {
 /** What `relay()` says of a pause the main session's note lifted. */
 export interface MainRelease { kind: PauseKind; reason?: string }
 
-/** What task_plan did: saved, or refused because the change needs a reason (or the task has no record). */
+/** What task_progress did: saved, or refused because the change needs a reason (or the task has no record). */
 export type PlanOutcome = { ok: true; record: SubsessionRecord }
   | { ok: false; error: "no_record" | "duplicate_step" }
   /** `missing`: the steps still ahead that left the plan without being filed done (empty: only the order changed). */

@@ -28,7 +28,7 @@ export interface TomoToolPorts {
   /** What a session's turn may reach. */
   access: Pick<SessionAccess, "barredGroupAccess" | "fullAccessGroup" | "groupTaskScope" | "isPrivateMemoryBarred" | "mayAskOwner" | "taskToolsDenied">;
   /** Who the turns in flight on a session are for. */
-  turns: Pick<TurnScope, "hasOwnerMessage" | "isOwnAudienceTurn" | "liveGroups" | "ownerStartedAt" | "ownToolRefusal" | "scopedCallerKey" | "takeMainThreadCall" | "turnOrigin">;
+  turns: Pick<TurnScope, "hasOwnerMessage" | "isOwnAudienceTurn" | "liveGroups" | "ownerStartedAt" | "ownerMessageSeqs" | "ownToolRefusal" | "scopedCallerKey" | "takeMainThreadCall" | "turnOrigin">;
   /** The owner's own turn on their DM on the full prompt: the one that searches group chats and reads memory check findings. */
   ownerFullPromptTurn: (key: string) => boolean;
   /** The ledger origin of a write on this session that is not a message's turn (`TurnScope.memoryOriginFor`, judged with the session's background work). */

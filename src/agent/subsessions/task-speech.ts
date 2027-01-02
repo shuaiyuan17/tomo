@@ -20,6 +20,7 @@ import { truncate } from "../../truncate.js";
 import { choicesForModel, type Choices } from "../../owner-questions/options.js";
 import { isGroupSessionKey } from "../../sessions/keys.js";
 import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
+import { scopeTools } from "./scope-tools.js";
 import { NotifyWakeLimiter } from "./notify-wake.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight, type TurnTally } from "./turn-plan.js";
@@ -346,7 +347,7 @@ export class TaskSpeech {
         truncate(ask.text, REPORT_NOTE_EXCERPT),
         "",
         picked ? "The owner picked an option, and the sub-session has been told which. Don't ask them, and don't pass the pick on."
-          : "Don't put it to the owner now. If you already did and they answer, you may still pass it on with task_message, as information.",
+          : `Don't put it to the owner now. If you already did and they answer, you may still pass it on with ${scopeTools(record.parentKey).message}, as information.`,
       ].join("\n")), { name: `${record.id}:retract-${ask.at}` }));
       // Soon, not with whatever turn comes next: the session may be about to ask.
       this.wakeForMessages(record.parentKey);

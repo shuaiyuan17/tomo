@@ -224,9 +224,10 @@ export interface SubsessionRecord {
     root?: string;
     post?: string;
     start: string;
-    resolved?: boolean;
     messages: Array<{ at: number; role: string; text: string }>;
   };
+  /** Its project put it away (set_task_resolved): out of the lists until something new happens to it (see `unsettled`). */
+  resolved?: boolean;
   /**
    * The conversation that is told, once, when this task first ends: set by the
    * harness for a task a project starts on the turn that read a message from
@@ -546,6 +547,13 @@ export function reportNumber(record: Pick<SubsessionRecord, "reportSeq">): numbe
 /** What a finished task still asks of the owner, or undefined. Such a task is "Needs you" and never archived. */
 export function needsOwner(record: Pick<SubsessionRecord, "status" | "ownerAction">): string | undefined {
   return record.status === "finished" && record.ownerAction ? record.ownerAction : undefined;
+}
+
+/** Why a task cannot be put away as resolved, or undefined when it can. The store holds `resolved` to this on every write, so new activity brings a task back. */
+export function unsettled(record: Pick<SubsessionRecord, "status" | "ownerAction" | "pendingInput">): "open" | "needs_owner" | "unread" | undefined {
+  if (needsOwner(record)) return "needs_owner";
+  if (record.status === "finished") return record.pendingInput.length > 0 ? "unread" : undefined;
+  return TERMINAL_STATUSES.has(record.status) ? undefined : "open";
 }
 
 /** One line, trimmed, at most `max` characters (by code point, so a pair is never split; trimmed again after the cut, so it reads back the same). */

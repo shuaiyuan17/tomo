@@ -6,6 +6,7 @@ import { SHELF_DIR } from "../../shelf/files.js";
 import { projectFilesPath } from "../../spaces/files.js";
 import { truncate } from "../../truncate.js";
 import { findAttachmentTags, UNSEEN } from "../text-utils.js";
+import { scopeTools } from "./scope-tools.js";
 import { PLAN_STATUS_WORDS, standingPlan, type ManagedRepoState, type SubsessionConversationEntry, type SubsessionRecord } from "./types.js";
 
 /** Where the owner's Shelf is (src/shelf/files.ts): the configured workspace's shelf/. */
@@ -367,9 +368,11 @@ export const MIRROR_ENTRY_MAX = 1500;
 
 /** The owning session's view of owner–task exchanges (`subsessions.mirror`), for a wake or the next turn; attachment paths stay out. */
 export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entries: SubsessionConversationEntry[] }>): string {
+  // Every task in one note answers to the same session.
+  const tools = scopeTools(tasks[0]?.record.parentKey ?? "");
   const lines = [
     "The owner talked with your sub-sessions directly; this is a record of that conversation, for you to know about. The owner has already seen it, so don't repeat it back, and don't answer it on the task's behalf.",
-    "If it affects other work (another task, a decision you made), tell the task with task_message, or raise it the next time the owner talks to you.",
+    `If it affects other work (another task, a decision you made), tell the task with ${tools.message}, or raise it the next time the owner talks to you.`,
   ];
   for (const { record, entries } of tasks) {
     lines.push("", `${record.id} · "${record.title}" (now ${statusPhrase(record)}):`);
@@ -377,7 +380,7 @@ export function formatMirrorNote(tasks: Array<{ record: SubsessionRecord; entrie
       const who = entry.from === "owner" ? "owner" : `${record.id} (${entry.kind === "fallback" ? "its own text, sent for it" : entry.kind})`;
       const files = entry.files ? ` [${entry.files} file${entry.files === 1 ? "" : "s"} attached]` : "";
       lines.push(`- ${who}: ${mirrorText(entry.text)}${files}`);
-      if (entry.answeredAsk) lines.push(`  (The harness: this took the task out of "Needs you", where its report asked them to: ${sentence(entry.answeredAsk)} If that is plainly still theirs to do and the task has not asked again, put it back with task_needs_owner.)`);
+      if (entry.answeredAsk) lines.push(`  (The harness: this took the task out of "Needs you", where its report asked them to: ${sentence(entry.answeredAsk)} If that is plainly still theirs to do and the task has not asked again, ${tools.askAgain}.)`);
     }
   }
   return formatTomoEvent("subsession-activity", neutralizeTomoEventTags(lines.join("\n")), { name: "mirror" });

@@ -86,7 +86,8 @@ function mcpTitle(name: string, input?: Record<string, unknown>): string | undef
   if (!mcp) return undefined;
   // A field named like a secret (`password`, `token`, …) is never the one shown, whatever its value looks like.
   const named = (redactSecrets(input ?? {}) ?? {}) as Record<string, unknown>;
-  const first = Object.entries(input ?? {}).find(([key, value]) => typeof value === "string" && value.trim() !== "" && named[key] === value)?.[1] as string | undefined;
+  // A task's id means nothing to a reader.
+  const first = Object.entries(input ?? {}).find(([key, value]) => key !== "task_id" && typeof value === "string" && value.trim() !== "" && named[key] === value)?.[1] as string | undefined;
   // Scrubbed whole before the clip: a secret cut in two would no longer match the scrubber.
   const said = first === undefined ? undefined : scrubSecretValues(first).replace(/\s+/g, " ").trim();
   return `${mcp.server} · ${mcp.tool}${said ? ` "${said.length > 80 ? `${said.slice(0, 80)}…` : said}"` : ""}`;

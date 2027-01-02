@@ -257,6 +257,9 @@ describe("moving a task back to the main conversation", () => {
     await waitFor(() => expect(all(DM, "s1")).toContain(`name="${askNote}"`));
     expect(all(DM, "s1").match(new RegExp(`name="${askNote}"`, "g"))!.length).toBe(1);
     expect(all(DM, "s2").match(/type="subsession-report" name="s2#1"/g)!.length).toBe(1);
+    // Written for who reads it now: the main conversation's tools, not the project's.
+    expect(all(DM, "s2")).toContain("task_progress s2 shows its brief");
+    expect(all(DM, "s2")).not.toContain("read_task");
     expect(all(DM, "s1")).toMatch(new RegExp(`name="${askNote}"[^>]* audience="owner"`));
     const left = peekPendingNotes(agent, PROJECT).join("\n");
     expect(left).not.toContain(`name="${askNote}"`);

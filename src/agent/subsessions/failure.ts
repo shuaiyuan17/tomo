@@ -1,4 +1,5 @@
 import { truncate } from "../../truncate.js";
+import { scopeTools, type ScopeTools } from "./scope-tools.js";
 
 /**
  * Why a sub-session's turn failed, as a short category the owning session can
@@ -44,18 +45,18 @@ export function classifyFailure(f: TurnFailure | undefined): { category?: string
 }
 
 /** A refusal, an invalid request, a context overflow: the conversation itself is what fails. */
-const CONTAMINATED = "Its conversation itself is what fails, so resuming it will likely fail again: cancel it and start the work over as a new task (task_spawn) with a clean brief.";
+const contaminated = (spawn: string) => `Its conversation itself is what fails, so resuming it will likely fail again: cancel it and start the work over as a new task (${spawn}) with a clean brief.`;
 
 /**
  * A refusal is about what the conversation holds, so the same conversation
  * sent again is refused again (and billed again): the harness pauses on the
  * first one, and the way on is a new task, not this one resumed.
  */
-const REFUSED = "The model refused the turn because of what this conversation holds, so the harness did not try it again and resuming it will likely be refused again: cancel it and start the work over as a new task (task_spawn) with a clean brief built from its checkpoint (task_progress shows it), on a different model if one is available.";
+const refusedHint = (tools: Pick<ScopeTools, "spawn" | "soFar">) => `The model refused the turn because of what this conversation holds, so the harness did not try it again and resuming it will likely be refused again: cancel it and start the work over as a new task (${tools.spawn}) with a clean brief built from ${tools.soFar}, on a different model if one is available.`;
 
 /** What a category means for resuming, for the owning session; `refused`: a model refusal category (open set). */
-export function failureHint(category: string | undefined, refused = false): string {
-  if (refused) return REFUSED;
+export function failureHint(category: string | undefined, refused = false, tools: Pick<ScopeTools, "spawn" | "soFar"> = scopeTools("")): string {
+  if (refused) return refusedHint(tools);
   switch (category) {
     case undefined:
       return "The cause is not known; one more try may work, and if it fails again, start the work over as a new task.";
@@ -76,7 +77,7 @@ export function failureHint(category: string | undefined, refused = false): stri
       return "The model it runs on is not available: that is the configuration, not the task. Change its model (/s <id> model …) or the default, then resume it; a new task on the same model would fail too.";
     case "invalid_request":
     case "prompt_too_long":
-      return CONTAMINATED;
+      return contaminated(tools.spawn);
     case "max_output_tokens":
       return "A reply ran past the output limit: resuming with a narrower step may work.";
     default:

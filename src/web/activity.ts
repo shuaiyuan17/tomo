@@ -281,12 +281,53 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
 /** A model can name any tool: only a reader's own key counts, never one the object inherits. */
 const knownTool = (tool: string): tool is ToolKind => Object.hasOwn(ACTIVITY_READERS, tool);
 
+/** A project's tools for its own tasks, each shown as the card its task_* counterpart has: one look for both, and clients need no kind of their own. */
+const PROJECT_TASK_READERS = {
+  // `brief`: the coordinator's own instructions. A task started from the owner's message alone has none, and that message is on the page.
+  start_task: (input: ToolInput) => {
+    const title = line(input.title), brief = body(input.instructions);
+    return title ? { kind: "task_spawn", title, brief: brief?.text ?? "", ...(brief?.truncated ? { briefTruncated: true } : {}), ...optional("model", line(input.model)) } : undefined;
+  },
+  // Without words of its own it passes on a message of the owner's.
+  message_task: (input: ToolInput) => {
+    const id = line(input.task_id), text = body(input.text);
+    return id ? { kind: "task_message", id, text: text?.text ?? "", ...(text?.truncated ? { textTruncated: true } : {}) } : undefined;
+  },
+  cancel_task: (input: ToolInput) => readTaskCancel({ id: input.task_id, reason: input.reason }, "task_cancel"),
+  set_task_resolved: (input: ToolInput) => input.resolved === true ? readTaskCancel({ id: input.task_id }, "task_done") : undefined,
+  read_task: (input: ToolInput) => line(input.task_id) ? { kind: "task_status", ...optional("id", line(input.task_id)) } : undefined,
+  list_tasks: () => ({ kind: "task_status" }),
+} satisfies Record<string, (input: ToolInput) => ToolActivity | undefined>;
+const projectTaskTool = (tool: string): tool is keyof typeof PROJECT_TASK_READERS => Object.hasOwn(PROJECT_TASK_READERS, tool);
+
+/** What a project's task tool answered, which is JSON. `title`: the task's, for a page whose list no longer holds it. */
+function projectTaskOutcome(tool: string, text: string): ToolOutcome | undefined {
+  const said = json(text);
+  if (!said) return undefined;
+  const title = optional("title", line(said.title));
+  switch (tool) {
+    case "start_task": return typeof said.task_id === "string" ? { id: said.task_id, ...(typeof said.warning === "string" ? noted(said.warning) : {}) } : undefined;
+    case "message_task": {
+      const delivery = oneOf(said.delivery, ["passed", "queued", "released", "held"] as const);
+      return said.accepted === true ? { delivery: delivery ?? "passed", ...title, ...(delivery === "held" && typeof said.note === "string" ? noop(said.note) : {}) } : undefined;
+    }
+    case "cancel_task": return said.cancelled === true ? title : undefined;
+    case "set_task_resolved": return typeof said.resolved === "boolean" ? title : undefined;
+    case "read_task": return Array.isArray(said.messages) ? title : undefined;
+    case "list_tasks": return typeof said.total === "number" ? count(said.total) : undefined;
+    // The owning session's, outside a project, says more in `detail`, read as task_status.
+    case "task_progress": return typeof said.progress === "string" && said.detail === undefined ? { ...(Array.isArray(said.steps) && said.steps.length ? { status: clean(said.progress, 40).text } : {}), ...title } : undefined;
+    default: return undefined;
+  }
+}
+
 /** What a call to one of Tomo's internal tools asked for, or undefined (not internal, unknown, or unreadable). */
 export function toolActivity(name: string, input: ToolInput): ToolActivity | undefined {
   const tool = internalToolName(name);
   if (tool === "task_progress" && !Array.isArray(input.steps)) {
     return { kind: "task_status", ...optional("id", line(input.task_id ?? input.id)) };
   }
+  if (tool && projectTaskTool(tool)) return PROJECT_TASK_READERS[tool](input);
   if (!tool || !knownTool(tool)) return undefined;
   // The reader under a tool takes that tool's kind: the table's type pairs them, the lookup cannot say so.
   return (ACTIVITY_READERS[tool] as (input: ToolInput, kind: ToolKind) => ToolActivity | undefined)(input, tool);
@@ -545,6 +586,8 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
 /** Undefined for an unknown wording. `noop`: returned normally but nothing happened; the tool's own sentence. */
 export function toolOutcome(name: string, output: string): ToolOutcome | undefined {
   const nameInCall = internalToolName(name);
+  const ofProject = nameInCall && projectTaskOutcome(nameInCall, output.trim());
+  if (ofProject) return ofProject;
   const tool = nameInCall === "task_progress" ? "task_status" : nameInCall;
   if (!tool || !knownTool(tool)) return undefined;
   const text = output.trim();

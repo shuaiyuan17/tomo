@@ -149,7 +149,7 @@ it("shows what the main conversation left a project as a row on the open page, a
 }, 120_000);
 
 it("what a project and the main conversation sent each other: the row a note to a task has, on both pages, under the reply of its turn; one that did not go says so", async () => {
-  mockSdk.responseFn = () => "NO_REPLY";
+  mockSdk.responseFn = (prompt: string) => prompt.includes('type="subsession-start"') && prompt.includes("Book the band") ? "The band is booked for eight." : "NO_REPLY";
   agent.webSpaces()!.create("Launch party", undefined, true);
   const toolOf = (key: string, name: string) => (createTomoInternalMcpServer(agent.toolPorts, key) as unknown as { tools: SdkTool[] }).tools.find((t) => t.name === name)!;
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
@@ -172,8 +172,12 @@ it("what a project and the main conversation sent each other: the row a note to 
   const NOTE = "Is **Saturday** free? The hall holds the date until noon, then it goes to the next one on the list.\n\n- Deposit: 200\n- Cleaning: 80\n\nTell me by eleven and I will book it.";
   const ANSWER = "Saturday is free, go ahead and book it.";
   const taskFor = (key: string, title: string) => { const made = agent.subsessions!.spawn(key, { title, brief: "Do it." }); expect(made.ok).toBe(true); return agent.subsessions!.list().find((task) => task.title === title)!.id; };
-  const caterers = taskFor(PROJECT, "Compare the caterers"), calendar = taskFor(DM, "Tidy up the calendar");
-  await turn(PROJECT, "sdk-project", "Find a hall.", "The hall is the best of the three.", [["task_message", { id: caterers, text: "Leave out the ones without a kitchen." }], ["main_notify", { text: NOTE }]]);
+  const caterers = taskFor(PROJECT, "Compare the caterers"), flowers = taskFor(PROJECT, "Order the flowers"), calendar = taskFor(DM, "Tidy up the calendar");
+  await turn(PROJECT, "sdk-project", "Find a hall.", "The hall is the best of the three.", [["start_task", { title: "Book the band", instructions: "Ask for **two sets**." }],
+    ["message_task", { task_id: caterers, text: "Leave out the ones without a kitchen." }], ["main_notify", { text: NOTE }], ["cancel_task", { task_id: flowers, reason: "The hall has its own." }],
+    ["list_tasks", {}], ["post_message", { text: "Three things are under way." }]]);
+  const band = agent.subsessions!.list().find((task) => task.title === "Book the band")!.id;
+  await vi.waitFor(() => expect(agent.subsessions!.get(band)?.status).toBe("finished"), 10_000);
   await turn(DM, "sdk-main", "Is Saturday free?", "It is free.", [["task_message", { id: calendar, text: "Keep Saturday free from now on." }],
     ["send_message", { target: PROJECT, message: ANSWER, reply_to: "c1#1" }], ["send_message", { target: PROJECT, message: ANSWER, reply_to: "c1#1" }]]);
 
@@ -201,6 +205,13 @@ it("what a project and the main conversation sent each other: the row a note to 
   const onProject = ["to | Compare the caterers | Leave out the ones without a kitchen.", expect.stringMatching(/^to \| Main conversation \| Is Saturday free\? The hall/), `from | Main conversation | ${ANSWER}`];
   await browserExpect.poll(() => notes(page)).toEqual(onProject);
   for (const i of [1, 2]) expect(await looks(rows.nth(i))).toEqual(await looks(rows.nth(0)));
+  // A task it started is a card that says where it is and leads to it; one it stopped says why. None shows an id.
+  const shown = (family: string) => conversation.locator(`[data-left="${family}"]`);
+  await browserExpect(shown("task").locator('[data-slot="left-name"]')).toContainText("Book the band");
+  await browserExpect(shown("task").locator('[data-slot="left-words"]')).toContainText("The band is booked for eight.");
+  await browserExpect(shown("cancel").locator('[data-slot="left-name"]')).toContainText("Order the flowers");
+  await browserExpect(shown("cancel").locator('[data-slot="left-words"]')).toContainText("The hall has its own.");
+  await browserExpect(conversation).not.toContainText(/\bs[1-9]\d*\b|start_task|message_task|cancel_task/);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-sent.png` });
   await rows.nth(1).locator('[data-slot="left-row"]').click();
   await browserExpect(rows.nth(1).locator('[data-slot="left-text"] li')).toHaveText(["Deposit: 200", "Cleaning: 80"]);
@@ -215,6 +226,21 @@ it("what a project and the main conversation sent each other: the row a note to 
     await browserExpect.poll(async () => (await notes(phone)).length).toBe(3);
     await browserExpect.poll(async () => { const drawer = await phone.locator("#sidebar").boundingBox(); return drawer ? drawer.x + drawer.width : 0; }).toBeLessThanOrEqual(0);
     await phone.screenshot({ path: `${SHOTS}/phone.png` });
+    await phone.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await phone.screenshot({ path: `${SHOTS}/phone-dark.png` });
+  }
+  // The steps of the turn say the rest in words, and the card opens its task.
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await conversation.locator('[data-slot="turn-block"] button').first().click();
+  await browserExpect(conversation.locator('[data-activity="task_status"]')).toContainText("Checked the tasks");
+  await browserExpect(conversation).not.toContainText(/\bs[1-9]\d*\b/);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-steps.png` });
+  await shown("task").locator('[data-slot="left-row"]').click();
+  await browserExpect(page.getByTestId("subsession-result")).toContainText("The band is booked for eight.");
+
+  // Put away, a task is out of the list; the rows about it keep its name.
+  for (const [name, input] of [["cancel_task", { task_id: caterers }], ["set_task_resolved", { task_id: caterers, resolved: true }]] as const) {
+    expect(await toolOf(PROJECT, name).handler(input, OWN_THREAD_CALL)).not.toMatchObject({ isError: true });
   }
   await page.reload();
   await page.getByRole("button", { name: "Launch party, project" }).click();

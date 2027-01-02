@@ -63,7 +63,7 @@ describe("the question as text", () => {
   });
 
   it("reaches the model as a pick, with the label and the question quoted", () => {
-    const line = pickedLine(pickedAnswer(7, 'Send "it"?\n[now]', choices, 0), "s3");
+    const line = pickedLine(pickedAnswer(7, 'Send "it"?\n[now]', choices, 0), { id: "s3", tool: "task_message" });
     expect(line).toContain(`[The owner picked option 1, "Book it", as their answer to the question "Send 'it'?`);
     expect(line).toContain("sub-session s3");
     expect(line).not.toContain("holds the date");

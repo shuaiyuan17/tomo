@@ -166,6 +166,11 @@ export class TurnScope {
     return this.turnAudiences.ownerStartedAt(sessionKey);
   }
 
+  /** {@link TurnAudienceRegistry.ownerMessageSeqs}. */
+  ownerMessageSeqs(sessionKey: string): ReadonlySet<number> {
+    return this.turnAudiences.ownerMessageSeqs(sessionKey);
+  }
+
   /** The groups with a part in the turns live on this session; undefined when there is none, or one of them is not known. */
   liveGroups(sessionKey: string): string[] | undefined {
     const live = this.turnAudiences.liveAudiences(sessionKey) ?? [];

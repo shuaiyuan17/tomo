@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A project hands your words to its tasks as you wrote them**: the project passes your own message on instead of retelling it, and what it writes itself never counts as your approval. A finished task opens on its conversation, with the result in it. While you are away from the web UI a project holds back only its tasks' progress; questions and results still come through as they happen.
 - **Select a passage on the Shelf and chat about it**: select text in a note, a text file or a page on the Shelf and **Chat about this** comes up beside it (at the foot of the file on a touch screen). It opens the conversation beside the Shelf with the passage quoted over the message field, up to 4,000 characters; your message shows the quote and the file it is from. A PDF can be asked about as a whole, not by passage.
 - **"Chat about this" goes to the project that made the file**: Tomo now notes which conversation each new Shelf file is made in, and **Chat about this** on one a project made opens that project instead of your main conversation. When it cannot tell (files from before, or two conversations working at once) the file goes to the project whose name its folder has, else to your main conversation. A file keeps its project when it is renamed, moved or put back from the trash.
 - **Only your own words count as you asking**: before Tomo changes a setting, starts a project or writes to one, it checks that the words it quotes are yours. What a message quotes ahead of them (the message you replied to, a Shelf file, a todo) no longer counts.

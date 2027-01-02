@@ -61,6 +61,13 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
   );
 }
 
+/** Ahead of each message a project's coordinator reads, its own id; in the message itself, the look of one is taken away, so no text names another message. The transcript keeps the message as it came. */
+function withMessageId(key: string, seq: number | undefined, text: string): string {
+  if (!isProjectSessionKey(key)) return text;
+  const own = text.replace(/\[(?=\s*message_id\b)/giu, "［");
+  return seq === undefined ? own : `[message_id=${seq}]\n${own}`;
+}
+
 /**
  * The harness's line for messages the inbox replay dispatched again at start,
  * on the prompt of the turn that answers them (numbered as a batch numbers
@@ -239,7 +246,7 @@ export class InboundTurns {
         ...(item?.deferredSince !== undefined ? { deferredSince: item.deferredSince } : {}),
         ...(item?.replayed ? { replayed: true as const } : {}),
       }],
-      body: textForAgent,
+      body: withMessageId(key, item?.recordedSeq, textForAgent),
       destination,
       people,
       steer,
@@ -290,7 +297,7 @@ export class InboundTurns {
     if (!destination) return;
 
     const numbered = items.map((it, i) => {
-      const text = this.deps.transcript.formatGroupText(it.channel, it.message, key, people);
+      const text = withMessageId(key, it.recordedSeq, this.deps.transcript.formatGroupText(it.channel, it.message, key, people));
       return `${i + 1}. ${text.replace(/\r\n|[\n\r\u2028\u2029]/g, "\n   ")}`;
     }).join("\n");
     const mixed = items.some((it) => it.message.isGroup ?? false) && items.some((it) => !(it.message.isGroup ?? false));
@@ -385,15 +392,12 @@ export class InboundTurns {
     const strict = !isDm && groupStrictDelivery(key, config);
     const strictNote = strict ? `\n${strictDeliveryReminder(key)}` : "";
     const lateNote = answeredLateNote(items);
-    // A reference for the coordinator only. Keep the transcript and the owner's message unchanged.
-    const reference = items.length === 1 && last.recordedSeq !== undefined && isProjectSessionKey(key)
-      ? `[message_id=${last.recordedSeq}]\n` : "";
 
     try {
       await this.runUserTurn({
         key,
         // The body is what people wrote, framed; only the notes around it are the harness's.
-        promptText: `${switchNote}${lateNote}${reference}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
+        promptText: `${switchNote}${lateNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),
@@ -407,6 +411,7 @@ export class InboundTurns {
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
         fromOwner,
+        ownerSeqs: ownerItems.flatMap((it) => it.recordedSeq ?? []),
         ownerOutsideGroups: ownerItems.some((it) => !isGroupItem(it)),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
@@ -541,7 +546,7 @@ export class InboundTurns {
       // Not while the turn is registered: it is so before the model has its messages, and until its reply is delivered, when the next run may be a group's.
       ...(req.fromOwner ? { onModelHolds: (holds: boolean, startedRun: boolean) => {
         if (holds) unread = false;
-        this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined);
+        this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds, startedRun ? req.transcriptSeqs?.[0] : undefined, req.ownerSeqs);
       } } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,

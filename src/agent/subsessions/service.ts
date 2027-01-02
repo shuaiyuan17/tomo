@@ -8,7 +8,7 @@ import { addOpenedPullRequests, type OpenedPullRequest } from "./pull-request-re
 import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
 import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
-import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
+import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, isProgressNote, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
 import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, OPEN_STATUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, needsOwner, type ProgressSnapshot, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
@@ -524,10 +524,8 @@ export class SubsessionService {
     try { return this.origins.quietFor(parentKey); } catch { return false; }
   }
 
-  /** Never defer a different kind of wake just because a task also replied. */
-  onlyTaskActivity(key: string): boolean {
-    return !this.deps.hasPendingNote(key, note => !/^<tomo-event type="subsession-(?:message|report)"[^>]*>\n\{"event":"task-activity",/.test(note));
-  }
+  /** Is every unread note a task's progress, which can wait until the owner is back? */
+  onlyProgress(key: string): boolean { return !this.deps.hasPendingNote(key, (note) => !isProgressNote(note)); }
 
   hasWakeNote(parentKey: string): boolean { return this.speech.hasWakeNote(parentKey); }
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { noteSendAttempt } from "../agent/send-attempts.js";
 import { DETAIL_MAX, LABEL_MAX, OPTIONS_MAX, OPTIONS_MIN, QUESTION_MAX, readChoices } from "../owner-questions/options.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import { scopeTools } from "../agent/subsessions/scope-tools.js";
 import type { OwnerQuestions } from "../agent/owner-questions.js";
 import type { CallerScope } from "./caller-scope.js";
 import { defineTool, textResult } from "./define-tool.js";
@@ -37,7 +38,7 @@ function askOwnerTool(questions: Pick<OwnerQuestions, "ask">, key: string, where
       "",
       "It returns at once and does not wait: end the turn, and don't repeat the question or its options in your reply (NO_REPLY when nothing else needs saying). The answer comes as a message of the owner's: a line saying which option they picked, or what they wrote. Asking again replaces your last question.",
       "",
-      "For a sub-session's question (task_ask), pass its id as `task`: the owner reads its question as it wrote it, under its title, and the question is withdrawn when the sub-session goes on without the answer. If it gave options, pass `task` alone; if not, add `options`. Pass the answer on with task_message. To ask something else, or in other words, leave `task` out: that is a question of your own.",
+      `For a sub-session's question (task_ask), pass its id as \`task\`: the owner reads its question as it wrote it, under its title, and the question is withdrawn when the sub-session goes on without the answer. If it gave options, pass \`task\` alone; if not, add \`options\`. Pass the answer on with ${scopeTools(key).message}. To ask something else, or in other words, leave \`task\` out: that is a question of your own.`,
       "",
       "A pick is the owner's word on this question and nothing else. Where a tool asks for a `quote` of theirs, the whole label they picked is one; the question, a detail or another option is not.",
     ].join("\n"),

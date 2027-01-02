@@ -386,3 +386,41 @@ describe("a tool name is the model's to write", () => {
     expect(toolOutcome(`mcp__tomo-internal__${tool}`, "OK.")).toBeUndefined();
   });
 });
+
+describe("a project's tools for its tasks", () => {
+  const T = "mcp__tomo-internal__";
+  const asked = (tool: string, input: Record<string, unknown>) => toolActivity(T + tool, input);
+  const came = (tool: string, said: unknown) => toolOutcome(T + tool, JSON.stringify(said));
+
+  it("read as the cards their task_* counterparts have", () => {
+    expect(asked("start_task", { title: "Book the band", instructions: "Two sets.", model: "opus" })).toEqual({ kind: "task_spawn", title: "Book the band", brief: "Two sets.", model: "opus" });
+    expect(asked("start_task", { title: "Book the band", message_id: "4" })).toEqual({ kind: "task_spawn", title: "Book the band", brief: "" });
+    expect(asked("message_task", { task_id: "s3", text: "Go on." })).toEqual({ kind: "task_message", id: "s3", text: "Go on." });
+    expect(asked("message_task", { task_id: "s3", context_message_ids: ["4"] })).toEqual({ kind: "task_message", id: "s3", text: "" });
+    expect(asked("cancel_task", { task_id: "s3", reason: "Not needed." })).toEqual({ kind: "task_cancel", id: "s3", reason: "Not needed." });
+    expect(asked("set_task_resolved", { task_id: "s3", resolved: true })).toEqual({ kind: "task_done", id: "s3" });
+    expect(asked("set_task_resolved", { task_id: "s3", resolved: false })).toBeUndefined();
+    expect(asked("read_task", { task_id: "s3" })).toEqual({ kind: "task_status", id: "s3" });
+    expect(asked("list_tasks", {})).toEqual({ kind: "task_status" });
+    for (const tool of ["start_task", "message_task", "cancel_task"]) expect(asked(tool, {}), tool).toBeUndefined();
+  });
+
+  it("read what came of the call, the task's title with it", () => {
+    expect(came("start_task", { task_id: "s3", created: true })).toEqual({ id: "s3" });
+    expect(came("start_task", { task_id: "s3", created: true, warning: "The page refused it." })).toEqual({ id: "s3", note: "The page refused it." });
+    expect(came("message_task", { title: "Book the band", accepted: true, delivery: "queued" })).toEqual({ delivery: "queued", title: "Book the band" });
+    expect(came("message_task", { accepted: true, delivery: "held", note: "It waits." })).toEqual({ delivery: "held", noop: "It waits." });
+    expect(came("cancel_task", { title: "Book the band", cancelled: true })).toEqual({ title: "Book the band" });
+    expect(came("set_task_resolved", { title: "Book the band", resolved: true })).toEqual({ title: "Book the band" });
+    expect(came("read_task", { title: "Book the band", messages: [] })).toEqual({ title: "Book the band" });
+    expect(came("list_tasks", { total: 3, sessions: [] })).toEqual({ count: 3 });
+    expect(came("task_progress", { title: "Book the band", progress: "1/2", steps: [{}, {}] })).toEqual({ status: "1/2", title: "Book the band" });
+    expect(came("message_task", { something: "else" })).toBeUndefined();
+    expect(toolOutcome(`${T}cancel_task`, "not JSON")).toBeUndefined();
+  });
+
+  it("name no task by its id, in the plain line either", () => {
+    expect(toolTitle(`${T}rename_task`, { task_id: "s3", title: "Book a band" })).toBe('tomo-internal · rename_task "Book a band"');
+    expect(toolTitle(`${T}set_task_resolved`, { task_id: "s3", resolved: false })).toBe("tomo-internal · set_task_resolved");
+  });
+});

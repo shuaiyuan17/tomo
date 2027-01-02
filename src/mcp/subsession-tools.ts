@@ -20,7 +20,7 @@ import { neutralizeTomoEventTags } from "../tomo-event.js";
 import { DETAIL_MAX, LABEL_MAX, OPTIONS_MAX, OPTIONS_MIN, readChoices } from "../owner-questions/options.js";
 import { choiceFields } from "./question-tools.js";
 
-export { SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
+export { PROJECT_TASK_TOOL_NAMES, SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
 
 function viaLabel(via: "main" | "panel" | undefined): string {
   return via === "main" ? " (handed to the main session)" : via === "panel" ? " (in the web task panel)" : "";

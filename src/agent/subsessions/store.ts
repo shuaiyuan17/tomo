@@ -45,6 +45,7 @@ import {
   type InputOrigin,
   type ManagedRemoteState,
   type ManagedRepoState,
+  unsettled,
 } from "./types.js";
 
 /**
@@ -237,7 +238,7 @@ export class SubsessionStore {
       if (record.status !== status || record.waitingOn !== waitingOn || record.transitions.length !== logLength) {
         throw new Error(`Sub-session ${id}: update() may not change the lifecycle; use transition()`);
       }
-      trimLists(record);
+      tidy(record);
       changed = JSON.stringify(record) !== before;
       return clone(record);
     }, () => changed);
@@ -281,7 +282,7 @@ export class SubsessionStore {
       if (record.status !== (target === "same" ? from : target.status)) {
         throw new Error(`Sub-session ${id}: a transition patch may not change the status`);
       }
-      trimLists(record);
+      tidy(record);
       return { ok: true, changed: target !== "same", from, record: clone(record) };
     });
   }
@@ -1000,7 +1001,8 @@ function parsePlan(raw: unknown[], hasIds: boolean): SubsessionPlanStep[] {
 }
 
 /** The capped logs. pendingInput is not one of them: accepted input is never dropped. */
-function trimLists(record: SubsessionRecord): void {
+function tidy(record: SubsessionRecord): void {
+  if (record.resolved && unsettled(record)) delete record.resolved;
   if (record.sent.length > SENT_KEEP) record.sent = record.sent.slice(-SENT_KEEP);
   if (record.transitions.length > TRANSITION_LOG_KEEP) record.transitions = record.transitions.slice(-TRANSITION_LOG_KEEP);
   if (record.conversation.length > CONVERSATION_KEEP) record.conversation = record.conversation.slice(-CONVERSATION_KEEP);

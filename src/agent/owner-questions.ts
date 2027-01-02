@@ -7,6 +7,7 @@ import { log } from "../logger.js";
 import { pickedAnswer, pickedIndex, pickedLine, questionForOwner, type Choices, type QuestionOption } from "../owner-questions/options.js";
 import { OwnerQuestionStore, type OwnerQuestion, type QuestionState, type WithdrawReason } from "../owner-questions/store.js";
 import { isSpaceSessionKey, matchesChannelBinding } from "../sessions/keys.js";
+import { scopeTools } from "./subsessions/scope-tools.js";
 import type { SubsessionRecord } from "./subsessions/types.js";
 import { prepareToolText } from "./block-render.js";
 import { DOORBELL_CHANNEL_NAME } from "./doorbell.js";
@@ -241,7 +242,7 @@ export class OwnerQuestions {
     if (!this.store.pick(question.id, index, channelName, request)) return undefined;
     log.info({ id: question.id, option: index + 1, channel: channelName }, "The owner picked an option");
     const picked = pickedAnswer(question.id, question.question, question.choices, index);
-    return { ...message, text: pickedLine(picked, question.task?.id), picked };
+    return { ...message, text: pickedLine(picked, question.task && { id: question.task.id, tool: scopeTools(question.conversation).message }), picked };
   }
 
   /**

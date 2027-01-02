@@ -66,7 +66,7 @@ export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = 
   const status: TraceStatus | undefined = result?.isError ? "error" : !result && running ? "running" : undefined;
   const now = useNow(status === "running");
   const duration = status === "running" ? elapsedSince(row.ts, now) : callDuration(row);
-  const line = activityLine(row, useSubsessionById(taskOf(row))?.title);
+  const line = activityLine(row, useSubsessionById(taskOf(row))?.title ?? row.result?.outcome?.title);
   const Icon = status === "running" ? RunningMark : activityIcon(row) ?? toolIcon(row.name);
   // The tool's own sentence, when the call failed or did nothing; else the page's.
   const said = useTaskSentence(row, result?.isError ? result.reason : line?.held ? line.detail : undefined);
